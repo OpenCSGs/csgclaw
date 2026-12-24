@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { DesktopIPC } from "../shared/desktopBridge.types";
+import { driveUploadSource } from "./driveUploadSources";
 import type { registerIPCHandlers } from "./ipcHandlers";
 
 function createHarness(response = 0, downloads = "") {
@@ -253,4 +254,30 @@ test("only trusted update commands can opt out or clean fixed categories", async
     await invokeChannel(DesktopIPC.installDownloadedUpdate, choice);
   }
   assert.deepEqual(retention, [true, true, true, false]);
+});
+
+test("Drive restores only a selected, unchanged file and forgets it on completion", async (t) => {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "drive-source-"));
+  t.after(() => fs.rmSync(profile, { recursive: true, force: true }));
+  const file = path.join(profile, "demo.bin");
+  const offset = 8 * 1024 * 1024;
+  fs.writeFileSync(file, Buffer.concat([Buffer.alloc(offset), Buffer.from("end")]));
+  const stat = fs.statSync(file);
+  const remember = { action: "remember" as const, path: file, size: stat.size, modified: Math.trunc(stat.mtimeMs) };
+  const id = await driveUploadSource(profile, remember);
+  assert.ok(typeof id === "string" && !id.includes(file));
+  const range = { action: "read" as const, id, offset };
+  const bytes = await driveUploadSource(profile, range);
+  assert.ok(bytes instanceof ArrayBuffer);
+  assert.equal(Buffer.from(bytes).toString(), "end");
+  await assert.rejects(driveUploadSource(profile, { ...range, id: "../demo.bin" }));
+  await assert.rejects(driveUploadSource(profile, { ...range, offset: -1 }));
+  await assert.rejects(driveUploadSource(profile, { ...remember, modified: 0 }));
+  fs.writeFileSync(file, "changed");
+  await assert.rejects(driveUploadSource(profile, range), /changed/);
+  await driveUploadSource(profile, { action: "forget", id });
+  await assert.rejects(driveUploadSource(profile, range));
+  assert.equal(fs.readFileSync(file,"utf8"), "changed");
+  const { invokeChannel } = createHarness();
+  await assert.rejects(invokeChannel(DesktopIPC.driveUploadSource, range, {}), /sender was rejected/);
 });

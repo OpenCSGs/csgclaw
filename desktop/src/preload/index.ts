@@ -23,6 +23,7 @@ const DesktopIPC = {
   browserCommand: "csgclaw:desktop:browser-command",
   browserState: "csgclaw:desktop:browser-state",
   driveDownload: "csgclaw:desktop:drive-download",
+  driveUploadSource: "csgclaw:desktop:drive-upload-source",
   checkForUpdates: "csgclaw:desktop:check-for-updates",
   getRuntimeInfo: "csgclaw:desktop:get-runtime-info",
   getUpdateStorage: "csgclaw:desktop:get-update-storage",
@@ -44,6 +45,14 @@ const DesktopIPC = {
 
 const bridge: DesktopBridge = Object.freeze({
   getFilePath: (file: File) => webUtils.getPathForFile(file),
+  rememberDriveUpload: (file: File) =>
+    ipcRenderer.invoke(DesktopIPC.driveUploadSource, {
+      action: "remember", path: webUtils.getPathForFile(file), size: file.size, modified: file.lastModified,
+    }),
+  readDriveUpload: (id: string, offset: number) =>
+    ipcRenderer.invoke(DesktopIPC.driveUploadSource, { action: "read", id, offset }),
+  forgetDriveUpload: (id: string) =>
+    ipcRenderer.invoke(DesktopIPC.driveUploadSource, { action: "forget", id }),
   getWindowState: () => ipcRenderer.invoke(DesktopIPC.getWindowState),
   onWindowState: (listener: (state: DesktopWindowState) => void) => {
     const handler = (

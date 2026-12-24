@@ -115,7 +115,26 @@
 .row[data-status="running"] .status {
   color: var(--accent-text);
 }
-.row:not([data-status="running"], [data-status="queued"]) .track {
+.row:is([data-status="paused"], [data-status="offline"]) .fill {
+  background: var(--muted);
+}
+.row:is([data-status="paused"], [data-status="offline"]) .status {
+  color: var(--muted);
+}
+.dismiss:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.bulk {
+  margin-inline-end: auto;
+}
+.reselect {
+  margin-inline-start: 30px;
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+}
+.row:not([data-status="running"], [data-status="queued"], [data-status="paused"], [data-status="offline"]) .track {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -189,6 +208,8 @@
 }
 
 .details {
+  flex-wrap: wrap;
+  column-gap: var(--space-1);
   justify-content: space-between;
   margin-top: 5px;
 }

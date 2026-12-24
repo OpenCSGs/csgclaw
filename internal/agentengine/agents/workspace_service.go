@@ -125,3 +125,7 @@ func (s *WorkspaceService) StartDrivePage(ctx context.Context) {
 func (s *WorkspaceService) DriveFilesRoot(ctx context.Context, session driveworkspace.Session, resource string, requireMount bool) (*os.Root, error) {
 	return s.driveMounts.FilesRoot(ctx, session, resource, requireMount)
 }
+
+func (s *WorkspaceService) RefreshDriveUpload(ctx context.Context, session driveworkspace.Session, target string) {
+	s.driveMounts.RefreshUpload(ctx, session, target)
+}

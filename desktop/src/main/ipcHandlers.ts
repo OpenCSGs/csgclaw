@@ -24,6 +24,7 @@ import type { SidecarSupervisor } from "./sidecar/SidecarSupervisor";
 import type { DesktopUpdater } from "./updater";
 import { TurnNotifications } from "./turnNotifications";
 import { restoreWindowFocusAfterDialog } from "./focusRecovery";
+import { driveUploadSource } from "./driveUploadSources";
 import { DriveDownloads } from "./driveDownloads";
 
 const confirmedCustomOAuthHosts = new Set<string>();
@@ -58,6 +59,10 @@ export function registerIPCHandlers(
     }
   };
 
+  ipcMain.handle(DesktopIPC.driveUploadSource, (event, request) => {
+    assertSender(event);
+    return driveUploadSource(app.getPath("userData"), request);
+  });
   ipcMain.handle(DesktopIPC.driveDownload, (event, request) => {
     assertSender(event);
     return driveDownloads.handle(event.sender, getAllowedOrigin(), app.getPath("downloads"), request);
@@ -146,6 +151,7 @@ export function registerIPCHandlers(
 
   return () => {
     driveDownloads.dispose();
+    ipcMain.removeHandler(DesktopIPC.driveUploadSource);
     ipcMain.removeHandler(DesktopIPC.driveDownload);
     notifications.dispose();
     ipcMain.removeHandler(DesktopIPC.showTurnNotification);

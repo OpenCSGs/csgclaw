@@ -7,8 +7,15 @@ type Directory = FileSystemDirectoryHandle & {
 };
 type Picker = Window & { showDirectoryPicker?: () => Promise<Directory> };
 
+const originals = new WeakMap<File, File>();
+
+export function originalFile(file: File) {
+  return originals.get(file) ?? file;
+}
+
 export function relativeFile(file: File, relative: string) {
   const item = new File([file], file.name, { type: file.type, lastModified: file.lastModified });
+  originals.set(item, originalFile(file));
   return Object.defineProperty(item, "webkitRelativePath", { value: relative });
 }
 

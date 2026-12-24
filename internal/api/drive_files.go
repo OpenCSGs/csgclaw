@@ -62,7 +62,7 @@ func driveFileError(w http.ResponseWriter, err error) {
 		status = http.StatusBadRequest
 	case errors.Is(err, driveworkspace.ErrFileMissing):
 		status = http.StatusNotFound
-	case errors.Is(err, driveworkspace.ErrFileExists), errors.Is(err, driveworkspace.ErrUploadFolderExists), errors.Is(err, driveworkspace.ErrUploadParentFile), errors.Is(err, driveworkspace.ErrDownloadTypeChanged):
+	case errors.Is(err, driveworkspace.ErrUploadChanged), errors.Is(err, driveworkspace.ErrUploadExpired), errors.Is(err, driveworkspace.ErrFileExists), errors.Is(err, driveworkspace.ErrUploadFolderExists), errors.Is(err, driveworkspace.ErrUploadParentFile), errors.Is(err, driveworkspace.ErrDownloadTypeChanged):
 		status = http.StatusConflict
 	case errors.Is(err, driveworkspace.ErrFileTransfer):
 	default:

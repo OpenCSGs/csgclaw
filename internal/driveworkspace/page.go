@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"path"
 	"time"
 )
 
@@ -107,4 +108,19 @@ func (m *Manager) waitForPage(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// Direct multipart writes bypass the mounted directory cache. Refresh only
+// the affected parent, without starting a mount or changing its lifetime.
+func (m *Manager) RefreshUpload(ctx context.Context, session Session, target string) {
+	m.mu.Lock()
+	p := m.mounts[session.accountKey()]
+	m.mu.Unlock()
+	if p == nil || p.exited() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	_ = p.call(ctx, "vfs/forget", map[string]any{"file": target}, nil)
+	_ = p.call(ctx, "vfs/refresh", map[string]any{"dir": path.Dir(target)}, nil)
 }

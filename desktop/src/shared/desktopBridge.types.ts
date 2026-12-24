@@ -12,6 +12,7 @@ export const DesktopIPC = {
   browserCommand: "csgclaw:desktop:browser-command",
   browserState: "csgclaw:desktop:browser-state",
   driveDownload: "csgclaw:desktop:drive-download",
+  driveUploadSource: "csgclaw:desktop:drive-upload-source",
   checkForUpdates: "csgclaw:desktop:check-for-updates",
   getRuntimeInfo: "csgclaw:desktop:get-runtime-info",
   getUpdateStorage: "csgclaw:desktop:get-update-storage",
@@ -92,6 +93,9 @@ export type DesktopDriveDownload =
   | { action: "cancel"; url: string };
 
 export type DesktopBridge = {
+  rememberDriveUpload?(file: File): Promise<string>;
+  readDriveUpload?(id: string, offset: number): Promise<ArrayBuffer>;
+  forgetDriveUpload?(id: string): Promise<void>;
   getFilePath(file: File): string;
   getWindowState(): Promise<DesktopWindowState>;
   onWindowState(listener: (state: DesktopWindowState) => void): () => void;

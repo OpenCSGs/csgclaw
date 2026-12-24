@@ -14,7 +14,9 @@ import {
   uploadDriveFile,
 } from "@/api/driveFiles";
 import { getDriveUsage, getPersonalDrive } from "@/api/driveWorkspace";
+import * as multipart from "@/api/driveUploads";
 import { WorkspaceControllerProvider, type WorkspaceController } from "@/hooks/workspace";
+import { DRIVE_UPLOAD_PREFIX } from "@/shared/storage/keys";
 import { emptyAuthStatus } from "@/models/auth";
 import DrivePage from "@/pages/DrivePage/DrivePage";
 import { uploadTasks } from "@/components/business/DriveTransfers/useDriveTransfers";
@@ -31,6 +33,7 @@ const drive = { drive_id: "personal-alice", user_id: "alice", mount_point: "/mnt
 afterEach(() => vi.restoreAllMocks());
 
 beforeEach(async () => {
+  for (const key of Object.keys(localStorage)) if (key.startsWith(DRIVE_UPLOAD_PREFIX)) localStorage.removeItem(key);
   vi.clearAllMocks();
   const actual = await vi.importActual<typeof import("@/api/driveFiles")>("@/api/driveFiles");
   vi.mocked(driveFileContentURL).mockImplementation(actual.driveFileContentURL);
@@ -1913,4 +1916,196 @@ test("never enables deletion of a cached file from another site while its direct
   await screen.findByRole("alert");
   expect(screen.queryByText("notes.md")).toBeNull();
   expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+});
+
+describe("resumable Drive uploads", () => {
+  function waiting(signal: AbortSignal): Promise<never> {
+    return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+  }
+
+  test("pauses after a confirmed chunk and resumes from the server offset without a status caption", async () => {
+    mockProject([]);
+    const user = userEvent.setup();
+    const { uploadPartSize: size } = multipart;
+    const progress = { offset: 0, done: false, path: "Target/video.bin" };
+    const start = vi
+      .spyOn(multipart, "startUpload")
+      .mockResolvedValueOnce(progress)
+      .mockResolvedValueOnce({ ...progress, offset: size });
+    const part = vi
+      .spyOn(multipart, "sendUploadPart")
+      .mockResolvedValueOnce({ ...progress, offset: size })
+      .mockImplementationOnce((_, _id, _n, _blob, signal) => waiting(signal))
+      .mockResolvedValueOnce({ ...progress, offset: size + 8 });
+    const finish = vi
+      .spyOn(multipart, "completeUpload")
+      .mockResolvedValue({ ...progress, offset: size + 8, done: true });
+    const release = vi.spyOn(multipart, "releaseUpload").mockResolvedValue(undefined);
+    const { container } = renderDrive();
+    await screen.findByText("This directory is empty");
+    await user.upload(
+      container.querySelector<HTMLInputElement>("input[type=file]")!,
+      new File([new Uint8Array(size + 8)], "video.bin"),
+    );
+    const panel = await openTransfers(user);
+    expect(part).toHaveBeenCalledTimes(2);
+    await user.click(panel.getByRole("button", { name: "Pause upload of video.bin" }));
+    expect(part.mock.calls[1][4].aborted).toBe(true);
+    expect(panel.queryByText("Paused")).toBeNull();
+    expect(panel.getByRole("progressbar")).toHaveAttribute("aria-valuetext", "99% Paused");
+    expect(panel.getByRole("button", { name: "Clear finished" })).toBeDisabled();
+    expect(release).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("link", { name: "Agents" }));
+    const outside = await openTransfers(user);
+    await user.click(outside.getByRole("button", { name: "Resume upload of video.bin" }));
+    expect(await outside.findByText("Completed")).toBeVisible();
+    expect(start.mock.calls[1][1]).toBe(start.mock.calls[0][1]);
+    expect(part.mock.calls.map((c) => [c[2], c[3].size])).toEqual([
+      [1, size],
+      [2, 8],
+      [2, 8],
+    ]);
+    expect(finish).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledWith(drive.drive_id, start.mock.calls[0][1]);
+    expect(Object.keys(localStorage).some((k) => k.startsWith(DRIVE_UPLOAD_PREFIX))).toBe(false);
+  });
+
+  test("pausing a folder releases its slots, preserves completed entries and skips them on resume", async () => {
+    mockProject([]);
+    const user = userEvent.setup();
+    const upload = vi
+      .mocked(uploadDriveFile)
+      .mockReset()
+      .mockImplementation((_, path, _file, signal) => (path.endsWith("done") ? Promise.resolve() : waiting(signal)));
+    const { container } = renderDrive();
+    await screen.findByText("This directory is empty");
+    const files = ["done", ...Array.from({ length: 11 }, (_, i) => String(i))].map((n) =>
+      Object.defineProperty(new File(["a"], n), "webkitRelativePath", { value: "folder/" + n }),
+    );
+    fireEvent.change(container.querySelector("input[webkitdirectory]")!, { target: { files } });
+    await user.upload(
+      container.querySelector<HTMLInputElement>("input:not([webkitdirectory])[type=file]")!,
+      new File(["b"], "other"),
+    );
+    const panel = await openTransfers(user);
+    expect(upload).toHaveBeenCalledTimes(11);
+    await user.click(panel.getByRole("button", { name: "Pause upload of folder" }));
+    await waitFor(() => expect(upload.mock.calls.at(-1)?.[1]).toEqual("Target/other"));
+    expect(panel.getByRole("progressbar", { name: "folder" })).toHaveAttribute("aria-valuenow", "8");
+    await user.click(panel.getByRole("button", { name: "Pause all" }));
+    expect(panel.getAllByRole("button", { name: /Resume upload/ })).toHaveLength(2);
+    upload.mockResolvedValue(undefined);
+    await user.click(panel.getByRole("button", { name: "Resume all" }));
+    await waitFor(() => expect(panel.getAllByText("Completed")).toHaveLength(2));
+    expect(upload.mock.calls.filter((c) => c[1].endsWith("/done"))).toHaveLength(1);
+  });
+
+  test("restores the correct account and requires the original web file after a reload", async () => {
+    mockProject([]);
+    const user = userEvent.setup();
+    const upload = vi
+      .mocked(uploadDriveFile)
+      .mockReset()
+      .mockImplementation((_, _path, _file, signal) => waiting(signal));
+    const file = new File(["ab"], "source.txt", { lastModified: 1000 });
+    const view = renderDrive();
+    await screen.findByText("This directory is empty");
+    await user.upload(view.container.querySelector<HTMLInputElement>("input[type=file]")!, file);
+    const panel = await openTransfers(user);
+    await user.click(panel.getByRole("button", { name: "Pause upload of source.txt" }));
+    view.unmount();
+    const other = render(workspace("/drive", "bob"), { wrapper: createQueryWrapper().wrapper });
+    expect((await openTransfers(user)).queryByText("source.txt")).toBeNull();
+    other.unmount();
+    renderDrive();
+    await screen.findByText("This directory is empty");
+    const restored = await openTransfers(user);
+    expect(restored.getByRole("button", { name: "Reselect original file" })).toBeVisible();
+    const picker = restored.getByRole("listitem").querySelector("input")!;
+    await user.upload(picker, new File(["xx"], "source.txt", { lastModified: 2000 }));
+    expect(restored.getByRole("alert")).toHaveTextContent("Select the original");
+    expect(upload).toHaveBeenCalledTimes(1);
+    upload.mockResolvedValue(undefined);
+    await user.upload(picker, file);
+    expect(await restored.findByText("Completed")).toBeVisible();
+    expect(upload.mock.calls[1][1]).toBe("Target/source.txt");
+  });
+
+  test("retries when the network returns and cancel releases the unfinished multipart upload", async () => {
+    mockProject([]);
+    const user = userEvent.setup();
+    const progress = { path: "Target/recording.bin", offset: 0, done: false };
+    const start = vi
+      .spyOn(multipart, "startUpload")
+      .mockRejectedValueOnce(new TypeError("offline"))
+      .mockResolvedValue(progress);
+    const part = vi
+      .spyOn(multipart, "sendUploadPart")
+      .mockImplementation((_, _id, _n, _blob, signal) => waiting(signal));
+    const release = vi
+      .spyOn(multipart, "releaseUpload")
+      .mockRejectedValueOnce(new TypeError("offline"))
+      .mockResolvedValue(undefined);
+    const { container } = renderDrive();
+    await screen.findByText("This directory is empty");
+    await user.upload(
+      container.querySelector<HTMLInputElement>("input[type=file]")!,
+      new File([new Uint8Array(multipart.uploadPartSize)], "recording.bin"),
+    );
+    const panel = await openTransfers(user);
+    expect(await panel.findByText("Reconnecting")).toBeVisible();
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(start.mock.calls[1][1]).toBe(start.mock.calls[0][1]);
+    await user.click(panel.getByRole("button", { name: "Pause upload of recording.bin" }));
+    await user.click(panel.getByRole("button", { name: "Cancel transfer of recording.bin" }));
+    expect(part).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledWith(drive.drive_id, start.mock.calls[0][1]);
+    expect(Object.keys(localStorage).some((key) => key.includes(".cleanup."))).toBe(true);
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(release).toHaveBeenCalledTimes(2);
+    expect(Object.keys(localStorage).some((key) => key.includes(".cleanup."))).toBe(false);
+    expect(panel.getByText("Canceled")).toBeVisible();
+    expect(panel.queryByRole("button", { name: /Resume/ })).toBeNull();
+  });
+
+  test.each([true, false])("restores desktop sources and respects explicit pause (%s)", async (paused) => {
+    mockProject([]);
+    const user = userEvent.setup();
+    const readDriveUpload = vi.fn().mockResolvedValue(new Uint8Array([0, 1]).buffer);
+    const forgetDriveUpload = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(vi.spyOn(platform, "getDesktopBridge"), { partial: true }).mockReturnValue({
+      rememberDriveUpload: vi.fn().mockResolvedValue("receipt"),
+      readDriveUpload,
+      forgetDriveUpload,
+    });
+    const send = vi
+      .mocked(uploadDriveFile)
+      .mockReset()
+      .mockImplementationOnce((_, _path, _file, signal) => waiting(signal))
+      .mockResolvedValue(undefined);
+    const view = renderDrive();
+    await screen.findByText("This directory is empty");
+    await user.upload(
+      view.container.querySelector<HTMLInputElement>("input[type=file]")!,
+      new File(["ab"], "original.bin"),
+    );
+    const panel = await openTransfers(user);
+    if (paused) await user.click(panel.getByRole("button", { name: "Pause upload of original.bin" }));
+    view.unmount();
+    renderDrive();
+    await screen.findByText("This directory is empty");
+    const next = await openTransfers(user);
+    if (paused) {
+      expect(readDriveUpload).not.toHaveBeenCalled();
+      await user.click(next.getByRole("button", { name: "Resume upload of original.bin" }));
+    }
+    expect(await next.findByText("Completed")).toBeVisible();
+    expect(readDriveUpload).toHaveBeenCalledWith("receipt", 0);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(forgetDriveUpload).toHaveBeenCalledWith("receipt");
+  });
 });

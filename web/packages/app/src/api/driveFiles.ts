@@ -88,7 +88,7 @@ async function transfer(
     await new Promise<void>((resolve, reject) => {
       xhr.onload = () => resolve();
       xhr.onabort = () => reject(new DOMException("Aborted", "AbortError"));
-      xhr.onerror = () => reject({ code: "drive_file_transfer_failed" });
+      xhr.onerror = () => reject({ code: "drive_file_transfer_failed", status: 0 });
       xhr.send(body);
     });
   } finally {

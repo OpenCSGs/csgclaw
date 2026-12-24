@@ -100,3 +100,28 @@ func TestDriveUploadConflicts(t *testing.T) {
 		t.Fatal(name)
 	}
 }
+
+func TestMultipartDriveAccess(t *testing.T) {
+	signInDriveTestAccount(t)
+	handler := (&Handler{serverAccessToken: "test-server"}).Routes()
+	for _, tc := range []struct {
+		action, body string
+		authorized   bool
+		want         int
+	}{
+		{"start", "{}", false, 401}, {"part", "data", false, 401}, {"complete", "", false, 401}, {"cancel", "", false, 401},
+		{"start", `{"path":"project/video.bin","source":"/local/file"}`, true, 400},
+		{"part", "data", true, 403}, {"complete", "", true, 403}, {"cancel", "", true, 403},
+		{"unknown", "", true, 400},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "http://localhost/api/v1/local/drive/files/uploads/0123456789abcdef0123456789abcdef/"+tc.action+"?drive_id=unrelated", strings.NewReader(tc.body))
+		if tc.authorized {
+			req.Header.Set("Authorization", "Bearer test-server")
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("action %s, authorized %t, got %d expected %d", tc.action, tc.authorized, rec.Code, tc.want)
+		}
+	}
+}
