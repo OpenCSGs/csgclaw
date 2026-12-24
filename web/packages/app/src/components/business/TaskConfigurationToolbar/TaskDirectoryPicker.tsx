@@ -25,6 +25,7 @@ import {
   readTaskDirectories,
   rememberTaskDirectory,
   readCloudTaskDirectories,
+  relativeDriveFolder,
   forgetCloudTaskDirectories,
   rememberCloudTaskDirectory,
   type CloudTaskDirectory,
@@ -118,6 +119,7 @@ export function TaskDirectoryPicker({
   const clearMissingSelection = useEffectEvent(async (removed: CloudTaskDirectory[]) => {
     if (!locked && removed.some((item) => item.id === cloudDrive?.id && item.directory === value)) {
       await onChoose("");
+      setError(t("driveRecentMissingReset"));
     }
   });
   useEffect(() => {
@@ -165,8 +167,9 @@ export function TaskDirectoryPicker({
       ? directoryName(effective)
       : automaticLabel;
   const selectionLabel = cloudDrive?.id ? `${t("driveCloudDrive")} · ${folderName}` : folderName;
+  const selectedPath = drive && relativeDriveFolder(drive.mount_point, value);
   const directoryDescription = cloudDrive?.id
-    ? `${t("driveCloudDrive")} · ${selectedCloud?.path || folderName}`
+    ? `${t("driveCloudDrive")} · ${selectedPath || selectedCloud?.path || folderName}`
     : effective || automaticHint;
   const label = repository ? (
     <>
@@ -356,7 +359,10 @@ export function TaskDirectoryPicker({
             label: (
               <span className={styles.directoryRow} title={choice.path || cloudFolderName(choice)}>
                 <Folder size={16} aria-hidden="true" />
-                <span>{cloudFolderName(choice)}</span>
+                <span>
+                  {cloudFolderName(choice)}
+                  {choice.path.includes("/") && <small className={styles.recentCloudPath}>{choice.path}</small>}
+                </span>
                 <Cloud size={13} aria-label={t("driveCloudDrive")} />
               </span>
             ),

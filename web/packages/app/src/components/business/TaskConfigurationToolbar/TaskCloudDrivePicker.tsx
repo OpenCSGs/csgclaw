@@ -1,5 +1,5 @@
-import { useRef, useState } from "react";
-import { ChevronRight, Cloud, Folder, Plus } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Check, ChevronRight, Cloud, Folder, Plus } from "lucide-react";
 import {
   Button,
   DialogBody,
@@ -11,6 +11,7 @@ import {
   TextInput,
 } from "@/components/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { getMissingDriveDirectories } from "@/api/driveWorkspace";
 import { getDriveChildFolderCounts, listDriveFiles } from "@/api/driveFiles";
 import { CreateDriveDirectoryDialog, DriveBreadcrumb, DriveDialogContent } from "@/components/business/CloudDrive";
 import type { TranslateFn } from "@/models/conversations";
@@ -42,13 +43,14 @@ export function TaskCloudDrivePicker(props: PickerProps) {
   const { openSettings } = useWorkspaceDialogs();
   const signedIn = isAuthenticated(account);
   const openingSettings = useRef(false);
+  const savingSelection = useRef(false);
   const [createDriveID, setCreateDriveID] = useState("");
   const creating = signedIn && drive?.drive_id === createDriveID;
   return (
     <DialogRoot
       open
       onOpenChange={(open) => {
-        if (!open && !creating) onClose();
+        if (!open && !creating && !savingSelection.current) onClose();
       }}
     >
       <DriveDialogContent
@@ -64,6 +66,7 @@ export function TaskCloudDrivePicker(props: PickerProps) {
             {...props}
             drive={drive}
             creating={creating}
+            savingSelection={savingSelection}
             setCreating={(open) => setCreateDriveID(open ? drive.drive_id : "")}
           />
         ) : (
@@ -111,19 +114,27 @@ export function TaskCloudDrivePicker(props: PickerProps) {
 function DriveFolders({
   id,
   value,
+  personal,
   drive,
   onSelect,
   onClose,
   t,
   creating,
   setCreating,
-}: PickerProps & { drive: PersonalDrive; creating: boolean; setCreating: (open: boolean) => void }) {
+  savingSelection,
+}: PickerProps & {
+  drive: PersonalDrive;
+  creating: boolean;
+  setCreating: (open: boolean) => void;
+  savingSelection: { current: boolean };
+}) {
   const queries = useQueryClient();
   const createButton = useRef<HTMLButtonElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const [path, setPath] = useState(
     () => (id === drive.drive_id && relativeDriveFolder(drive.mount_point, value)) || "",
   );
+  const [candidate, setCandidate] = useState(path);
   const [scope, setScope] = useState<"all" | "directory">(() =>
     id === drive.drive_id && value === drive.mount_point ? "all" : "directory",
   );
@@ -140,6 +151,11 @@ function DriveFolders({
     staleTime: 0,
     retry: false,
   });
+  const refreshPersonal = personal.refetch;
+  const mountCheckedAt = Math.max(query.dataUpdatedAt, query.errorUpdatedAt);
+  useEffect(() => {
+    if (mountCheckedAt) void refreshPersonal();
+  }, [mountCheckedAt, refreshPersonal]);
   const counts = useQuery({
     queryKey: [...key, "folder-counts"],
     queryFn: ({ signal }) => getDriveChildFolderCounts(drive.drive_id, queryPath, signal),
@@ -150,6 +166,14 @@ function DriveFolders({
   const parts = path ? path.split("/") : [];
   const createTitle = t(path ? "driveNewFolder" : "driveNewProject");
   const searching = Boolean(search.trim());
+  const missingFolder =
+    query.isError &&
+    typeof query.error === "object" &&
+    query.error !== null &&
+    "code" in query.error &&
+    query.error.code === "drive_file_missing";
+  const selectedPath = all ? "" : candidate;
+  const selectionLabel = [t("driveAllProjects"), ...selectedPath.split("/").filter(Boolean)].join(" / ");
   const ready = query.isSuccess && !query.isFetching;
   const folders = (query.data ?? [])
     .filter((f) => f.is_dir && f.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
@@ -157,18 +181,28 @@ function DriveFolders({
   function navigate(next: string) {
     if (saving) return;
     setPath(next);
+    setCandidate(next);
     setSearch("");
     setError(undefined);
   }
   async function select(directory: string) {
+    if (savingSelection.current) return;
+    savingSelection.current = true;
     setSaving(true);
     setError(undefined);
     try {
+      if (directory) {
+        const missing = await getMissingDriveDirectories(drive.drive_id, [directory], new AbortController().signal);
+        if (missing.includes(directory)) {
+          throw { code: "drive_file_missing", filePath: directory };
+        }
+      }
       await onSelect(cloudTaskDirectory(drive, directory));
       onClose();
     } catch (cause) {
       setError(cause);
     } finally {
+      savingSelection.current = false;
       setSaving(false);
     }
   }
@@ -178,12 +212,12 @@ function DriveFolders({
         <div
           className={styles.mountStatus}
           role="status"
-          data-state={ready ? "ready" : query.isError && !query.isFetching ? "error" : "pending"}
+          data-state={ready || missingFolder ? "ready" : query.isError && !query.isFetching ? "error" : "pending"}
         >
           <Cloud size={16} aria-hidden="true" />
           <span>
             {t(
-              ready
+              ready || missingFolder
                 ? "driveMountReady"
                 : query.isError && !query.isFetching
                   ? "driveMountUnavailable"
@@ -221,9 +255,10 @@ function DriveFolders({
               aria-label={t("driveSearchFolders")}
               placeholder={t("driveSearchFolders")}
               value={search}
+              disabled={saving}
               onChange={(e) => setSearch(e.target.value)}
             />
-            {!searching && <DriveBreadcrumb parts={parts} onNavigate={navigate} t={t} />}
+            <DriveBreadcrumb parts={parts} onNavigate={navigate} t={t} />
             <div className={styles.folderList}>
               {!searching && (
                 <button
@@ -247,7 +282,7 @@ function DriveFolders({
                       ? t(count === 1 ? "driveOneSubfolder" : "driveSubfolderCount", { count })
                       : undefined;
                   return (
-                    <div key={folder.name} className={styles.folderItem}>
+                    <div key={folder.name} className={styles.folderItem} data-selected={candidate === folder.path}>
                       <button
                         data-csg-control="button"
                         className={styles.folderRow}
@@ -263,16 +298,21 @@ function DriveFolders({
                         {description && <span className={styles.folderCount}>{description}</span>}
                         <ChevronRight size={14} aria-hidden="true" />
                       </button>
-                      <button
-                        type="button"
-                        data-csg-control="button"
+                      <Button
+                        size="sm"
+                        variant="secondaryGray"
                         className={styles.useFolder}
                         disabled={saving || !ready}
-                        aria-label={t("driveUseNamedFolder", { name: folder.name })}
-                        onClick={() => void select(folder.path)}
+                        aria-pressed={candidate === folder.path}
+                        aria-label={t("driveSelectNamedFolder", { name: folder.name })}
+                        onClick={() => {
+                          setCandidate(folder.path);
+                          setError(undefined);
+                        }}
                       >
-                        {t("driveUseShort")}
-                      </button>
+                        {candidate === folder.path && <Check size={13} aria-hidden="true" />}
+                        {t(candidate === folder.path ? "driveFolderSelected" : "driveSelectFolder")}
+                      </Button>
                     </div>
                   );
                 })
@@ -287,6 +327,11 @@ function DriveFolders({
         {query.isError && !query.isFetching && (
           <div className={styles.mountError} role="alert">
             <span>{localizeAPIError(query.error, t)}</span>
+            {!all && path && (
+              <Button size="sm" variant="secondaryGray" onClick={() => navigate("")}>
+                {t("driveBackToRoot")}
+              </Button>
+            )}
             <Button size="sm" variant="secondaryGray" onClick={() => void query.refetch()}>
               {t("driveRetry")}
             </Button>
@@ -297,15 +342,15 @@ function DriveFolders({
             {localizeAPIError(error, t)}
           </p>
         )}
+        <div className={styles.cloudCurrent} role="group" aria-label={t("driveSelectedPath")}>
+          <Cloud size={16} aria-hidden="true" />
+          <div>
+            <span>{t("driveSelectedPath")}</span>
+            <strong aria-live="polite">{all || candidate ? selectionLabel : t("driveNoFolderSelected")}</strong>
+          </div>
+        </div>
       </DialogBody>
       <DialogFooter className={styles.cloudFooter}>
-        <span
-          className={styles.cloudCurrent}
-          title={all ? t("driveAllProjects") : [t("driveAllProjects"), ...parts].join("/")}
-        >
-          <Cloud size={13} />
-          <span>{all ? t("driveAllProjects") : (parts.at(-1) ?? t("driveAllProjects"))}</span>
-        </span>
         <Button size="sm" onClick={onClose} disabled={saving}>
           {t("cancel")}
         </Button>
@@ -313,8 +358,8 @@ function DriveFolders({
           size="sm"
           variant="primary"
           loading={saving}
-          disabled={saving || !ready || (!all && (!path || searching))}
-          onClick={() => void select(queryPath)}
+          disabled={saving || !ready || (!all && !candidate)}
+          onClick={() => void select(selectedPath)}
         >
           {t(all ? "driveUseAll" : "driveUseFolder")}
         </Button>
@@ -338,7 +383,6 @@ function DriveFolders({
             setCreating(false);
             navigate(directory);
             void queries.invalidateQueries({ queryKey: personalDriveFilesKey(drive) });
-            if (path) void select(directory);
           }}
         />
       )}

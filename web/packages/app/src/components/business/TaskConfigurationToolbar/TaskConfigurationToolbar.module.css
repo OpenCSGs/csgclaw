@@ -588,17 +588,9 @@
 }
 .useFolder {
   flex: none;
-  height: 26px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text);
-  cursor: pointer;
-  font: var(--text-xs-normal);
 }
-.useFolder:hover {
-  background: var(--panel);
+.folderItem[data-selected="true"] {
+  background: var(--panel-soft);
 }
 .folderRow > svg {
   flex: none;
@@ -615,8 +607,7 @@
   outline: 2px solid var(--primary);
   outline-offset: -2px;
 }
-.folderName,
-.cloudCurrent span {
+.folderName {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -642,17 +633,38 @@
   color: var(--danger);
 }
 .cloudCurrent {
-  display: inline-flex;
-  flex: 1 1 0;
-  gap: 6px;
-  align-items: center;
-  min-width: 0;
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
   color: var(--muted);
   font: var(--text-xs-normal);
 }
 .cloudCurrent svg {
   flex: none;
 }
+.cloudCurrent > div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.cloudCurrent strong {
+  color: var(--text);
+  font: var(--text-sm-medium);
+  overflow-wrap: anywhere;
+}
 .cloudFooter {
   align-items: center;
+}
+
+.recentCloudPath {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font: var(--text-xs-normal);
 }
