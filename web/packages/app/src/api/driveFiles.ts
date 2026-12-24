@@ -16,8 +16,18 @@ type DriveSearchResults = Pick<DriveUsage, "status" | "calculated_at"> & {
   next_cursor?: number;
 };
 
-export function searchDriveFiles(driveID: string, query: string, cursor: number, signal?: AbortSignal) {
-  return post<DriveSearchResults>(base + "search", { drive_id: driveID, query, cursor }, { signal });
+export function searchDriveFiles(
+  driveID: string,
+  query: string,
+  cursor: number,
+  signal?: AbortSignal,
+  hideHidden = false,
+) {
+  return post<DriveSearchResults>(
+    base + "search",
+    { drive_id: driveID, query, cursor, hide_hidden: hideHidden },
+    { signal },
+  );
 }
 
 export async function listDriveFiles(driveID: string, path: string, signal?: AbortSignal, requireMount = false) {
@@ -38,6 +48,9 @@ export async function getDriveChildFolderCounts(driveID: string, path: string, s
 }
 export function createDriveDirectory(driveID: string, path: string, requireMount = false) {
   return post<void>(base + "mkdir", { drive_id: driveID, path, require_mount: requireMount });
+}
+export function ensureDriveDirectory(driveID: string, path: string, signal: AbortSignal) {
+  return post<void>(base + "mkdir", { drive_id: driveID, path, exist_ok: true }, { signal });
 }
 export function deleteDriveEntry(driveID: string, path: string, isDir: boolean) {
   return post<void>(base + "delete", { drive_id: driveID, path, is_dir: isDir });

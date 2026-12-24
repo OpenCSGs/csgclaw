@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDriveUploadConflicts(t *testing.T) {
@@ -27,7 +29,9 @@ func TestDriveUploadConflicts(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "http://localhost/api/v1/local/drive/files/upload?"+query.Encode(), strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer test-server")
 		res := httptest.NewRecorder()
-		api.ServeHTTP(res, req)
+		ctx, cancel := context.WithTimeout(req.Context(), 2*time.Second)
+		defer cancel()
+		api.ServeHTTP(res, req.WithContext(ctx))
 		if res.Code != want {
 			t.Fatalf("upload %q with %q: got %d, want %d: %s", name, conflict, res.Code, want, res.Body.String())
 		}
@@ -66,6 +70,30 @@ func TestDriveUploadConflicts(t *testing.T) {
 	check("folder/图 + 6 (1).png", "existing")
 	check("folder/图 + 6 (2).png", "copy")
 	upload(file, "new", "overwrite", 201)
+	check(file, "new")
+	for _, action := range []string{"", "overwrite", "rename"} {
+		body := upload(file+"/sub/child.txt", "payload", action, 409)
+		if !strings.Contains(body, "drive_upload_parent_file") || !strings.Contains(body, `"file_path":"folder/图 + 6.png"`) {
+			t.Fatalf("wrong parent conflict for %q: %s", action, body)
+		}
+		check(file, "new")
+	}
+	mkdir := func(name string, allowExisting bool, want int) {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{"drive_id": "saved-resource", "path": name, "exist_ok": allowExisting})
+		req := httptest.NewRequest(http.MethodPost, "http://localhost/api/v1/local/drive/files/mkdir", strings.NewReader(string(body)))
+		req.Header.Set("Authorization", "Bearer test-server")
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("mkdir %q: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	mkdir("nested/empty", true, 201)
+	mkdir("nested/empty", true, 201)
+	mkdir("nested/empty", false, 409)
+	mkdir(file+"/empty", true, 409)
+	mkdir(file, true, 409)
 	check(file, "new")
 	upload(".env", "old", "", 201)
 	if name := upload(".env", "copy", "rename", 201); name != ".env (1)" {

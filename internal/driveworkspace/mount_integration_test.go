@@ -234,7 +234,7 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := remote.scanUsage(t.Context())
+	snapshot, err := remote.scanUsage(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

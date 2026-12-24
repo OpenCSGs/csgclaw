@@ -13,8 +13,11 @@ export function DriveTransfersProvider({ children }: { children: ReactNode }) {
   return (
     <DriveTransfersContext.Provider value={transfers}>
       {children}
-      {(transfers.rows.length > 0 || transfers.duplicates.length > 0) &&
-        createPortal(<DriveTransferPanel transfers={transfers} t={t} />, transfers.preview ?? document.body)}
+      {(transfers.anchor || transfers.rows.length > 0 || transfers.duplicates.length > 0) &&
+        createPortal(
+          <DriveTransferPanel transfers={transfers} t={t} />,
+          transfers.preview ?? transfers.anchor ?? document.body,
+        )}
     </DriveTransfersContext.Provider>
   );
 }

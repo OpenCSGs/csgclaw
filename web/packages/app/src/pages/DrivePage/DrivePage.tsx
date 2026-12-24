@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   ArrowDown,
@@ -6,6 +6,7 @@ import {
   ArrowUp,
   ChevronDown,
   ChevronRight,
+  MessageCircle,
   MoreHorizontal,
   Cloud,
   Download,
@@ -20,6 +21,7 @@ import {
 } from "lucide-react";
 import {
   Checkbox,
+  IconButton,
   Button,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
@@ -35,7 +37,7 @@ import {
 import { useWorkspaceControllerContext, useWorkspaceDialogs } from "@/hooks/workspace";
 import type { PersonalDrive } from "@/api/driveWorkspace";
 import { listDriveFiles, openDriveEntry, type DriveFile, type DriveSelectionEntry } from "@/api/driveFiles";
-import { useDriveTransfers } from "@/components/business/DriveTransfers";
+import { pickUploadFolder, useDriveTransfers } from "@/components/business/DriveTransfers";
 import { DriveBreadcrumb, CreateDriveDirectoryDialog } from "@/components/business/CloudDrive";
 import { FileTypeIcon } from "@/components/business/FileTypeIcon";
 import { documentPreviewKind, syntaxLanguageForFile } from "@/components/business/DocumentPreviewPanel";
@@ -47,6 +49,8 @@ import DriveSearchResults from "./DriveSearchResults";
 import { DriveFilePreviewDrawer } from "./components/DriveFilePreviewDrawer";
 import { useDriveBrowserData, useDrivePageAccount } from "./useDriveBrowserData";
 import DeleteDriveEntriesDialog from "./DeleteDriveEntriesDialog";
+import { workspaceAccess } from "@/hooks/workspace/useWorkspaceDirectory";
+import { isHiddenPath, useDriveVisibility } from "./useDriveVisibility";
 import styles from "./DrivePage.module.css";
 
 const join = (dir: string, name: string) => (dir ? dir + "/" + name : name);
@@ -115,7 +119,7 @@ export default function DrivePage() {
   }
   return (
     <DriveBrowser
-      key={personal.data.drive_id}
+      key={JSON.stringify([workspaceAccess(authStatus).accountKey, personal.data.drive_id])}
       drive={personal.data}
       accountError={personal.error}
       retryAccount={personal.refetch}
@@ -141,8 +145,11 @@ function DriveBrowser({
   navigate: (dir: string) => void;
   refreshMount: () => Promise<unknown>;
 }) {
-  const { sidebarProps } = useWorkspaceControllerContext();
+  const { sidebarProps, floatingChatProps } = useWorkspaceControllerContext();
   const { t, locale } = sidebarProps!;
+  const { showHidden, setShowHidden } = useDriveVisibility(workspaceAccess(sidebarProps?.authStatus).accountKey);
+  const scroll = useRef<HTMLDivElement>(null);
+  const atBottom = useRef(false);
   const driveID = drive.drive_id;
   const modifiedTime = useMemo(
     () =>
@@ -219,14 +226,20 @@ function DriveBrowser({
     usage.unavailable && usage.data?.calculated_at
       ? capacity + " · " + t("driveUsageAsOf", { time: modifiedTime.format(new Date(usage.data.calculated_at)) })
       : capacity;
-  const projects = (root.data ?? []).filter((f) => f.is_dir);
+  const showError = Boolean(current.error || root.error || accountError || (!dialog && error));
+  useLayoutEffect(() => {
+    const el = scroll.current;
+    if (el && showError && atBottom.current) el.scrollTop = el.scrollHeight;
+  }, [showError]);
+  const projects = (root.data ?? []).filter((f) => f.is_dir && (showHidden || !isHiddenPath(f.name)));
   const entries = useMemo(() => {
-    if (searching) return [];
-    const rows = (current.data ?? []).map((entry) => {
-      const size = entry.is_dir ? directorySizes?.[entry.name] : entry.size_bytes;
-      const time = Date.parse(entry.modified_at ?? "");
-      return { ...entry, size: typeof size === "number" ? size : -1, modified: Number.isFinite(time) ? time : null };
-    });
+    const rows = (current.data ?? [])
+      .filter((f) => showHidden || !isHiddenPath(join(currentDir, f.name)))
+      .map((entry) => {
+        const size = entry.is_dir ? directorySizes?.[entry.name] : entry.size_bytes;
+        const time = Date.parse(entry.modified_at ?? "");
+        return { ...entry, size: typeof size === "number" ? size : -1, modified: Number.isFinite(time) ? time : null };
+      });
     return rows.sort((a, b) => {
       if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1;
       if (sort.key === "size" && a.size < 0 !== b.size < 0) return a.size < 0 ? 1 : -1;
@@ -240,7 +253,14 @@ function DriveBrowser({
             : a.name.localeCompare(b.name, locale, { numeric: true });
       return (sort.desc ? -by : by) || a.name.localeCompare(b.name, locale);
     });
-  }, [current.data, searching, sort, locale, directorySizes]);
+  }, [current.data, currentDir, showHidden, sort, locale, directorySizes]);
+  // Never keep a selection for a vanished path or a replacement of another type.
+  useLayoutEffect(() => {
+    if (!current.data || checked.dir !== currentDir || !checked.entries.length) return;
+    const types = new Map(entries.map((entry) => [entry.name, entry.is_dir]));
+    const valid = checked.entries.filter((entry) => types.get(entry.name) === entry.is_dir);
+    if (valid.length !== checked.entries.length) setChecked({ dir: currentDir, entries: valid });
+  }, [entries, checked, currentDir, current.data]);
   const selectedEntries = checked.dir === currentDir ? checked.entries : [];
   const checkedNames = new Set(selectedEntries.map((entry) => entry.name));
   const busy = !!pending;
@@ -264,6 +284,19 @@ function DriveBrowser({
     const input = event.currentTarget;
     transfers.upload(currentDir, Array.from(input.files ?? []));
     input.value = "";
+  }
+  async function uploadFolder() {
+    try {
+      const items = await pickUploadFolder();
+      if (items) transfers.upload(currentDir, items);
+      else {
+        setError(t("driveFolderFilesOnly"));
+        folderInput.current?.click();
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      setError(t("driveFolderReadError"));
+    }
   }
   async function mountDrive() {
     if (mounting) return;
@@ -291,6 +324,43 @@ function DriveBrowser({
       setPending("");
     }
   }
+  const sortMenu = (
+    <DropdownMenuRoot>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          className={styles.sortButton}
+          aria-label={t("driveSortDisplay")}
+          title={t("driveSortDisplay")}
+        >
+          <ArrowDownWideNarrow size={16} />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className={styles.sortMenu}>
+        <DropdownMenuLabel>{t("driveSort")}</DropdownMenuLabel>
+        {(["name", "size", "modTime"] as const).map((key) => (
+          <DropdownMenuCheckboxItem key={key} checked={sort.key === key} onSelect={() => setSort({ ...sort, key })}>
+            {t("driveColumn_" + key)}
+          </DropdownMenuCheckboxItem>
+        ))}
+        <DropdownMenuSeparator />
+        {[true, false].map((desc) => (
+          <DropdownMenuCheckboxItem
+            key={String(desc)}
+            checked={sort.desc === desc}
+            onSelect={() => setSort({ ...sort, desc })}
+          >
+            {t(desc ? "driveSortDescending" : "driveSortAscending")}
+          </DropdownMenuCheckboxItem>
+        ))}
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>{t("driveDisplayOptions")}</DropdownMenuLabel>
+        <DropdownMenuCheckboxItem checked={showHidden} onCheckedChange={setShowHidden}>
+          {t("driveShowHidden")}
+        </DropdownMenuCheckboxItem>
+      </DropdownMenuContent>
+    </DropdownMenuRoot>
+  );
   return (
     <section className={styles.page}>
       <header className={styles.header}>
@@ -335,6 +405,7 @@ function DriveBrowser({
             </div>
           )}
         </div>
+        <div ref={transfers.setAnchor} className={styles.transferAnchor} />
         <label className={styles.search}>
           <Search size={15} />
           <input
@@ -361,18 +432,31 @@ function DriveBrowser({
       )}
       <div className={styles.layout}>
         <aside className={styles.projects} aria-label={t("driveAllProjects")}>
-          <button
-            className={styles.newProject}
-            disabled={busy || !root.isSuccess}
-            onClick={() => showCreate("project")}
-          >
-            <Plus size={16} />
-            {t("driveNewProject")}
-          </button>
+          <div className={styles.projectTools}>
+            <button
+              className={styles.newProject}
+              disabled={busy || !root.isSuccess}
+              onClick={() => showCreate("project")}
+            >
+              <Plus size={16} />
+              {t("driveNewProject")}
+            </button>
+            {floatingChatProps && (
+              <IconButton
+                size="sm"
+                variant="secondaryGray"
+                label={t("floatingChatOpen")}
+                title={t("floatingChatOpen")}
+                icon={<MessageCircle size={16} />}
+                onClick={() => floatingChatProps.onOpenChange(!floatingChatProps.open)}
+              />
+            )}
+          </div>
           <nav className={styles.projectList} aria-label={t("driveAllProjects")}>
             {projects.map((p) => (
               <button
                 key={p.name}
+                data-hidden-item={isHiddenPath(p.name)}
                 disabled={busy}
                 aria-current={parts[0] === p.name ? "page" : undefined}
                 onClick={() => openDir(p.name)}
@@ -385,7 +469,9 @@ function DriveBrowser({
         </aside>
         {searching && (
           <DriveSearchResults
-            key={query}
+            key={JSON.stringify([query, showHidden])}
+            showHidden={showHidden}
+            options={sortMenu}
             driveID={driveID}
             query={query}
             t={t}
@@ -408,40 +494,7 @@ function DriveBrowser({
           <div className={styles.actions}>
             <DriveBreadcrumb parts={parts} onNavigate={openDir} t={t} />
             <div className={styles.tools}>
-              <DropdownMenuRoot>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    className={styles.sortButton}
-                    aria-label={t("driveSort")}
-                    title={t("driveSort")}
-                  >
-                    <ArrowDownWideNarrow size={16} />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuLabel>{t("driveSort")}</DropdownMenuLabel>
-                  {(["name", "size", "modTime"] as const).map((key) => (
-                    <DropdownMenuCheckboxItem
-                      key={key}
-                      checked={sort.key === key}
-                      onSelect={() => setSort({ ...sort, key })}
-                    >
-                      {t("driveColumn_" + key)}
-                    </DropdownMenuCheckboxItem>
-                  ))}
-                  <DropdownMenuSeparator />
-                  {[true, false].map((desc) => (
-                    <DropdownMenuCheckboxItem
-                      key={String(desc)}
-                      checked={sort.desc === desc}
-                      onSelect={() => setSort({ ...sort, desc })}
-                    >
-                      {t(desc ? "driveSortDescending" : "driveSortAscending")}
-                    </DropdownMenuCheckboxItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenuRoot>
+              {!searching && sortMenu}
               <Button size="sm" disabled={busy || !current.isSuccess} onClick={() => showCreate("folder")}>
                 <FolderPlus size={16} />
                 {t("driveNewFolder")}
@@ -459,7 +512,7 @@ function DriveBrowser({
                     <Upload size={16} aria-hidden="true" />
                     {t("driveUploadFiles")}
                   </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => folderInput.current?.click()}>
+                  <DropdownMenuItem onSelect={() => void uploadFolder()}>
                     <FolderPlus size={16} aria-hidden="true" />
                     {t("driveUploadFolder")}
                   </DropdownMenuItem>
@@ -512,7 +565,15 @@ function DriveBrowser({
               {pending}
             </p>
           )}
-          <div className={styles.scroll}>
+          <div
+            ref={scroll}
+            className={styles.scroll}
+            onScroll={(event) => {
+              const el = event.currentTarget;
+              atBottom.current =
+                el.scrollHeight > el.clientHeight && el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
+            }}
+          >
             <table className={styles.table}>
               <colgroup>
                 <col className={styles.selectionColumn} />
@@ -559,6 +620,7 @@ function DriveBrowser({
                 {entries.map((f) => (
                   <tr
                     key={f.name}
+                    data-hidden-item={isHiddenPath(f.path) || isHiddenPath(currentDir)}
                     data-selected={checkedNames.has(f.name)}
                     onContextMenu={(event) => {
                       if (!busy) {
@@ -677,11 +739,20 @@ function DriveBrowser({
             </table>
             {!entries.length && !current.isError && (
               <p role="status" className={styles.empty}>
-                {t(current.isPending ? "driveRefreshing" : "driveEmptyDirectory")}
+                {!showHidden && current.data?.length ? (
+                  <>
+                    {t("driveOnlyHidden")}{" "}
+                    <Button size="sm" variant="linkColor" onClick={() => setShowHidden(true)}>
+                      {t("driveShowHidden")}
+                    </Button>
+                  </>
+                ) : (
+                  t(current.isPending ? "driveRefreshing" : "driveEmptyDirectory")
+                )}
               </p>
             )}
           </div>
-          {(current.error || root.error || accountError || (!dialog && error)) && (
+          {showError && (
             <p role="alert" className={styles.notice}>
               {error || localizeAPIError(current.error ?? root.error ?? accountError, t)}{" "}
               <Button

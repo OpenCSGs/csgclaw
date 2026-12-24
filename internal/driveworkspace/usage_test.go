@@ -46,7 +46,7 @@ func TestUsageIncludesEmptyFoldersAndRootFiles(t *testing.T) {
 			return nil, nil
 		}
 	})
-	s, err := readUsage(t.Context(), list, testBucket)
+	s, err := readUsage(t.Context(), list, testBucket, sidecarScanner{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestUsageDiscardsIncompleteListings(t *testing.T) {
 				IsTruncated: aws.Bool(true), NextContinuationToken: aws.String("next")}, nil
 		},
 	} {
-		if s, err := readUsage(t.Context(), list, testBucket); err == nil || s != nil {
+		if s, err := readUsage(t.Context(), list, testBucket, sidecarScanner{}); err == nil || s != nil {
 			t.Fatal(s, err)
 		}
 	}

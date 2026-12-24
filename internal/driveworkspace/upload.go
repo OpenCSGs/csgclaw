@@ -10,7 +10,10 @@ import (
 	"strings"
 )
 
-var ErrUploadFolderExists = errors.New("drive_upload_folder_exists")
+var (
+	ErrUploadFolderExists = errors.New("drive_upload_folder_exists")
+	ErrUploadParentFile   = errors.New("drive_upload_parent_file")
+)
 
 type UploadTarget interface {
 	Upload(context.Context, string, string) error

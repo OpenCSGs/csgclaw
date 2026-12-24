@@ -48,7 +48,7 @@ func (s *usageSnapshot) buildSearchIndex() {
 
 const searchPageSize = 100
 
-func (c *UsageCache) Search(ctx context.Context, f *Files, query string, cursor int) (SearchResults, error) {
+func (c *UsageCache) Search(ctx context.Context, f *Files, query string, cursor int, hideHidden bool) (SearchResults, error) {
 	s, status := c.snapshot(f, false)
 	result := SearchResults{Status: status, Entries: []EntryRef{}}
 	if s == nil {
@@ -62,6 +62,9 @@ func (c *UsageCache) Search(ctx context.Context, f *Files, query string, cursor 
 			return SearchResults{}, ctx.Err()
 		}
 		entry := &s.index[i]
+		if hideHidden && (strings.HasPrefix(entry.Path, ".") || strings.Contains(entry.Path, "/.")) {
+			continue
+		}
 		if result.match(entry.EntryRef, entry.name, query, i) {
 			break
 		}
@@ -82,7 +85,7 @@ func (r *SearchResults) match(entry EntryRef, name, query string, index int) boo
 }
 
 func (f *Files) Search(ctx context.Context, cache *UsageCache, query string, cursor int) (SearchResults, error) {
-	return cache.Search(ctx, f, query, cursor)
+	return cache.Search(ctx, f, query, cursor, false)
 }
 
 func (f MountedFiles) Search(ctx context.Context, _ *UsageCache, query string, cursor int) (SearchResults, error) {

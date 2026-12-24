@@ -1007,16 +1007,20 @@ Paths use `/` and are relative to the Drive root, including paths in search and 
 | `personal` | Empty object | `200 {drive_id, legacy_drive_ids?, user_id, mount_point, can_open_locally}` |
 | `usage` | `path?: string = ""`, `refresh?: boolean = false` | `200 {status, quota_bytes?, used_bytes?, directory_bytes, calculated_at?}` |
 | `files/list` | `path?: string = ""`, `require_mount?: boolean = false` | `200 {entries: [{path, is_dir, name, size_bytes?, modified_at?, mime_type}]}` |
-| `files/search` | `query: string`, `cursor?: integer = 0` | `200 {status, entries: [{path, is_dir}], next_cursor?}` |
+| `files/search` | `query: string`, `cursor?: integer = 0`, `hide_hidden?: boolean = false` | `200 {status, entries: [{path, is_dir}], next_cursor?}` |
 | `files/folder-counts` | `path?: string = ""`, `require_mount?: boolean = false` | `200 {folder_counts: {<child name>: integer}}` |
 | `missing-directories` | `paths: string[]` (at most 20) | `200 {missing_paths: string[]}` |
 | `files/download` | `path: string`, `entries: {name: string, is_dir: boolean}[]` | Single file or ZIP attachment. A changed type returns `409`. Entry errors include the Drive-relative `error.file_path`; failed requests return no attachment. |
-| `files/mkdir` | `path: string`, `require_mount?: boolean = false` | `201`, empty body |
+| `files/mkdir` | `path: string`, `require_mount?: boolean = false`, `exist_ok?: boolean = false` | `201`, empty body |
 | `files/upload` | Query parameters `drive_id`, `path`, optional `conflict` (`overwrite` or `rename`). Body contains one file as `application/octet-stream` | `201`, empty body or `{"name":"report (1).pdf"}` after a rename |
 | `files/delete` | `path: string`, `is_dir: boolean` | `204`, empty body, including when the entry is already absent |
 | `files/open` | `path: string` | `204`, empty body |
 
 Uploads return `409` by default if the name is taken. Retry that file with `conflict=overwrite` to replace a file or `conflict=rename` to use the first available numbered name. A directory with the same name returns `409 drive_upload_folder_exists` unless renaming. Skipping requires no request.
+
+Folder uploads can use `files/mkdir` with `exist_ok: true` to create nested empty folders and accept existing directories. If a file blocks a folder path, both directory creation and file upload return `409 drive_upload_parent_file` with the blocking path in `error.file_path`. Rename the folder or choose another destination.
+
+With `hide_hidden: true`, search excludes paths containing any dot-prefixed component before pagination. Listings retain all entries. Directory sizes and folder ZIPs exclude identified macOS AppleDouble metadata files. Explicit file downloads remain available.
 
 In the personal Drive response, `user_id` is the signed-in account name and `mount_point` is the absolute path to `~/CSGDrive/<site>/<user_id>`. Production, STG, and QA retain the directory names `hub`, `opencsg-stg`, and `qa`, respectively. Other sites use the full hostname, such as `~/CSGDrive/yan.opencsg.com/alice`.
 

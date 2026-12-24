@@ -13,6 +13,7 @@ import (
 )
 
 type driveFileRequest struct {
+	ExistOK bool `json:"exist_ok,omitempty"`
 	drivePathRequest
 	RequireMount bool `json:"require_mount,omitempty"`
 }
@@ -23,6 +24,7 @@ type driveFileOperations interface {
 	List(context.Context, string) ([]driveworkspace.FileEntry, error)
 	ChildFolderCounts(context.Context, string) (map[string]int, error)
 	Mkdir(context.Context, string) error
+	EnsureDirectory(context.Context, string) error
 	Delete(context.Context, string, bool) error
 	driveworkspace.UploadTarget
 }
@@ -59,7 +61,7 @@ func driveFileError(w http.ResponseWriter, err error) {
 		status = http.StatusBadRequest
 	case errors.Is(err, driveworkspace.ErrFileMissing):
 		status = http.StatusNotFound
-	case errors.Is(err, driveworkspace.ErrFileExists), errors.Is(err, driveworkspace.ErrUploadFolderExists), errors.Is(err, driveworkspace.ErrDownloadTypeChanged):
+	case errors.Is(err, driveworkspace.ErrFileExists), errors.Is(err, driveworkspace.ErrUploadFolderExists), errors.Is(err, driveworkspace.ErrUploadParentFile), errors.Is(err, driveworkspace.ErrDownloadTypeChanged):
 		status = http.StatusConflict
 	case errors.Is(err, driveworkspace.ErrFileTransfer):
 	default:
@@ -169,7 +171,11 @@ func (h *Handler) handleDriveFileMkdir(w http.ResponseWriter, r *http.Request) {
 	if files == nil {
 		return
 	}
-	if err := files.Mkdir(r.Context(), req.Path); err != nil {
+	mkdir := files.Mkdir
+	if req.ExistOK {
+		mkdir = files.EnsureDirectory
+	}
+	if err := mkdir(r.Context(), req.Path); err != nil {
 		driveFileError(w, err)
 		return
 	}

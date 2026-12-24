@@ -48,6 +48,12 @@ func TestCloudFilesAgainstS3(t *testing.T) {
 	if err = f.Upload(ctx, "Project/docs/a.txt", source); err != nil {
 		t.Fatal(err)
 	}
+	if err := f.EnsureDirectory(ctx, "Project/docs"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.EnsureDirectory(ctx, "Project/docs/a.txt/nested"); !errors.Is(err, ErrUploadParentFile) {
+		t.Errorf("file as upload parent: %v", err)
+	}
 	var downloaded bytes.Buffer
 	if _, _, err = WriteDownload(ctx, f, "Project/docs", []DownloadEntry{{Name: "a.txt"}}, &downloaded); err != nil || downloaded.String() != "sample" {
 		t.Fatalf("remote download: %q, %v", downloaded.Bytes(), err)
@@ -184,6 +190,19 @@ func TestCloudFilesAgainstS3(t *testing.T) {
 	if err = f.Mkdir(ctx, "../outside"); !errors.Is(err, ErrFilePath) {
 		t.Fatal(err)
 	}
+	if err := f.EnsureDirectory(ctx, "docs"); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string][]byte{"readme": []byte("readme"), ".config": []byte("ok"), "._readme": appleDoubleFixture(), "._ordinary": bytes.Repeat([]byte("data"), 16)} {
+		if err := os.WriteFile(source, body, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Upload(ctx, "docs/"+name, source); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkSidecarDownload(t, f)
+
 }
 
 func TestDeleteRejectsInvalidDrivePaths(t *testing.T) {

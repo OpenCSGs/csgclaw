@@ -165,14 +165,49 @@ func (f MountedFiles) ChildFolderCounts(ctx context.Context, rel string) (map[st
 	return counts, nil
 }
 
-func (f MountedFiles) Mkdir(_ context.Context, rel string) error {
+func (f MountedFiles) directoryError(dir string, cause error) error {
+	for dir != "." {
+		info, err := f.Root.Lstat(filepath.FromSlash(dir))
+		if err == nil {
+			if !info.IsDir() {
+				return &EntryError{Path: dir, Err: ErrUploadParentFile}
+			}
+			break
+		}
+		dir = path.Dir(dir)
+	}
+	// A parent error cannot be resolved by renaming the leaf.
+	if errors.Is(cause, fs.ErrExist) {
+		return ErrFileTransfer
+	}
+	return fileError(cause)
+}
+
+func (f MountedFiles) EnsureDirectory(ctx context.Context, rel string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if rel == "." {
+		return nil
+	}
+	name, err := mountedName(rel)
+	if err != nil {
+		return err
+	}
+	if err = f.Root.MkdirAll(name, 0700); err != nil {
+		return f.directoryError(rel, err)
+	}
+	return nil
+}
+
+func (f MountedFiles) Mkdir(ctx context.Context, rel string) error {
 	name, err := mountedName(rel)
 	if err != nil {
 		return err
 	}
 	parent := filepath.Dir(name)
-	if err = f.Root.MkdirAll(parent, 0700); err != nil {
-		return fileError(err)
+	if err = f.EnsureDirectory(ctx, path.Dir(rel)); err != nil {
+		return err
 	}
 	if err = f.Root.Mkdir(name, 0700); !errors.Is(err, fs.ErrExist) {
 		return fileError(err)
@@ -220,8 +255,8 @@ func (f MountedFiles) Upload(ctx context.Context, rel, localFile string) error {
 		return fileError(err)
 	}
 	defer src.Close()
-	if err := f.Root.MkdirAll(filepath.Dir(name), 0700); err != nil {
-		return fileError(err)
+	if err := f.EnsureDirectory(ctx, path.Dir(rel)); err != nil {
+		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -248,7 +283,7 @@ func (f MountedFiles) Overwrite(ctx context.Context, rel, localFile string) erro
 		return f.Upload(ctx, rel, localFile)
 	}
 	if err != nil {
-		return fileError(err)
+		return f.directoryError(path.Dir(rel), err)
 	}
 	if !info.Mode().IsRegular() {
 		return ErrFileExists
@@ -324,6 +359,15 @@ func (f MountedFiles) downloadChildren(ctx context.Context, rel string) ([]FileE
 		entry, err := f.stat(ctx, child)
 		if err != nil {
 			return nil, &EntryError{Path: child, Err: err}
+		}
+		if !entry.IsDir && mayBeAppleDouble(name) {
+			if file, err := f.openDownloadEntry(ctx, child, false); err == nil {
+				metadata, _ := isAppleDouble(file)
+				file.Close()
+				if metadata {
+					continue
+				}
+			}
 		}
 		children = append(children, entry)
 	}

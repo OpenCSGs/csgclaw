@@ -194,23 +194,22 @@ func (f *Files) Delete(ctx context.Context, rel string, directory bool) error {
 	return remoteError(f.run(ctx, nil, command, "--retries", "1", f.account.remote(rel)))
 }
 
-// Folder uploads carry browser-relative paths. Create missing parent markers
-// from the root down, and reject any file already occupying a parent path.
-func (f *Files) ensureDirectory(ctx context.Context, dir string) error {
+// EnsureDirectory creates the markers needed for a folder upload, including empty leaves.
+func (f *Files) EnsureDirectory(ctx context.Context, dir string) error {
 	if dir == "." {
 		return nil
 	}
 	entry, err := f.stat(ctx, dir)
 	if err == nil {
 		if !entry.IsDir {
-			return ErrFilePath
+			return &EntryError{Path: dir, Err: ErrUploadParentFile}
 		}
 		return nil
 	}
 	if !errors.Is(err, ErrFileMissing) {
 		return err
 	}
-	if err = f.ensureDirectory(ctx, path.Dir(dir)); err != nil {
+	if err = f.EnsureDirectory(ctx, path.Dir(dir)); err != nil {
 		return err
 	}
 	return remoteError(f.run(ctx, nil, "mkdir", f.account.remote(dir)))
@@ -228,7 +227,7 @@ func (f *Files) upload(ctx context.Context, rel, localFile string, overwrite boo
 	if !ValidFilePath(rel) {
 		return ErrFilePath
 	}
-	if err := f.ensureDirectory(ctx, path.Dir(rel)); err != nil {
+	if err := f.EnsureDirectory(ctx, path.Dir(rel)); err != nil {
 		return err
 	}
 	return f.write(ctx, rel, overwrite, func() error {

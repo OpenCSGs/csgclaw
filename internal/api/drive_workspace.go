@@ -129,9 +129,10 @@ func (h *Handler) CloseDriveUsage() { h.driveUsage.Close() }
 
 func (h *Handler) handleDriveSearch(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		DriveID string `json:"drive_id"`
-		Query   string `json:"query"`
-		Cursor  int    `json:"cursor"`
+		DriveID    string `json:"drive_id"`
+		Query      string `json:"query"`
+		Cursor     int    `json:"cursor"`
+		HideHidden bool   `json:"hide_hidden,omitempty"`
 	}
 	session := h.readDriveRequest(w, r, &req)
 	if session == nil || !requireDriveID(w, req.DriveID) {
@@ -147,7 +148,7 @@ func (h *Handler) handleDriveSearch(w http.ResponseWriter, r *http.Request) {
 		driveFileError(w, err)
 		return
 	}
-	result, err := h.driveUsage.Search(r.Context(), files, req.Query, req.Cursor)
+	result, err := h.driveUsage.Search(r.Context(), files, req.Query, req.Cursor, req.HideHidden)
 	if err != nil {
 		driveFileError(w, err)
 		return

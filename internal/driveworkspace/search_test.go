@@ -17,7 +17,7 @@ func TestDriveSearchAllProjects(t *testing.T) {
 	s, err := readUsage(t.Context(), objectPage(
 		driveObject("Alpha/设计/Readme.md", 8, now), driveObject("Beta/docs/README.md", 0, now),
 		driveObject("Beta/设计稿/", 0, now), driveObject("根文件.md", 8, now),
-	), testBucket)
+	), testBucket, sidecarScanner{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestDriveSearchAllProjects(t *testing.T) {
 		{"根文件", []EntryRef{{"根文件.md", false}}},
 		{"absent", nil},
 	} {
-		got, err := cache.Search(t.Context(), &Files{}, tc.term, 0)
+		got, err := cache.Search(t.Context(), &Files{}, tc.term, 0, false)
 		if err != nil || got.CalculatedAt == nil || !got.CalculatedAt.Equal(s.at) || !slices.Equal(got.Entries, tc.want) || got.NextCursor != 0 {
 			t.Fatalf("%s: %+v, %v", tc.term, got, err)
 		}
@@ -48,7 +48,7 @@ func TestDriveSearchCursor(t *testing.T) {
 	cursor := 0
 	var all []EntryRef
 	for {
-		page, err := cache.Search(t.Context(), &Files{}, "REPORT", cursor)
+		page, err := cache.Search(t.Context(), &Files{}, "REPORT", cursor, false)
 		if err != nil || len(page.Entries) > searchPageSize {
 			t.Fatal(page, err)
 		}
@@ -90,10 +90,26 @@ func BenchmarkDriveSearch100K(b *testing.B) {
 			cache := cachedSearch(s)
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, err := cache.Search(context.Background(), &Files{}, term, 0); err != nil {
+				if _, err := cache.Search(context.Background(), &Files{}, term, 0, false); err != nil {
 					b.Fatal(err)
 				}
 			}
 		})
+	}
+}
+
+func TestSearchFiltersHiddenAncestorsBeforePagination(t *testing.T) {
+	s := &usageSnapshot{files: []string{".root/report", "visible/normal/report", "visible/.report"}}
+	for i := 0; i < searchPageSize+2; i++ {
+		s.files = append(s.files, fmt.Sprintf("visible/.cache/report-%d", i))
+	}
+	cache := cachedSearch(s)
+	visible, err := cache.Search(t.Context(), &Files{}, "report", 0, true)
+	if err != nil || len(visible.Entries) != 1 || visible.Entries[0].Path != "visible/normal/report" || visible.NextCursor != 0 {
+		t.Fatal(visible, err)
+	}
+	all, err := cache.Search(t.Context(), &Files{}, "report", 0, false)
+	if err != nil || len(all.Entries) != searchPageSize || all.NextCursor == 0 {
+		t.Fatal(all, err)
 	}
 }

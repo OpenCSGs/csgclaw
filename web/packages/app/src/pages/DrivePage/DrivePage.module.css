@@ -9,6 +9,9 @@
   background: var(--panel);
   color: var(--text);
 }
+.page {
+  container-type: inline-size;
+}
 .login {
   align-items: center;
   justify-content: center;
@@ -64,6 +67,9 @@
   font: var(--text-sm-normal);
 }
 
+.mountState {
+  white-space: nowrap;
+}
 .mountState svg {
   flex: none;
 }
@@ -105,7 +111,7 @@
 .search {
   flex: none;
   gap: 8px;
-  width: min(320px, 40%);
+  width: min(48%, clamp(260px, 40%, 320px));
   height: 32px;
   padding: 0 10px;
   border: 1px solid var(--line);
@@ -315,6 +321,7 @@
   }
 }
 .scroll {
+  overflow-anchor: none;
   min-height: 0;
   flex: 1;
   overflow: auto;
@@ -355,6 +362,11 @@
 }
 .table td:last-child {
   padding: 0 20px 0 0;
+}
+.table td:nth-child(3),
+.table td:nth-child(4) {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .table th[aria-sort] {
   color: var(--text);
@@ -428,12 +440,23 @@ button.fileName:hover .nameText {
   outline: 2px solid var(--primary);
   outline-offset: -2px;
 }
+@container (max-width: 800px) {
+  .driveHeading {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 2px 12px;
+  }
+  .capacity {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
 @container (max-width: 760px) {
   .selectionColumn {
     width: 42px;
   }
   .typeColumn {
-    width: 68px;
+    width: 86px;
   }
   .sizeColumn {
     width: 66px;
@@ -442,7 +465,7 @@ button.fileName:hover .nameText {
     width: 124px;
   }
   .actionsColumn {
-    width: 68px;
+    width: 50px;
   }
   .actions {
     padding-inline: 12px;
@@ -489,4 +512,34 @@ button.fileName:hover .nameText {
   .files {
     flex: 1;
   }
+}
+
+.transferAnchor {
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+.projectTools,
+.searchHeading {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: space-between;
+}
+.projectTools .newProject {
+  flex: 1;
+  min-width: 0;
+}
+.sortMenu {
+  min-width: max-content;
+}
+.page [data-hidden-item="true"] {
+  color: var(--muted);
+}
+.page [data-hidden-item="true"] :is(.fileName, .searchResultPath, button) {
+  color: var(--muted);
+}
+.page [data-hidden-item="true"] :is(svg, .fileIcon),
+.searchResults [data-hidden-item="true"] button > :first-child {
+  opacity: 0.65;
 }

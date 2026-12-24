@@ -1,18 +1,23 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui";
 import { FileTypeIcon } from "@/components/business/FileTypeIcon";
 import type { DriveEntryRef } from "@/api/driveFiles";
 import type { TranslateFn } from "@/models/conversations";
 import { useDriveSearch } from "./useDriveBrowserData";
+import { isHiddenPath } from "./useDriveVisibility";
 import styles from "./DrivePage.module.css";
 
 export default function DriveSearchResults({
   driveID,
+  showHidden,
+  options,
   query,
   t,
   onOpen,
 }: {
   driveID: string;
+  showHidden: boolean;
+  options: ReactNode;
   query: string;
   t: TranslateFn;
   onOpen: (entry: DriveEntryRef) => void;
@@ -24,18 +29,21 @@ export default function DriveSearchResults({
   }, []);
   const [cursors, setCursors] = useState([0]);
   const cursor = cursors[cursors.length - 1];
-  const search = useDriveSearch(driveID, query, cursor, enabled);
-  const entries = search.data?.entries ?? [];
+  const search = useDriveSearch(driveID, query, cursor, enabled, showHidden);
+  const entries = (search.data?.entries ?? []).filter((e) => showHidden || !isHiddenPath(e.path));
   const { unavailable } = search;
   const pending = search.isPending || (search.data?.status === "calculating" && !search.data.calculated_at);
   return (
     <section aria-label={t("driveSearchResults")} className={styles.searchResults}>
-      <h2>{t("driveSearchResults")}</h2>
+      <div className={styles.searchHeading}>
+        <h2>{t("driveSearchResults")}</h2>
+        {options}
+      </div>
       {unavailable && <p role="alert">{t("driveSearchUnavailable")}</p>}
       {!entries.length && !unavailable && <p role="status">{t(pending ? "driveSearching" : "driveNoSearchResults")}</p>}
       <ul>
         {entries.map((entry) => (
-          <li key={(entry.is_dir ? "d:" : "f:") + entry.path}>
+          <li data-hidden-item={isHiddenPath(entry.path)} key={(entry.is_dir ? "d:" : "f:") + entry.path}>
             <button type="button" onClick={() => onOpen(entry)}>
               <FileTypeIcon name={entry.path} isFolder={entry.is_dir} />
               <span className={styles.searchResultPath}>{entry.path}</span>

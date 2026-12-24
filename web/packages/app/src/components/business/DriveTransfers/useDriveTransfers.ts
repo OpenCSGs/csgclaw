@@ -2,11 +2,14 @@ import { createContext, useEffect, useContext, useLayoutEffect, useRef, useState
 import { apiErrorCode } from "@/api/client";
 import {
   downloadDriveEntries,
+  ensureDriveDirectory,
   uploadDriveFile,
   type DriveSelectionEntry,
   type UploadConflictAction,
 } from "@/api/driveFiles";
 import { getDesktopBridge } from "@/shared/platform/desktopBridge";
+
+import { relativeFile, type UploadItem } from "./folderSelection";
 
 const maxConcurrentUploads = 10;
 
@@ -18,10 +21,10 @@ export function uploadConflict(error: unknown) {
 
 type Upload = {
   direction: "upload";
-  files: File[];
-  failures: { file: File; error: unknown }[];
+  files: UploadItem[];
+  failures: { file: UploadItem; error: unknown }[];
   skipped: number;
-  actions?: Map<File, UploadConflictAction>;
+  actions?: Map<UploadItem, UploadConflictAction>;
   uploaded: number;
   bytes: number;
   total: number;
@@ -43,11 +46,12 @@ export type DriveTransfer = DriveSelectionEntry & {
   skipped?: number;
   conflicts?: string[];
   fileCount?: number;
+  includesFolders?: boolean;
   finished?: number;
   failure?: { error: unknown; path?: string; uploaded?: number; retryable: boolean };
 };
 
-export function uploadTasks(directory: string, files: File[]) {
+export function uploadTasks(directory: string, files: UploadItem[]) {
   const tasks: Task[] = [];
   const folders = new Map<string, Upload>();
   for (const file of files) {
@@ -96,7 +100,7 @@ function createUploadQueue(send: typeof uploadDriveFile) {
     let next = 0;
     let inFlight = 0;
     let paused = false;
-    const retryTogether: File[] = [];
+    const retryTogether: UploadItem[] = [];
 
     async function worker() {
       while (!signal.aborted && !paused && next < task.files.length) {
@@ -108,19 +112,22 @@ function createUploadQueue(send: typeof uploadDriveFile) {
         const path = task.directory ? task.directory + "/" + relative : relative;
         let sent = 0;
         try {
-          const savedName = await send(
-            task.driveID,
-            path,
-            file,
-            signal,
-            (loaded) => {
-              if (signal.aborted) return;
-              inFlight += loaded - sent;
-              sent = loaded;
-              report({ loaded: task.bytes + inFlight });
-            },
-            action,
-          );
+          const savedName =
+            "directory" in file
+              ? await ensureDriveDirectory(task.driveID, path, signal)
+              : await send(
+                  task.driveID,
+                  path,
+                  file,
+                  signal,
+                  (loaded) => {
+                    if (signal.aborted) return;
+                    inFlight += loaded - sent;
+                    sent = loaded;
+                    report({ loaded: task.bytes + inFlight });
+                  },
+                  action,
+                );
           if (signal.aborted) return;
           if (savedName && !task.is_dir) report({ name: savedName });
           task.bytes += file.size;
@@ -175,14 +182,17 @@ type DriveView = {
 export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile) {
   const [duplicates, setDuplicates] = useState<{ source: Source; tasks: Task[] }[]>([]);
   const [rows, setRows] = useState<DriveTransfer[]>([]);
-  const [panel, setPanel] = useState<{ direction: Direction; collapsed: boolean } | null>(null);
+  const [panel, setPanel] = useState<{ direction: Direction; open: boolean }>({ direction: "upload", open: false });
+  const [anchor, setAnchor] = useState<HTMLDivElement | null>(null);
   const [preview, setPreview] = useState<HTMLDivElement | null>(null);
   const view = useRef<DriveView | null>(null);
   const nextID = useRef(0);
+  const activeAccount = useRef(accountKey);
   const tasks = useRef(new Map<number, { task: QueuedTask; controller?: AbortController }>());
   const queues = useRef({ upload: createUploadQueue(send), download: Promise.resolve() });
 
   useLayoutEffect(() => {
+    activeAccount.current = accountKey;
     const pending = tasks.current;
     return () => {
       for (const { controller } of pending.values()) controller?.abort();
@@ -190,7 +200,7 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
       queues.current = { upload: createUploadQueue(send), download: Promise.resolve() };
       setRows([]);
       setDuplicates([]);
-      setPanel(null);
+      setPanel({ direction: "upload", open: false });
     };
   }, [accountKey, send]);
 
@@ -283,9 +293,10 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
   }
 
   function start(source: Source, batch: Task[]) {
-    if (!batch.length) return;
+    // A native picker may finish enumerating after an account switch.
+    if (!batch.length || activeAccount.current !== accountKey) return;
     const { direction, directory } = batch[0];
-    setPanel({ direction, collapsed: false });
+    setPanel({ direction, open: true });
     // Two selections can arrive before React has rendered the first queue update.
     const pending = new Set<string>();
     for (const { task, controller } of tasks.current.values()) {
@@ -320,7 +331,12 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
           is_dir: task.is_dir,
           status: "queued",
           loaded: 0,
-          ...(task.direction === "upload" && { total: task.total, fileCount: task.files.length, finished: 0 }),
+          ...(task.direction === "upload" && {
+            total: task.total,
+            fileCount: task.files.length,
+            includesFolders: task.files.some((f) => "directory" in f),
+            finished: 0,
+          }),
         };
       });
     if (rejected.length) setDuplicates((old) => [...old, { source, tasks: rejected }]);
@@ -349,15 +365,15 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
                 ({ task: t }) => t.directory === task.directory && t.name === root,
               )
             );
-            const replacement = new File([file], task.is_dir ? file.name : root, {
+            if (task.is_dir) {
+              const webkitRelativePath = root + file.webkitRelativePath.slice(task.name.length);
+              return "directory" in file ? { ...file, webkitRelativePath } : relativeFile(file, webkitRelativePath);
+            }
+            if ("directory" in file) return file;
+            return new File([file], root, {
               type: file.type,
               lastModified: file.lastModified,
             });
-            if (task.is_dir)
-              Object.defineProperty(replacement, "webkitRelativePath", {
-                value: root + file.webkitRelativePath.slice(task.name.length),
-              });
-            return replacement;
           })
         : [],
     );
@@ -410,18 +426,18 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
   }
 
   function close() {
-    setPanel(null);
+    setPanel((previous) => ({ ...previous, open: false }));
   }
   function clearFinished() {
     setRows((old) =>
       old.filter(
-        (row) => row.direction !== panel?.direction || !["completed", "skipped", "canceled"].includes(row.status),
+        (row) => row.direction !== panel.direction || !["completed", "skipped", "canceled"].includes(row.status),
       ),
     );
   }
   function clearDownloads() {
-    if (panel?.direction !== "download") return;
-    setPanel(null);
+    if (panel.direction !== "download") return;
+    setPanel({ direction: "upload", open: false });
     for (const [id, { task, controller }] of tasks.current) {
       if (task.direction !== "download") continue;
       controller?.abort();
@@ -433,6 +449,8 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
   return {
     view,
     preview,
+    anchor,
+    setAnchor,
     setPreview,
     start,
     rows,
@@ -464,7 +482,8 @@ export function useDriveTransfers(source: Source, view: DriveView) {
 
   return {
     setPreview,
-    upload: (directory: string, files: File[]) => start(source, uploadTasks(directory, files)),
+    setAnchor: queue.setAnchor,
+    upload: (directory: string, files: UploadItem[]) => start(source, uploadTasks(directory, files)),
     download: (directory: string, entries: DriveSelectionEntry[]) =>
       start(
         source,

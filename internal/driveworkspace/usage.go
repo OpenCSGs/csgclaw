@@ -21,6 +21,7 @@ type Usage struct {
 
 type usageSnapshot struct {
 	files      []string
+	sidecars   map[string]sidecarCheck
 	modified   map[string]time.Time
 	searchOnce sync.Once
 	index      []indexedEntry
@@ -62,7 +63,7 @@ func (t DirectoryTimes) apply(parent string, entries []FileEntry) {
 
 // Read marker timestamps and sizes from the same object listing. rclone's
 // directory listing discards LastModified even for explicit folder markers.
-func (f *Files) scanUsage(ctx context.Context) (*usageSnapshot, error) {
+func (f *Files) scanUsage(ctx context.Context, previous *usageSnapshot) (*usageSnapshot, error) {
 	a := f.account
 	client := s3.New(s3.Options{
 		Region: a.Region, BaseEndpoint: aws.String(a.S3Endpoint), UsePathStyle: true,
@@ -78,15 +79,18 @@ func (f *Files) scanUsage(ctx context.Context) (*usageSnapshot, error) {
 			}, nil
 		}),
 	})
-	return readUsage(ctx, client, a.Bucket)
+	return readUsage(ctx, client, a.Bucket, sidecarScanner{client: client, previous: previous})
 }
 
-func readUsage(ctx context.Context, client s3.ListObjectsV2APIClient, bucket string) (*usageSnapshot, error) {
-	s := &usageSnapshot{children: make(map[string]map[string]int64), modified: make(map[string]time.Time)}
+func readUsage(ctx context.Context, client s3.ListObjectsV2APIClient, bucket string, scanner sidecarScanner) (*usageSnapshot, error) {
+	s := &usageSnapshot{sidecars: make(map[string]sidecarCheck), children: make(map[string]map[string]int64), modified: make(map[string]time.Time)}
 	req := &s3.ListObjectsV2Input{Bucket: &bucket}
 	for {
 		page, err := client.ListObjectsV2(ctx, req)
 		if err != nil {
+			return nil, err
+		}
+		if err := scanner.inspect(ctx, bucket, page.Contents, s.sidecars); err != nil {
 			return nil, err
 		}
 		for _, obj := range page.Contents {
@@ -98,6 +102,10 @@ func readUsage(ctx context.Context, client s3.ListObjectsV2APIClient, bucket str
 			dir := name
 			if !marker {
 				s.files = append(s.files, name)
+				// Keep hidden entries searchable on request, but count only user content.
+				if s.sidecars[name].metadata {
+					continue
+				}
 				s.total += *obj.Size
 				dir = path.Dir(name)
 			}
@@ -187,7 +195,7 @@ func (c *UsageCache) snapshot(f *Files, refresh bool) (*usageSnapshot, string) {
 		e.status, e.cancel = "calculating", cancel
 		go func() {
 			defer cancel()
-			s, err := f.scanUsage(ctx)
+			s, err := f.scanUsage(ctx, e.snapshot)
 			c.mu.Lock()
 			defer c.mu.Unlock()
 			e.cancel = nil

@@ -95,12 +95,23 @@ func (d *remoteDownload) downloadChildren(ctx context.Context, rel string) ([]Fi
 	if listErr != nil {
 		return nil, listErr
 	}
+	children := result.List[:0]
 	for _, child := range result.List {
 		if !ValidFilePath(child.Name) || strings.Contains(child.Name, "/") || child.Path != path.Join(rel, child.Name) {
 			return nil, &EntryError{Path: child.Path, Err: ErrFilePath}
 		}
+		if !child.IsDir && mayBeAppleDouble(child.Name) {
+			if res, err := d.openFile(ctx, child.Path, http.MethodGet, "bytes=0-25"); err == nil {
+				metadata, _ := isAppleDouble(res.Body)
+				res.Body.Close()
+				if metadata {
+					continue
+				}
+			}
+		}
+		children = append(children, child)
 	}
-	return result.List, nil
+	return children, nil
 }
 
 func (d *remoteDownload) openFile(ctx context.Context, rel, method, byteRange string) (*http.Response, error) {
