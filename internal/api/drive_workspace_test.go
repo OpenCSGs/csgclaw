@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"csgclaw/internal/driveworkspace"
 )
 
 func testDriveAuthModes(t *testing.T, run func(*testing.T, bool)) {
@@ -229,6 +232,46 @@ func testDriveFileAPI(t *testing.T, noAuth bool) {
 		var result struct{ Error struct{ Code string } }
 		if err := json.Unmarshal([]byte(post(tc.route, tc.body, 400)), &result); err != nil || result.Error.Code == "" {
 			t.Fatalf("%s: expected a coded error, got %+v (%v)", tc.route, result, err)
+		}
+	}
+}
+
+func TestDriveEndpointErrorIsActionable(t *testing.T) {
+	for _, err := range []error{driveworkspace.ErrEndpointUnavailable, errors.Join(driveworkspace.ErrMountUnavailable, driveworkspace.ErrEndpointUnavailable)} {
+		w := httptest.NewRecorder()
+		driveFileError(w, err)
+		if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), `"code":"drive_endpoint_unavailable"`) {
+			t.Fatalf("expected endpoint unavailable response, got %d %s", w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestPersonalDriveReportsMountStatus(t *testing.T) {
+	signInDriveTestAccount(t)
+	drive, err := driveworkspace.PersonalTaskDrive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	for _, tc := range []struct {
+		root   *os.Root
+		status string
+	}{{nil, "not_mounted"}, {root, "mounted"}} {
+		h := &Handler{serverNoAuth: true, workspace: openDriveWorkspace{root: tc.root, resource: drive.ID, mounted: tc.root != nil}}
+		r := httptest.NewRequest(http.MethodPost, "http://localhost/", strings.NewReader("{}"))
+		r.RemoteAddr = "127.0.0.1:1234"
+		r.Header.Set("Origin", "http://localhost")
+		w := httptest.NewRecorder()
+		h.handlePersonalDrive(w, r)
+		var out struct {
+			Status string `json:"mount_status"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != http.StatusOK || out.Status != tc.status {
+			t.Fatalf("expected mount status %s, got %d %s", tc.status, w.Code, w.Body.String())
 		}
 	}
 }

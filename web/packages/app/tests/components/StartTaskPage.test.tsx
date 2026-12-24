@@ -2243,6 +2243,36 @@ it("checks full paths on each menu opening and forgets only missing folders in t
   expect(screen.getByRole("option", { name: /alice/ })).toBeVisible();
 });
 
+it("selects the entire personal drive only after its mount check succeeds", async () => {
+  const { create } = setup("/new?agent=u-worker", "test-model", { authenticated: true });
+  const user = userEvent.setup();
+  vi.mocked(listDriveFiles).mockRejectedValue(new Error("Drive endpoint unavailable"));
+  await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+  await user.click(screen.getByRole("option", { name: "driveBrowseDirectories" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Drive endpoint unavailable");
+  await user.click(screen.getByRole("radio", { name: "driveMountAll" }));
+  expect(screen.getByRole("button", { name: "driveUseAll" })).toBeDisabled();
+  expect(screen.getByRole("status")).toHaveTextContent("driveMountUnavailable");
+  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  await user.click(screen.getByRole("button", { name: "driveRetry" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "driveUseAll" })).toBeEnabled());
+  expect(screen.getByRole("status")).toHaveTextContent("driveMountReady");
+  await user.click(screen.getByRole("button", { name: "driveUseAll" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  await user.type(screen.getByRole("textbox", { name: "taskEntryPrompt" }), "Check files");
+  await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        configuration: expect.objectContaining({
+          drive_id: "personal-alice",
+          workspace_dir: "/Users/alice/CSGDrive/opencsg-stg/alice",
+        }),
+      }),
+    ),
+  );
+});
+
 it("checks the mount again when reopening the drive picker and allows retry", async () => {
   setup("/new?agent=u-worker", "test-model", { authenticated: true });
   const user = userEvent.setup();
@@ -2367,6 +2397,7 @@ it.each(["/new?agent=u-worker", "/new?team=team-1"])(
     });
     vi.mocked(getDriveChildFolderCounts).mockResolvedValueOnce({ Reports: 1 });
     await user.click(screen.getByRole("option", { name: "driveBrowseDirectories" }));
+    await user.click(screen.getByRole("radio", { name: "driveMountDirectory" }));
     expect(await screen.findByText("driveOneSubfolder")).toBeVisible();
     await user.type(await screen.findByRole("textbox", { name: "driveSearchFolders" }), "rep");
     expect(screen.queryByRole("button", { name: "note.txt" })).toBeNull();

@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { getPersonalDrive, type PersonalDrive } from "@/api/driveWorkspace";
 import { isAuthenticated, type AuthStatus } from "@/models/auth";
 
-export function usePersonalDrive(account?: AuthStatus | null) {
+export function usePersonalDrive(account?: AuthStatus | null, refreshMount = false) {
   const client = useAppQueryClient();
   const query = useQuery(
     {
@@ -11,6 +11,8 @@ export function usePersonalDrive(account?: AuthStatus | null) {
       queryFn: ({ signal }) => getPersonalDrive(signal),
       enabled: isAuthenticated(account),
       retry: false,
+      refetchInterval: refreshMount ? 5_000 : false,
+      refetchIntervalInBackground: false,
     },
     client,
   );

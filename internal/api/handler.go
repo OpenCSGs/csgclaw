@@ -1937,6 +1937,7 @@ func writeAgentOperationErrorWithBillingURL(w http.ResponseWriter, err error, de
 		{driveworkspace.ErrUnmount, http.StatusConflict},
 		{driveworkspace.ErrLoginRequired, http.StatusUnauthorized},
 		{driveworkspace.ErrServiceUnavailable, http.StatusForbidden},
+		{driveworkspace.ErrEndpointUnavailable, http.StatusBadGateway},
 		{driveworkspace.ErrAccountChanged, http.StatusForbidden},
 		{driveworkspace.ErrDriveDenied, http.StatusForbidden},
 	} {

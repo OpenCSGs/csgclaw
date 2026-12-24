@@ -157,7 +157,7 @@ export function TaskDirectoryPicker({
   }
   const folderName = cloudDrive?.id
     ? cloudDrive.personal.data?.mount_point === value
-      ? cloudDrive.personal.data.user_id
+      ? t("driveMountAll")
       : selectedCloud
         ? cloudFolderName(selectedCloud)
         : directoryName(value)

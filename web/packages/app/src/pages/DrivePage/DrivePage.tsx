@@ -35,7 +35,7 @@ import {
 import { useWorkspaceControllerContext, useWorkspaceDialogs } from "@/hooks/workspace";
 import { usePersonalDrive } from "@/hooks/workspace/usePersonalDrive";
 import type { PersonalDrive } from "@/api/driveWorkspace";
-import { openDriveEntry, type DriveFile, type DriveSelectionEntry } from "@/api/driveFiles";
+import { listDriveFiles, openDriveEntry, type DriveFile, type DriveSelectionEntry } from "@/api/driveFiles";
 import { useDriveTransfers } from "@/components/business/DriveTransfers";
 import { DriveBreadcrumb, CreateDriveDirectoryDialog } from "@/components/business/CloudDrive";
 import { FileTypeIcon } from "@/components/business/FileTypeIcon";
@@ -81,7 +81,7 @@ export default function DrivePage() {
   const { sidebarProps: sidebar } = useWorkspaceControllerContext();
   const { openSettings } = useWorkspaceDialogs();
   const [params, setParams] = useSearchParams();
-  const personal = usePersonalDrive(sidebar?.authStatus);
+  const personal = usePersonalDrive(sidebar?.authStatus, true);
   if (!sidebar) return null;
   const { t, authStatus } = sidebar;
   if (!isAuthenticated(authStatus))
@@ -120,6 +120,7 @@ export default function DrivePage() {
       drive={personal.data}
       dir={!params.has("drive") || params.get("drive") === personal.data.drive_id ? params.get("dir") || "" : ""}
       navigate={navigate}
+      refreshMount={() => personal.refetch()}
     />
   );
 }
@@ -128,10 +129,12 @@ function DriveBrowser({
   drive,
   dir: currentDir,
   navigate,
+  refreshMount,
 }: {
   drive: PersonalDrive;
   dir: string;
   navigate: (dir: string) => void;
+  refreshMount: () => Promise<unknown>;
 }) {
   const { sidebarProps } = useWorkspaceControllerContext();
   const { t, locale } = sidebarProps!;
@@ -164,6 +167,8 @@ function DriveBrowser({
     entries: (DriveSelectionEntry & { path: string })[];
   } | null>(null);
   const [pending, setPending] = useState("");
+  const [mounting, setMounting] = useState(false);
+  const [mountError, setMountError] = useState("");
   const [error, setError] = useState("");
   const [checked, setChecked] = useState<{ dir: string; entries: DriveSelectionEntry[] }>({ dir: "", entries: [] });
   const transfers = useDriveTransfers(
@@ -236,6 +241,20 @@ function DriveBrowser({
     transfers.upload(currentDir, Array.from(input.files ?? []));
     input.value = "";
   }
+  async function mountDrive() {
+    if (mounting) return;
+    setMounting(true);
+    setMountError("");
+    try {
+      await listDriveFiles(driveID, "", undefined, true);
+      await Promise.all([refreshMount(), refreshDirectories()]);
+    } catch (err) {
+      setMountError(localizeAPIError(err, t));
+      await refreshMount();
+    } finally {
+      setMounting(false);
+    }
+  }
   async function openLocally(path: string) {
     if (busy) return;
     setPending(t("driveOpeningLocally"));
@@ -268,6 +287,38 @@ function DriveBrowser({
               usage.data?.calculated_at &&
               " · " + t("driveUsageAsOf", { time: modifiedTime.format(new Date(usage.data.calculated_at)) })}
           </span>
+          {drive.mount_status && (
+            <div className={styles.mountControls}>
+              <span
+                className={styles.mountState}
+                data-state={mounting ? "pending" : drive.mount_status}
+                role="status"
+                title={drive.mount_status === "mounted" ? drive.mount_point : undefined}
+              >
+                <Cloud size={15} aria-hidden="true" />
+                {t(
+                  mounting
+                    ? "driveMountChecking"
+                    : drive.mount_status === "mounted"
+                      ? "driveMountReady"
+                      : drive.mount_status === "not_mounted"
+                        ? "driveMountNotMounted"
+                        : "driveMountUnavailable",
+                )}
+              </span>
+              {drive.mount_status !== "mounted" && (
+                <Button
+                  size="sm"
+                  variant="secondaryGray"
+                  loading={mounting}
+                  disabled={mounting}
+                  onClick={() => void mountDrive()}
+                >
+                  {t(mountError ? "driveRetryMount" : "driveMountAction")}
+                </Button>
+              )}
+            </div>
+          )}
         </div>
         <label className={styles.search}>
           <Search size={15} />
@@ -288,6 +339,11 @@ function DriveBrowser({
           />
         </label>
       </header>
+      {mountError && (
+        <div className={styles.mountFailure} role="alert">
+          {mountError}
+        </div>
+      )}
       <div className={styles.layout}>
         <aside className={styles.projects} aria-label={t("driveAllProjects")}>
           <button

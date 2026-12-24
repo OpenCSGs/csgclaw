@@ -96,6 +96,7 @@ func loadDriveAccount(ctx context.Context, session Session) (account, error) {
 }
 
 var errCredentialsUnavailable = errors.New("drive_iam_unavailable")
+var ErrEndpointUnavailable = errors.New("drive_endpoint_unavailable")
 
 func fetchDriveAccount(ctx context.Context, session Session) (account, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, session.endpoints.HubURL+"/api/v1/drive/iam/get-info", nil)
@@ -117,6 +118,9 @@ func fetchDriveAccount(ctx context.Context, session Session) (account, error) {
 	}
 	if res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500 {
 		return account{}, fmt.Errorf("%w: HTTP %d", errCredentialsUnavailable, res.StatusCode)
+	}
+	if res.StatusCode == http.StatusNotFound {
+		return account{}, fmt.Errorf("%w: StarHub Drive returned HTTP %d", ErrEndpointUnavailable, res.StatusCode)
 	}
 	if res.StatusCode != http.StatusOK {
 		return account{}, fmt.Errorf("StarHub Drive returned HTTP %d", res.StatusCode)

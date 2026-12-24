@@ -6,6 +6,7 @@ export type PersonalDrive = {
   user_id: string;
   mount_point: string;
   can_open_locally: boolean;
+  mount_status?: "mounted" | "not_mounted" | "unknown";
 };
 export type DriveScanStatus = "calculating" | "ready" | "unavailable";
 

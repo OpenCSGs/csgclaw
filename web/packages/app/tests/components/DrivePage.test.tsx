@@ -64,6 +64,25 @@ function renderDrive(canOpen = true, route = "/drive") {
   return render(workspace(route), { wrapper: createQueryWrapper().wrapper });
 }
 
+test("shows real mount status and supports retry without losing the drive page", async () => {
+  const user = userEvent.setup();
+  vi.mocked(getPersonalDrive).mockResolvedValue({ ...drive, can_open_locally: false, mount_status: "not_mounted" });
+  vi.mocked(listDriveFiles).mockImplementation(async (_id, _path, _signal, requireMount) => {
+    if (requireMount) throw new Error("Mount unavailable");
+    return [];
+  });
+  render(workspace("/drive"), { wrapper: createQueryWrapper().wrapper });
+  await screen.findByText("Not mounted");
+  await user.click(screen.getByRole("button", { name: "Mount drive" }));
+  await screen.findByRole("button", { name: "Retry mount" });
+  expect(listDriveFiles).toHaveBeenCalledWith(drive.drive_id, "", undefined, true);
+  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  vi.mocked(getPersonalDrive).mockResolvedValue({ ...drive, mount_status: "mounted" });
+  await user.click(screen.getByRole("button", { name: "Retry mount" }));
+  expect(await screen.findByText("Drive mounted")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Mount drive" })).not.toBeInTheDocument();
+});
+
 test("lists project folders in the sidebar and returns to the root through the breadcrumb", async () => {
   const user = userEvent.setup();
   const project = { name: "Design", path: "Design", is_dir: true, modified_at: "", mime_type: "inode/directory" };

@@ -450,6 +450,20 @@ func TestRefreshPersonalCredentials(t *testing.T) {
 	}
 }
 
+func TestDriveEndpointNotFound(t *testing.T) {
+	login(t, "alice")
+	testDriveService(t, func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	})
+	session, err := CurrentSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadDriveAccount(t.Context(), session); !errors.Is(err, ErrEndpointUnavailable) {
+		t.Fatalf("expected Drive endpoint unavailable, got %v", err)
+	}
+}
+
 func TestRequiresTemporaryDriveCredentials(t *testing.T) {
 	login(t, "alice")
 	for _, tc := range []struct {
