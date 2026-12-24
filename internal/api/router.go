@@ -244,6 +244,8 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 		r.Post("/local/drive/files/delete", h.handleDriveFileDelete)
 		r.Post("/local/drive/files/upload", h.handleDriveFileUpload)
 		r.Post("/local/drive/files/download", h.handleDriveFileDownload)
+		r.Post("/local/drive/files/downloads/{id}/{action}", h.handleDriveDownloadSession)
+		r.Get("/local/drive/files/downloads/{id}/part", h.handleDriveDownloadSession)
 		r.Get("/local/drive/files/content", h.handleDriveFileContent)
 		r.Head("/local/drive/files/content", h.handleDriveFileContent)
 		r.Post("/local/drive/usage", h.handleDriveUsage)

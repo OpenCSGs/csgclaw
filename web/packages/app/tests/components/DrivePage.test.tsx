@@ -1,3 +1,7 @@
+import { webcrypto } from "node:crypto";
+import * as recovery from "@/components/business/DriveTransfers/downloadRecovery";
+import * as downloadAPI from "@/api/driveDownloads";
+import { DRIVE_DOWNLOAD_PREFIX } from "@/shared/storage/keys";
 import { act, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
@@ -84,6 +88,13 @@ async function openTransfers(user: ReturnType<typeof userEvent.setup>) {
   const trigger = await screen.findByRole("button", { name: "Transfers" });
   if (trigger.getAttribute("aria-expanded") !== "true") await user.click(trigger);
   return within(await screen.findByRole("region", { name: "Transfers" }));
+}
+
+// These tests exercise the original attachment API used by desktop shells
+// without range IPC. Resumable transfers have their own transport tests.
+function mockAttachmentDownload() {
+  vi.spyOn(recovery, "createDownload").mockReturnValue(undefined);
+  return vi.mocked(downloadDriveEntries);
 }
 
 function pauseRefresh() {
@@ -206,8 +217,7 @@ test("targets the chosen project without changing the active folder or its selec
     !path ? projects : path === "Design/docs" ? [{ ...documentFile, path: "Design/docs/notes.md" }] : [],
   );
   const open = vi.mocked(openDriveEntry).mockReset().mockResolvedValue(undefined);
-  const download = vi
-    .mocked(downloadDriveEntries)
+  const download = mockAttachmentDownload()
     .mockReset()
     .mockResolvedValue({ filename: "Other.zip", blob: new Blob(["zip"]) });
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
@@ -1057,8 +1067,7 @@ test("continues both queues outside Drive and keeps completed transfers removabl
           finishUpload = resolve;
         }),
     );
-  const download = vi
-    .mocked(downloadDriveEntries)
+  const download = mockAttachmentDownload()
     .mockReset()
     .mockImplementationOnce(
       () =>
@@ -1111,8 +1120,7 @@ test("closing downloads outside Drive cancels active and queued downloads and ke
     .mockReset()
     .mockImplementation(() => new Promise(() => {}));
   let finish!: () => void;
-  const download = vi
-    .mocked(downloadDriveEntries)
+  const download = mockAttachmentDownload()
     .mockReset()
     .mockImplementationOnce(
       () =>
@@ -1145,8 +1153,7 @@ test("closing downloads outside Drive cancels active and queued downloads and ke
 test("cancels a queued download outside Drive and clears active work when the account changes", async () => {
   const user = userEvent.setup();
   mockProject([documentFile, projectFolder]);
-  const download = vi
-    .mocked(downloadDriveEntries)
+  const download = mockAttachmentDownload()
     .mockReset()
     .mockImplementation(() => new Promise(() => {}));
   const { rerender } = renderDrive();
@@ -1169,8 +1176,7 @@ test("keeps a preview download accessible inside the drawer and after navigation
   const user = userEvent.setup();
   mockProject([documentFile]);
   vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("# Notes"));
-  const download = vi
-    .mocked(downloadDriveEntries)
+  const download = mockAttachmentDownload()
     .mockReset()
     .mockImplementation(() => new Promise(() => {}));
   renderDrive();
@@ -1277,8 +1283,7 @@ test("tracks a direct download for the file row independently of the checked ite
   const name = "notes + 进度#.md";
   const file = { ...documentFile, name, path: `Design/${name}` };
   const folder = { ...projectFolder, path: "Design/Project" };
-  const direct = vi
-    .mocked(downloadDriveEntries)
+  const direct = mockAttachmentDownload()
     .mockReset()
     .mockResolvedValue({ filename: name, blob: new Blob(["contents"]) });
   const clicked: string[] = [];
@@ -1312,8 +1317,7 @@ test("tracks a direct download for the file row independently of the checked ite
 test("downloads a folder as one ZIP and retries just the failed item in a mixed selection", async () => {
   const user = userEvent.setup();
   mockProject([documentFile, projectFolder]);
-  const download = vi
-    .mocked(downloadDriveEntries)
+  const download = mockAttachmentDownload()
     .mockReset()
     .mockRejectedValueOnce({ code: "drive_file_transfer_failed" })
     .mockResolvedValueOnce({ filename: "notes.md", blob: new Blob(["contents"]) })
@@ -1340,10 +1344,72 @@ test("downloads a folder as one ZIP and retries just the failed item in a mixed 
   expect(screen.getAllByText("Completed")).toHaveLength(2);
   const panel = within(screen.getByRole("region", { name: "Transfers" }));
   expect(panel.queryByRole("button", { name: "Open folder" })).toBeNull();
+  expect(panel.queryByRole("button", { name: /Show in Finder|Open containing folder/ })).toBeNull();
   click.mockRestore();
   await user.click(screen.getByRole("button", { name: "Clear selection" }));
   expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
   expect(screen.getAllByRole("checkbox").every((box) => box.getAttribute("aria-checked") === "false")).toBe(true);
+});
+
+test("reveals the exact saved copy in Finder and releases only the removed download records", async () => {
+  const user = userEvent.setup();
+  mockProject([documentFile, projectFolder]);
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  vi.mocked(downloadDriveEntries)
+    .mockReset()
+    .mockResolvedValueOnce({ filename: "Project.zip", blob: new Blob(["archive"]) })
+    .mockResolvedValueOnce({ filename: "notes.md", blob: new Blob(["notes"]) });
+  const driveDownload = vi
+    .fn()
+    .mockResolvedValue(undefined)
+    .mockResolvedValueOnce({ id: "archive", filename: "Project (1).zip" })
+    .mockResolvedValueOnce({ id: "notes", filename: "notes.md" });
+  vi.mocked(vi.spyOn(platform, "getDesktopBridge"), { partial: true }).mockReturnValue({ driveDownload });
+  renderDrive(false);
+  await user.click(await screen.findByRole("checkbox", { name: "Select all" }));
+  await user.click(screen.getByRole("button", { name: "Download" }));
+  const panel = await openTransfers(user);
+  expect(panel.getAllByRole("button", { name: "Show in Finder" })).toHaveLength(2);
+  const archive = within(panel.getByText("Project (1).zip").closest("li")!);
+  const reveal = archive.getByRole("button", { name: "Show in Finder" });
+  driveDownload.mockRejectedValueOnce(new Error("missing"));
+  await user.click(reveal);
+  expect(driveDownload).toHaveBeenLastCalledWith({ action: "reveal", id: "archive" });
+  expect(archive.getByRole("alert")).toHaveTextContent("moved or deleted");
+  expect(archive.getByText("Completed")).toBeVisible();
+  await user.click(reveal);
+  expect(archive.queryByRole("alert")).toBeNull();
+  await user.click(archive.getByRole("button", { name: "Remove Project (1).zip from transfers" }));
+  expect(driveDownload).toHaveBeenLastCalledWith({ action: "forget", id: "archive" });
+  await user.click(panel.getByRole("button", { name: "Show in Finder" }));
+  expect(driveDownload).toHaveBeenLastCalledWith({ action: "reveal", id: "notes" });
+  await user.click(panel.getByRole("button", { name: "Clear download history" }));
+  expect(driveDownload).toHaveBeenLastCalledWith({ action: "forget", id: "notes" });
+  expect(downloadDriveEntries).toHaveBeenCalledTimes(2);
+});
+
+test("keeps the desktop reveal action across navigation and forgets the file on account change", async () => {
+  const user = userEvent.setup();
+  mockProject([documentFile]);
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  vi.mocked(downloadDriveEntries)
+    .mockReset()
+    .mockResolvedValue({ filename: "notes.md", blob: new Blob(["notes"]) });
+  const driveDownload = vi
+    .fn()
+    .mockResolvedValue(undefined)
+    .mockResolvedValueOnce({ id: "file", filename: "notes.md" });
+  vi.mocked(vi.spyOn(platform, "getDesktopBridge"), { partial: true }).mockReturnValue({ driveDownload });
+  const view = renderDrive(false);
+  await user.click(await screen.findByRole("checkbox", { name: "Select all" }));
+  await user.click(screen.getByRole("button", { name: "Download" }));
+  await user.click(screen.getByRole("link", { name: "Agents" }));
+  const panel = await openTransfers(user);
+  await user.click(panel.getByRole("button", { name: "Open containing folder" }));
+  expect(driveDownload).toHaveBeenLastCalledWith({ action: "reveal", id: "file" });
+  view.rerender(workspace("/agents", "bob"));
+  expect(driveDownload).toHaveBeenLastCalledWith({ action: "forget", id: "file" });
+  expect(screen.queryByText("notes.md")).toBeNull();
 });
 
 test("keeps the file list and transfers interactive during a desktop save", async () => {
@@ -1371,6 +1437,7 @@ test("keeps the file list and transfers interactive during a desktop save", asyn
   let panel = within(await screen.findByRole("region", { name: "Transfers" }));
   expect(panel.getByText("Download 2")).toBeVisible();
   expect(driveDownload).toHaveBeenCalledWith({ action: "save", url: expect.any(String), filename: "Project.zip" });
+  expect(panel.queryByRole("button", { name: /Show in Finder|Open containing folder/ })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Clear selection" }));
   expect(screen.getByRole("checkbox", { name: "Select all" })).not.toBeChecked();
   panel = await openTransfers(user);
@@ -1380,6 +1447,7 @@ test("keeps the file list and transfers interactive during a desktop save", asyn
   expect(panel.getByText("Canceled")).toBeVisible();
   expect(panel.getByText("Download 2")).toBeVisible();
   expect(driveDownload).toHaveBeenLastCalledWith({ action: "save", url: expect.any(String), filename: "notes.md" });
+  expect(panel.queryByRole("button", { name: /Show in Finder|Open containing folder/ })).toBeNull();
   expect(click).not.toHaveBeenCalled();
 });
 
@@ -1413,8 +1481,7 @@ test("keeps progress while collapsed and never saves a canceled download, even i
   mockProject([documentFile, projectFolder]);
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   let finish!: () => void;
-  const download = vi
-    .mocked(downloadDriveEntries)
+  const download = mockAttachmentDownload()
     .mockReset()
     .mockImplementationOnce((_drive, _path, _entries, _signal, progress) => {
       progress(3, 10);
@@ -1449,7 +1516,7 @@ test("requests the checked type and requires reselection if it changes during do
   const user = userEvent.setup();
   let entry = documentFile;
   vi.mocked(listDriveFiles).mockImplementation(async (_, path) => (path ? [inProject(entry)] : [project("Target")]));
-  const download = vi.mocked(downloadDriveEntries).mockReset().mockRejectedValue({
+  const download = mockAttachmentDownload().mockReset().mockRejectedValue({
     code: "drive_download_type_changed",
     filePath: documentFile.name,
   });
@@ -1920,4 +1987,148 @@ test("never enables deletion of a cached file from another site while its direct
   await screen.findByRole("alert");
   expect(screen.queryByText("notes.md")).toBeNull();
   expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+});
+
+describe("resumable drive downloads", () => {
+  const size = downloadAPI.downloadPartSize;
+  const info = { size: size + 3, prepared: 0, preparing: false, version: "a".repeat(64) };
+  function waiting(signal: AbortSignal) {
+    return new Promise<ArrayBuffer>((_, reject) =>
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
+    );
+  }
+  const saved = { id: "receipt", filename: "notes.md" };
+  function setup() {
+    vi.stubGlobal("crypto", webcrypto);
+    const driveDownloadPart = vi.fn(async ({ action }: { action: string }) =>
+      action === "publish" ? saved : undefined,
+    );
+    const driveDownload = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(vi.spyOn(platform, "getDesktopBridge"), { partial: true }).mockReturnValue({
+      driveDownload,
+      driveDownloadPart,
+    });
+    const start = vi.spyOn(downloadAPI, "startDownload").mockResolvedValue(info);
+    const part = vi
+      .spyOn(downloadAPI, "readDownloadPart")
+      .mockImplementation((_s, _n, _size, signal) => waiting(signal));
+    const release = vi.spyOn(downloadAPI, "releaseDownload").mockResolvedValue(undefined);
+    return { driveDownloadPart, driveDownload, part, start, release };
+  }
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith(DRIVE_DOWNLOAD_PREFIX)) localStorage.removeItem(key);
+  });
+
+  test("retains completed parts in the current tab when private storage is unavailable", async () => {
+    const user = userEvent.setup();
+    const { part } = setup();
+    vi.mocked(platform.getDesktopBridge).mockReturnValue(null);
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const write = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test");
+    part
+      .mockResolvedValueOnce(new ArrayBuffer(size))
+      .mockImplementationOnce((_s, _n, _size, signal) => waiting(signal))
+      .mockResolvedValueOnce(new ArrayBuffer(3));
+    mockProject([documentFile]);
+    renderDrive();
+    await user.click(await screen.findByRole("checkbox", { name: "Select all" }));
+    await user.click(screen.getByRole("button", { name: "Download" }));
+    const panel = await openTransfers(user);
+    await waitFor(() => expect(part).toHaveBeenCalledTimes(2));
+    await user.click(panel.getByRole("button", { name: "Pause download of notes.md" }));
+    expect(Object.keys(localStorage).some((k) => k.startsWith(DRIVE_DOWNLOAD_PREFIX))).toBe(false);
+    await user.click(panel.getByRole("button", { name: "Resume download of notes.md" }));
+    expect(await panel.findByText("Completed")).toBeVisible();
+    expect(write.mock.calls.at(-1)?.[0]).toHaveProperty("size", size + 3);
+    expect(part.mock.calls.map((c) => c[1])).toEqual([0, size, size]);
+  });
+  test("resumes after a restart from persisted bytes, keeps manual pause private to the account and reveals the result", async () => {
+    const user = userEvent.setup();
+    const { part, start, release, driveDownloadPart, driveDownload } = setup();
+    part
+      .mockResolvedValueOnce(new ArrayBuffer(size))
+      .mockImplementationOnce((_s, _n, _size, signal) => waiting(signal))
+      .mockResolvedValueOnce(new ArrayBuffer(3));
+    mockProject([documentFile]);
+    const first = renderDrive();
+    await user.click(await screen.findByRole("checkbox", { name: "Select all" }));
+    await user.click(screen.getByRole("button", { name: "Download" }));
+    const panel = await openTransfers(user);
+    await waitFor(() => expect(part).toHaveBeenCalledTimes(2));
+    await user.click(panel.getByRole("button", { name: "Pause download of notes.md" }));
+    expect(part.mock.calls[1][3].aborted).toBe(true);
+    expect(panel.queryByText("Paused")).toBeNull();
+    expect(panel.getByRole("progressbar")).toHaveAttribute("aria-valuetext", "99% Paused");
+    expect(panel.getByRole("button", { name: "Clear finished" })).toBeDisabled();
+    expect(release).not.toHaveBeenCalled();
+    first.rerender(workspace("/drive", "bob"));
+    expect((await openTransfers(user)).getByText("Download 0")).toBeVisible();
+    first.unmount();
+    renderDrive();
+    await screen.findByRole("checkbox", { name: "Select all" });
+    const next = await openTransfers(user);
+    expect(start).toHaveBeenCalledTimes(1);
+    await user.click(next.getByRole("button", { name: "Resume download of notes.md" }));
+    expect(await next.findByText("Completed")).toBeVisible();
+    expect(start.mock.calls[1][0].id).toBe(start.mock.calls[0][0].id);
+    expect(part.mock.calls.map((c) => c[1])).toEqual([0, size, size]);
+    expect(driveDownloadPart.mock.calls.map((c) => c[0].action)).toEqual(["write", "write", "publish"]);
+    await user.click(next.getByRole("button", { name: /Show in Finder|Open containing folder/ }));
+    expect(driveDownload).toHaveBeenCalledWith({ action: "reveal", id: saved.id });
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+  test("pauses all downloads, resumes preparation in a different view and cleans up a canceled ZIP", async () => {
+    const user = userEvent.setup();
+    const { start, release, driveDownloadPart } = setup();
+    start.mockResolvedValue({ ...info, preparing: true, prepared: size });
+    const prepare = vi
+      .spyOn(downloadAPI, "prepareDownload")
+      .mockImplementation(
+        (_, signal) => new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason))),
+      );
+    mockProject([projectFolder, documentFile]);
+    renderDrive();
+    await user.click(await screen.findByRole("checkbox", { name: "Select all" }));
+    await user.click(screen.getByRole("button", { name: "Download" }));
+    const panel = await openTransfers(user);
+    await waitFor(() => expect(prepare).toHaveBeenCalledTimes(1));
+    await user.click(panel.getByText("Pause all"));
+    expect(prepare.mock.calls[0][1].aborted).toBe(true);
+    expect(panel.getAllByRole("button", { name: /Resume download/ })).toHaveLength(2);
+    await user.click(screen.getByRole("link", { name: "Agents" }));
+    const elsewhere = await openTransfers(user);
+    await user.click(elsewhere.getByText("Resume all"));
+    await waitFor(() => expect(prepare).toHaveBeenCalledTimes(2));
+    await user.click(elsewhere.getByRole("button", { name: "Cancel transfer of Project" }));
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(driveDownloadPart).toHaveBeenCalledWith(expect.objectContaining({ action: "discard" }));
+    await waitFor(() => expect(prepare).toHaveBeenCalledTimes(3));
+  });
+  test("reconnects without duplicating writes and restarts only on explicit confirmation after a version change", async () => {
+    const user = userEvent.setup();
+    const { part, start, release } = setup();
+    start
+      .mockResolvedValueOnce(info)
+      .mockRejectedValueOnce({ status: 409, code: "drive_download_changed" })
+      .mockResolvedValue({ ...info, size: 3, version: "b".repeat(64) });
+    part.mockRejectedValueOnce({ status: 0 }).mockResolvedValueOnce(new ArrayBuffer(3));
+    mockProject([documentFile]);
+    renderDrive();
+    await user.click(await screen.findByRole("checkbox", { name: "Select all" }));
+    await user.click(screen.getByRole("button", { name: "Download" }));
+    const panel = await openTransfers(user);
+    expect(await panel.findByText("Reconnecting")).toBeVisible();
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(await panel.findByRole("alert")).toHaveTextContent("The cloud content changed");
+    expect(part).toHaveBeenCalledTimes(1);
+    await user.click(panel.getByText("Download again"));
+    expect(await panel.findByText("Completed")).toBeVisible();
+    expect(start.mock.calls[0][0].id).toBe(start.mock.calls[1][0].id);
+    expect(start.mock.calls[2][0].id).not.toBe(start.mock.calls[0][0].id);
+    expect(release).toHaveBeenCalledTimes(2);
+  });
 });

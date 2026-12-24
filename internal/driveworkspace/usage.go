@@ -65,9 +65,14 @@ func (t DirectoryTimes) apply(parent string, entries []FileEntry) {
 // directory listing discards LastModified even for explicit folder markers.
 func (f *Files) scanUsage(ctx context.Context, previous *usageSnapshot) (*usageSnapshot, error) {
 	a := f.account
-	client := s3.New(s3.Options{
+	client := a.s3Client(driveHTTPClient)
+	return readUsage(ctx, client, a.Bucket, sidecarScanner{client: client, previous: previous})
+}
+
+func (a account) s3Client(httpClient s3.HTTPClient) *s3.Client {
+	return s3.New(s3.Options{
 		Region: a.Region, BaseEndpoint: aws.String(a.S3Endpoint), UsePathStyle: true,
-		HTTPClient: driveHTTPClient, Retryer: aws.NopRetryer{},
+		HTTPClient: httpClient, Retryer: aws.NopRetryer{},
 		Credentials: aws.CredentialsProviderFunc(func(ctx context.Context) (aws.Credentials, error) {
 			c, err := currentDriveCredentials(ctx, a.owner, a.s3Target)
 			if err != nil {
@@ -79,7 +84,6 @@ func (f *Files) scanUsage(ctx context.Context, previous *usageSnapshot) (*usageS
 			}, nil
 		}),
 	})
-	return readUsage(ctx, client, a.Bucket, sidecarScanner{client: client, previous: previous})
 }
 
 func readUsage(ctx context.Context, client s3.ListObjectsV2APIClient, bucket string, scanner sidecarScanner) (*usageSnapshot, error) {

@@ -49,15 +49,24 @@ export type DesktopTurnNotification = { id: string; title: string; body: string;
 
 export type DesktopWindowState = { focused: boolean; fullscreen: boolean };
 
+export type DesktopDrivePart =
+  | { action: "write"; id: string; offset: number; bytes: ArrayBuffer }
+  | { action: "publish"; id: string; filename: string; size: number; hashes: string[] }
+  | { action: "discard"; id: string };
+
 export type DesktopBridge = {
   getFilePath?(file: File): string;
   getWindowState(): Promise<DesktopWindowState>;
   onWindowState(listener: (state: DesktopWindowState) => void): () => void;
   browserCommand(input: DesktopBrowserRequest): Promise<DesktopBrowserState | null>;
   onBrowserState(listener: (state: DesktopBrowserState) => void): () => void;
+  driveDownloadPart?(request: DesktopDrivePart): Promise<{ id: string; filename: string } | "invalid" | void>;
   driveDownload?(
-    request: { action: "save"; url: string; filename: string } | { action: "cancel"; url: string },
-  ): Promise<void>;
+    request:
+      | { action: "save"; url: string; filename: string }
+      | { action: "cancel"; url: string }
+      | { action: "reveal" | "forget"; id: string },
+  ): Promise<{ id: string; filename: string } | void>;
   getRuntimeInfo(): Promise<DesktopRuntimeInfo>;
   openOAuth(input: { purpose: DesktopOAuthPurpose; url: string }): Promise<{ opened: boolean }>;
   // Optional so newer Web UIs remain compatible with older desktop shells.
