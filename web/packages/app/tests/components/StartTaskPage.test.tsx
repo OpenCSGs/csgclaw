@@ -2242,7 +2242,7 @@ it("checks full paths on each menu opening and forgets only missing folders in t
   expect(JSON.parse(localStorage.getItem(key)!)).toEqual(["two/Archive", ""]);
   await user.click(screen.getByRole("button", { name: "driveRetry" }));
   expect(await screen.findByTitle("two/Archive")).toBeVisible();
-  expect(screen.getByRole("option", { name: /alice/ })).toBeVisible();
+  expect(screen.getByRole("option", { name: /driveMountAll/ })).toBeVisible();
 });
 
 it("selects the entire personal drive only after its mount check succeeds", async () => {

@@ -12,6 +12,7 @@ import { TaskConfigurationToolbar } from "@/components/business/TaskConfiguratio
 import { WorkspaceControllerProvider } from "@/hooks/workspace";
 import type { WorkspaceController } from "@/hooks/workspace";
 import type { TaskConfiguration } from "@/models/taskConfiguration";
+import type { usePersonalDrive } from "@/hooks/workspace/usePersonalDrive";
 
 vi.mock("@/components/business/ProfileControls/runtimeOptionDirectoryPicker", () => ({
   pickLocalDirectoryPath: vi.fn(),
@@ -23,11 +24,16 @@ vi.mock("@/api/agents", async (load) => ({
   listServerDirectories: vi.fn(),
 }));
 
-function setup(configuration: TaskConfiguration = {}, onChange = vi.fn(), directoryLocked = false) {
+function setup(
+  configuration: TaskConfiguration = {},
+  onChange = vi.fn(),
+  directoryLocked = false,
+  personalDrive?: ReturnType<typeof usePersonalDrive>,
+) {
   const controller = {
     ready: true,
     t: (key: string) => key,
-    sidebarProps: { locale: "en", onCreateModelProvider: vi.fn() },
+    sidebarProps: { locale: "en", onCreateModelProvider: vi.fn(), authStatus: { authenticated: true } },
     modelProviders: {
       providers: [
         {
@@ -49,6 +55,7 @@ function setup(configuration: TaskConfiguration = {}, onChange = vi.fn(), direct
         agent={{ id: "agent-test", name: "Test", runtime_kind: "codex", model_config: { model_id: "default-model" } }}
         configuration={current}
         directoryLocked={directoryLocked}
+        personalDrive={personalDrive}
         onChange={async (next) => {
           await onChange(next);
           setCurrent(next);
@@ -241,5 +248,28 @@ describe("task configuration", () => {
     expect(screen.queryByRole("combobox", { name: "iaWorkdirTitle" })).not.toBeInTheDocument();
     fireEvent.focus(screen.getByLabelText("iaWorkdirTitle"));
     expect(await screen.findByRole("tooltip")).toHaveTextContent("/project · iaWorkdirLocked");
+  });
+  it.each([
+    ["/drive/alice", "driveMountAll", "driveMountAll"],
+    ["/drive/alice/Reports/Archive", "Archive", "Reports/Archive"],
+  ])("keeps a locked cloud directory identifiable at %s", async (workspace_dir, label, path) => {
+    const personal = {
+      data: { drive_id: "drive-alice", legacy_drive_ids: ["old-alice"], mount_point: "/drive/alice", user_id: "alice" },
+    } as ReturnType<typeof usePersonalDrive>;
+    setup({ workspace_dir, drive_id: "old-alice" }, vi.fn(), true, personal);
+    const locked = screen.getByLabelText("iaWorkdirTitle");
+    expect(locked).toHaveTextContent(`driveCloudDrive · ${label}`);
+    expect(screen.queryByRole("combobox", { name: "iaWorkdirTitle" })).not.toBeInTheDocument();
+    fireEvent.focus(locked);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(`driveCloudDrive · ${path} · iaWorkdirLocked`);
+  });
+  it("identifies a saved cloud directory even when its current account is not available", async () => {
+    setup({ workspace_dir: "/drive/alice/Archive", drive_id: "drive-alice" }, vi.fn(), true);
+    const locked = screen.getByLabelText("iaWorkdirTitle");
+    expect(locked).toHaveTextContent("driveCloudDrive · Archive");
+    fireEvent.focus(locked);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "driveCloudDrive · /drive/alice/Archive · iaWorkdirLocked",
+    );
   });
 });
