@@ -856,6 +856,19 @@ const documentFile = {
 };
 const projectFolder = { ...documentFile, name: "Project", path: "Project", is_dir: true };
 
+test("keeps the empty transfer footer limited to the clear action on both tabs", async () => {
+  const user = userEvent.setup();
+  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  renderDrive();
+  const panel = await openTransfers(user);
+  for (const tab of ["Upload 0", "Download 0"]) {
+    await user.click(panel.getByText(tab));
+    const clear = panel.getByRole("button", { name: "Clear finished" });
+    expect(clear).toBeDisabled();
+    expect(clear.parentElement).toHaveTextContent(/^Clear finished$/);
+  }
+});
+
 test("continues both queues outside Drive and keeps completed transfers removable across pages", async () => {
   const user = userEvent.setup();
   const directory = "Project & docs";

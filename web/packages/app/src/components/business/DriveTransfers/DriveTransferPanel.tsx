@@ -290,7 +290,6 @@ export function DriveTransferPanel(props: Props) {
             </ul>
           </div>
           <div className={styles.footer}>
-            <span title={uploads && active ? t("driveUXWarning") : undefined}>{t("driveBackgroundTransfer")}</span>
             {errors.length > 0 && (
               <Button size="sm" variant="linkColor" onClick={() => errors.forEach((row) => transfers.retry(row.id))}>
                 {t("driveUXRetryAll", { count: errors.length })}

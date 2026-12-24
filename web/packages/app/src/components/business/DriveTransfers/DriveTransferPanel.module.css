@@ -84,10 +84,8 @@
   font-size: 12px;
 }
 .footer {
+  justify-content: flex-end;
   border-top: 1px solid var(--line);
-}
-.footer > span {
-  margin-inline-end: auto;
 }
 .overview {
   padding-bottom: 0;
