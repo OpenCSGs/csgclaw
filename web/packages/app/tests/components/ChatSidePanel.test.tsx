@@ -20,7 +20,7 @@ import {
 } from "@/api/chatFiles";
 import type { IMConversation } from "@/models/conversations";
 import { createQueryWrapper } from "../helpers/queryClient";
-import { fetchBrowserSessions, closeBrowserSession } from "@/api/browser";
+import { fetchBrowserSessions, closeBrowserSession, openUserBrowser, type BrowserSession } from "@/api/browser";
 
 vi.mock("@/api/im", async (original) => ({
   ...(await original<typeof import("@/api/im")>()),
@@ -30,6 +30,8 @@ vi.mock("@/api/im", async (original) => ({
 vi.mock("@/api/browser", async (original) => ({
   ...(await original<typeof import("@/api/browser")>()),
   fetchBrowserSessions: vi.fn().mockResolvedValue([]),
+  openUserBrowser: vi.fn(),
+  releaseBrowserControl: vi.fn().mockResolvedValue(undefined),
   closeBrowserSession: vi.fn().mockResolvedValue(undefined),
   fetchBrowserFrame: vi.fn(() => new Promise(() => {})),
 }));
@@ -150,6 +152,28 @@ function MentionHarness({ directFiles = false } = {}) {
       {mentions.picker}
     </>
   );
+}
+
+function mockManualBrowser() {
+  vi.mocked(openUserBrowser)
+    .mockClear()
+    .mockImplementationOnce(async (roomID, url) => {
+      const session: BrowserSession = {
+        id: "manual-browser",
+        room_id: roomID,
+        url,
+        title: "Example",
+        host: "server",
+        revision: 1,
+        width: 1280,
+        height: 800,
+        can_go_back: false,
+        can_go_forward: false,
+        user_controlled: true,
+      };
+      vi.mocked(fetchBrowserSessions).mockResolvedValue([session]);
+      return { session, token: "manual-browser-capability" };
+    });
 }
 
 describe("shared chat sidebar", () => {
@@ -330,6 +354,7 @@ describe("shared chat sidebar", () => {
   });
 
   it("opens a new tab from plus and lets the user choose a tool inside it", async () => {
+    mockManualBrowser();
     const user = userEvent.setup();
     const wrapper = createQueryWrapper().wrapper;
     const view = render(<Harness />, { wrapper });
@@ -351,7 +376,13 @@ describe("shared chat sidebar", () => {
       "https://example.org/",
     );
     await user.keyboard("{Enter}");
-    expect(screen.getByTitle("Browser")).toHaveAttribute("src", "https://example.org/");
+    expect(openUserBrowser).toHaveBeenCalledExactlyOnceWith(conversation.id, "https://example.org/");
+    const browser = within(await screen.findByRole("region", { name: "Agent browser" }));
+    expect(browser.getByRole("textbox", { name: "Web address" })).toHaveValue("https://example.org/");
+    expect(browser.getByRole("link", { name: "Open in system browser" })).toHaveAttribute(
+      "href",
+      "https://example.org/",
+    );
     expect(screen.getByRole("tab", { name: "example.org" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getAllByRole("link")).toHaveLength(2);
   });
@@ -548,6 +579,8 @@ describe("shared chat sidebar", () => {
       await user.click(await screen.findByRole("button", { name: /^game.html/ }));
       const initialFrame = await screen.findByTitle("Browser");
       expect(initialFrame).toHaveAttribute("src", previewURL);
+      expect(initialFrame).toHaveAttribute("sandbox", "allow-scripts allow-forms");
+      expect(initialFrame).toHaveAttribute("referrerpolicy", "no-referrer");
       expect(screen.queryByTitle("HTML preview document")).not.toBeInTheDocument();
       expect(screen.getByRole("textbox", { name: "Web address" })).toBeInTheDocument();
       expect(fetchMock).toHaveBeenCalledWith(
@@ -587,6 +620,7 @@ describe("shared chat sidebar", () => {
   });
 
   it("retains tabs on collapse, restores per-conversation state, and does not persist capabilities", async () => {
+    mockManualBrowser();
     const user = userEvent.setup();
     const wrapper = createQueryWrapper().wrapper;
     const view = render(<Harness />, { wrapper });
@@ -614,16 +648,22 @@ describe("shared chat sidebar", () => {
     await user.clear(address);
     await user.type(address, "https://example.org/");
     await user.keyboard("{Enter}");
-    expect(screen.getByTitle("Browser")).toHaveAttribute("sandbox", "allow-scripts allow-forms");
+    expect(openUserBrowser).toHaveBeenCalledExactlyOnceWith(conversation.id, "https://example.org/");
+    expect(await screen.findByRole("region", { name: "Agent browser" })).toBeVisible();
     const stored = Object.keys(localStorage)
       .filter((key) => key.includes("chatSidePanel.v1"))
       .map((key) => localStorage.getItem(key))
       .join("");
     expect(stored).not.toContain("downloadURL");
+    expect(stored).not.toContain("manual-browser-capability");
+    expect(stored).not.toContain("test-capability");
     view.unmount();
     render(<Harness />, { wrapper });
-    expect(screen.getByRole("tab", { name: "example.org" })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("tab", { name: "example.org" })).toHaveAttribute("aria-selected", "true");
+    expect(openUserBrowser).toHaveBeenCalledTimes(1);
+    vi.mocked(fetchBrowserSessions).mockResolvedValue([]);
     await user.click(screen.getByRole("button", { name: "Close tab example.org" }));
+    await waitFor(() => expect(closeBrowserSession).toHaveBeenCalledWith(conversation.id, "manual-browser"));
     expect(screen.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
   });
   it("updates conversation attachments when a message adds a file without refetching for text-only messages", async () => {

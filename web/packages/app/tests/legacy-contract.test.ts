@@ -122,7 +122,8 @@ describe("legacy UI contract", () => {
     expect(messageHoverActionsRule).toContain("pointer-events: auto;");
     expect(threadMessageActionsRule).toContain("top: 100%;");
     expect(threadMessageActionsRule).toContain("left: 0;");
-    expect(threadMessageActionsRule).toContain("padding-top: 8px;");
+    expect(threadMessageActionsRule).toContain("padding-top: var(--space-2);");
+    expect(styles).toContain("--space-2: 8px;");
     expect(threadMessageActionsRule).toContain("pointer-events: none;");
     expect(styleRule(".thread-message-actions:hover")).toContain("pointer-events: auto;");
     expect(styles).toContain(".thread-message:focus-within .thread-message-actions");
