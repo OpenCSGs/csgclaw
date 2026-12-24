@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { ArrowDownUp, ChevronDown, ChevronUp, CircleX, File, Folder, X } from "lucide-react";
+import { ArrowDownUp, ChevronDown, ChevronUp, X } from "lucide-react";
+import { FileTypeIcon } from "@/components/business/FileTypeIcon";
 import { Button, IconButton, SegmentedControl } from "@/components/ui";
 import type { TranslateFn } from "@/models/conversations";
 import { localizeAPIError } from "@/shared/i18n";
@@ -66,23 +67,25 @@ function TransferRow({ row, transfers, t }: Props & { row: DriveTransfer }) {
   const ext = fileName.lastIndexOf(".");
   const split = ext > 0 ? ext : fileName.length;
   const statusText = conflict ? t("driveAwaitingChoice") : transferStatus(row, percent, t);
-  const Icon = row.is_dir ? Folder : File;
   return (
     <li className={styles.row} data-status={status}>
       <div className={styles.summary}>
-        <Icon size={16} aria-hidden="true" />
+        <span className={styles.fileIcon}>
+          <FileTypeIcon name={name} isFolder={row.is_dir} />
+        </span>
         <span className={styles.name} title={name}>
           {name}
         </span>
         <span className={styles.status}>{statusText}</span>
-        <IconButton
-          size="sm"
-          variant="tertiaryGray"
-          label={action}
+        <button
+          type="button"
+          className={styles.dismiss}
+          aria-label={action}
           title={action}
-          icon={<CircleX size={17} />}
           onClick={() => transfers.cancel(row)}
-        />
+        >
+          <X size={16} aria-hidden="true" />
+        </button>
       </div>
       <div
         className={styles.track}

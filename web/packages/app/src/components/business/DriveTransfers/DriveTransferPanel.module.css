@@ -61,6 +61,38 @@
   flex: none;
 }
 
+.fileIcon,
+.dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.fileIcon {
+  width: 22px;
+  height: 26px;
+}
+
+.dismiss {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.dismiss:hover,
+.dismiss:focus-visible {
+  color: var(--text);
+}
+
+.dismiss:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
 .name {
   min-width: 0;
   flex: 1;
