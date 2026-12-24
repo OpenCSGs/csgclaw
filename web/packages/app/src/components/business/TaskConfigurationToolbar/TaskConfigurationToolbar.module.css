@@ -463,72 +463,50 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.cloudFolders {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+.cloudHeader {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
-.cloudFolders > input,
-.cloudFolders > nav {
-  flex: none;
-}
-.cloudFolders > nav {
-  padding: 2px 4px;
-}
-.mountScope {
-  flex: none;
-  align-self: stretch;
-}
-
-.mountStatus {
+.folderSearch {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  width: min(100%, 188px);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel-soft);
   color: var(--muted);
-  font: var(--text-sm-normal);
 }
-
-.mountStatus[data-state="ready"] {
-  color: var(--success-text);
+.folderSearch > svg {
+  flex: none;
 }
-
-.mountStatus[data-state="error"] {
-  color: var(--danger);
+.folderSearch:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 16%, transparent);
 }
-
+.cloudFolders {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.folderToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex: none;
+  padding: 0 var(--space-1);
+}
+.folderToolbar > button {
+  flex: none;
+}
 .mountHint {
+  flex: 1 1 160px;
   margin: 0;
   color: var(--muted);
   font: var(--text-xs-normal);
-}
-
-.mountRoot {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-}
-
-.mountRoot > svg {
-  flex: none;
-  color: var(--muted);
-}
-
-.mountRoot > div {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.mountRoot span {
-  overflow: hidden;
-  color: var(--muted);
-  font: var(--text-xs-normal);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .mountError {
@@ -550,83 +528,55 @@
 }
 
 .folderList {
-  min-height: 0;
-  max-height: min(48vh, 320px);
+  min-height: min(80px, 15dvh);
+  max-height: min(46dvh, 320px);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.folderRow,
-.createFolderRow {
+.folderRow {
   display: flex;
   align-items: center;
   width: 100%;
-  min-height: 38px;
-  gap: 10px;
-  padding: 0 8px;
+  min-height: 40px;
+  gap: var(--space-2);
+  padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--text);
-  font: inherit;
-  font-size: 13px;
+  font: var(--text-sm-normal);
   text-align: left;
   cursor: pointer;
-}
-.folderRow {
-  flex: 1 1 0;
-  min-width: 0;
-}
-.createFolderRow {
-  min-height: 34px;
-  gap: 8px;
-}
-.folderItem {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  border-radius: var(--radius-md);
-}
-.useFolder {
-  flex: none;
-}
-.folderItem[data-selected="true"] {
-  background: var(--panel-soft);
 }
 .folderRow > svg {
   flex: none;
   color: var(--muted);
 }
-.folderItem[data-hidden-item="true"] .folderName {
+.folderRow[data-hidden-item="true"] {
   color: var(--muted);
 }
-.folderItem[data-hidden-item="true"] .folderRow > svg {
+.folderRow[data-hidden-item="true"] > svg {
   opacity: 0.65;
 }
-.folderItem:hover,
-.folderItem:focus-within,
-.createFolderRow:hover:not(:disabled) {
+.folderRow:hover:not(:disabled),
+.folderRow:focus-visible {
   background: var(--panel-soft);
 }
-.folderRow:focus-visible,
-.useFolder:focus-visible,
-.createFolderRow:focus-visible {
+.folderRow:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: -2px;
 }
 .folderName {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.createFolderRow > svg {
-  flex: none;
-}
 .folderCount {
-  margin-left: auto;
   flex: none;
   color: var(--muted);
-  font-size: 11px;
+  font: var(--text-xs-normal);
 }
 .folderMessage {
   margin: 0;
@@ -638,33 +588,32 @@
 .folderMessage[role="alert"] {
   color: var(--danger);
 }
-.cloudCurrent {
-  display: flex;
-  flex: none;
-  align-items: flex-start;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  color: var(--muted);
-  font: var(--text-xs-normal);
-}
-.cloudCurrent svg {
-  flex: none;
-}
-.cloudCurrent > div {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-.cloudCurrent strong {
-  color: var(--text);
-  font: var(--text-sm-medium);
-  overflow-wrap: anywhere;
-}
 .cloudFooter {
   align-items: center;
+}
+
+@media (max-width: 520px) {
+  .folderSearch {
+    flex: 1 0 min(100%, 180px);
+  }
+  .mountHint {
+    flex-basis: 100%;
+  }
+  .folderToolbar {
+    flex-wrap: wrap;
+    row-gap: var(--space-2);
+  }
+  .folderToolbar > button {
+    margin-left: auto;
+  }
+}
+
+@media (max-height: 460px) {
+  .cloudHeader,
+  .cloudFolders,
+  .cloudFooter {
+    padding-block: var(--space-2);
+  }
 }
 
 .recentCloudPath {

@@ -20,17 +20,20 @@ export function DriveBreadcrumb({
   parts,
   onNavigate,
   includeRoot = true,
+  wrap = false,
   t,
 }: {
   parts: string[];
   onNavigate: (path: string) => void;
   includeRoot?: boolean;
+  wrap?: boolean;
   t: TranslateFn;
 }) {
   const labels = includeRoot ? [t("driveAllProjects"), ...parts] : parts;
   return (
     <Breadcrumb
       className={styles.path}
+      wrap={wrap}
       aria-label={t("driveLocation")}
       overflowLabel={t("chatBreadcrumbShowEarlier")}
       dividerSrc="icons/chevron.svg"

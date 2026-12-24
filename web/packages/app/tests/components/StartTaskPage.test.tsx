@@ -2254,13 +2254,13 @@ it("selects the entire personal drive only after its mount check succeeds", asyn
   await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
   await user.click(screen.getByRole("option", { name: "driveBrowseDirectories" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Drive endpoint unavailable");
-  await user.click(screen.getByRole("radio", { name: "driveMountAll" }));
+  expect(screen.queryByRole("radio", { name: "driveMountAll" })).toBeNull();
   expect(screen.getByRole("button", { name: "driveUseAll" })).toBeDisabled();
-  expect(screen.getByRole("status")).toHaveTextContent("driveMountUnavailable");
+  expect(screen.getByRole("button", { name: "driveNewProject" })).toBeDisabled();
   vi.mocked(listDriveFiles).mockResolvedValue([]);
   await user.click(screen.getByRole("button", { name: "driveRetry" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "driveUseAll" })).toBeEnabled());
-  expect(screen.getByRole("status")).toHaveTextContent("driveMountReady");
+  expect(screen.queryByRole("alert")).toBeNull();
   await user.click(screen.getByRole("button", { name: "driveUseAll" }));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   await user.type(screen.getByRole("textbox", { name: "taskEntryPrompt" }), "Check files");
@@ -2277,7 +2277,7 @@ it("selects the entire personal drive only after its mount check succeeds", asyn
   );
 });
 
-it("keeps a single candidate through mode switching and checks it before confirming", async () => {
+it("uses the current breadcrumb as the working directory and verifies it on confirmation", async () => {
   setup("/new?agent=u-worker", "test-model", { authenticated: true, locale: "zh" });
   const user = userEvent.setup();
   vi.mocked(listDriveFiles).mockImplementation(async (_, path) => {
@@ -2286,20 +2286,25 @@ it("keeps a single candidate through mode switching and checks it before confirm
   });
   await user.click(screen.getByRole("combobox", { name: "工作目录" }));
   await user.click(screen.getByRole("option", { name: "云盘目录" }));
-  await user.click(await screen.findByRole("button", { name: "Reports" }));
-  await user.type(await screen.findByRole("textbox", { name: "搜索云盘文件夹" }), "arch");
-  const select = await screen.findByRole("button", { name: "选择 Archive" });
-  await user.click(select);
-  expect(select).toHaveAttribute("aria-pressed", "true");
-  const selection = screen.getByRole("group", { name: "已选工作目录" });
-  expect(selection).toHaveTextContent("全部项目 / Reports / Archive");
-  await user.click(screen.getByRole("radio", { name: "全部目录" }));
-  expect(selection).not.toHaveTextContent("Archive");
-  await user.click(screen.getByRole("radio", { name: "指定目录" }));
-  expect(selection).toHaveTextContent("Reports / Archive");
+  const dialog = within(await screen.findByRole("dialog", { name: "选择云盘目录" }));
+  expect(dialog.queryByRole("radio")).toBeNull();
+  expect(dialog.queryByRole("button", { name: "选择 Reports" })).toBeNull();
+  expect(dialog.getByText("任务仍可访问整个云盘。")).toBeVisible();
+  await user.click(await dialog.findByRole("button", { name: "Reports" }));
+  const search = dialog.getByRole("searchbox", { name: "搜索当前目录" });
+  await user.type(search, "arch");
+  expect(dialog.getByRole("button", { name: "使用当前目录" })).toBeDisabled();
+  await user.click(await dialog.findByRole("button", { name: "Archive" }));
+  expect(search).toHaveValue("");
+  const location = dialog.getByRole("navigation");
+  expect(location).toHaveTextContent("Reports");
+  expect(within(location).getByText("Archive")).toHaveAttribute("aria-current", "page");
+  await user.click(within(location).getByRole("button", { name: "Reports" }));
+  expect(within(location).getByText("Reports")).toHaveAttribute("aria-current", "page");
+  await user.click(await dialog.findByRole("button", { name: "Archive" }));
   vi.mocked(getMissingDriveDirectories).mockResolvedValueOnce(["Reports/Archive"]);
-  await waitFor(() => expect(screen.getByRole("button", { name: "使用这个目录" })).toBeEnabled());
-  await user.click(screen.getByRole("button", { name: "使用这个目录" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "使用当前目录" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "使用当前目录" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Reports/Archive");
   expect(screen.getByRole("dialog")).toBeVisible();
   expect(getMissingDriveDirectories).toHaveBeenCalledWith(
@@ -2307,9 +2312,35 @@ it("keeps a single candidate through mode switching and checks it before confirm
     ["Reports/Archive"],
     expect.any(AbortSignal),
   );
-  await user.click(screen.getByRole("button", { name: "使用这个目录" }));
+  await user.click(screen.getByRole("button", { name: "使用当前目录" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(screen.getByRole("combobox", { name: "工作目录" })).toHaveTextContent("Archive");
+});
+
+it("never confirms the previous directory if the opened project is unavailable", async () => {
+  setup("/new?agent=u-worker", "test-model", { authenticated: true });
+  const user = userEvent.setup();
+  vi.mocked(listDriveFiles).mockImplementation(async (_, path) => {
+    if (path) throw new Error("Project is unavailable");
+    return [{ name: "Reports", path: "Reports", is_dir: true, mime_type: "", modified_at: "" }];
+  });
+  await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+  await user.click(screen.getByRole("option", { name: "driveBrowseDirectories" }));
+  const search = await screen.findByRole("searchbox", { name: "driveSearchFolders" });
+  await user.type(search, "missing");
+  expect(await screen.findByText("driveNoMatchingFolders")).toBeVisible();
+  expect(screen.getByRole("button", { name: "driveUseAll" })).toBeDisabled();
+  await user.clear(search);
+  await user.click(await screen.findByRole("button", { name: "Reports" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Project is unavailable");
+  expect(screen.queryByRole("button", { name: "driveUseAll" })).toBeNull();
+  expect(screen.getByRole("button", { name: "driveUseFolder" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "driveNewFolder" })).toBeDisabled();
+  await user.click(within(screen.getByRole("navigation")).getByRole("button", { name: "driveAllProjects" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "driveUseAll" })).toBeEnabled());
+  expect(screen.queryByRole("alert")).toBeNull();
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "cancel" }));
+  expect(screen.getByRole("combobox", { name: "iaWorkdirTitle" })).not.toHaveTextContent("Reports");
 });
 
 it("checks the mount again when reopening the drive picker and allows retry", async () => {
@@ -2326,7 +2357,7 @@ it("checks the mount again when reopening the drive picker and allows retry", as
   vi.mocked(listDriveFiles).mockRejectedValueOnce(new Error("Drive mount failed"));
   await openPicker();
   expect(await screen.findByRole("alert")).toHaveTextContent("Drive mount failed");
-  expect(screen.getByRole("button", { name: "driveUseFolder" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "driveUseAll" })).toBeDisabled();
   await user.click(screen.getByRole("button", { name: "driveRetry" }));
   await screen.findByText("driveNoProjects");
   expect(screen.getByRole("button", { name: "driveNewProject" })).toBeEnabled();
@@ -2354,6 +2385,7 @@ it("uses Drive visibility for recent folders, folder search and subfolder counts
   expect(screen.queryByRole("button", { name: ".config" })).toBeNull();
   const input = screen.getByPlaceholderText("driveSearchFolders");
   await user.type(input, "config");
+  expect(screen.getByRole("button", { name: "driveUseAll" })).toBeDisabled();
   expect(screen.queryByRole("button", { name: ".config" })).toBeNull();
   await user.clear(input);
   await user.click(screen.getByRole("button", { name: "driveShowHidden" }));
@@ -2403,7 +2435,7 @@ it("creates a project, then selects its new subfolder for the conversation", asy
   await user.click(screen.getByRole("option", { name: t("driveBrowseDirectories") }));
   const newProject = screen.getByRole("button", { name: "新建项目" });
   await waitFor(() => expect(newProject).toBeEnabled());
-  expect(screen.getByRole("button", { name: "使用这个目录" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "使用全部目录" })).toBeEnabled();
   await user.click(newProject);
   let name = screen.getByRole("textbox", { name: "项目名称" });
   expect(name).toHaveValue("新建项目");
@@ -2434,7 +2466,7 @@ it("creates a project, then selects its new subfolder for the conversation", asy
   await user.clear(name);
   await user.type(name, "Notes{Enter}");
   expect(createDriveDirectory).toHaveBeenLastCalledWith("personal-alice", "Research/Notes", true);
-  await user.click(await screen.findByRole("button", { name: "使用这个目录" }));
+  await user.click(await screen.findByRole("button", { name: "使用当前目录" }));
   await waitFor(() => expect(menu).toHaveTextContent("Notes"));
   await user.type(screen.getByRole("textbox", { name: t("taskEntryPrompt") }), "Check files");
   await user.click(screen.getByRole("button", { name: t("taskEntryStart") }));
@@ -2471,9 +2503,8 @@ it.each(["/new?agent=u-worker", "/new?team=team-1"])(
     });
     vi.mocked(getDriveChildFolderCounts).mockResolvedValueOnce({ Reports: 1 });
     await user.click(screen.getByRole("option", { name: "driveBrowseDirectories" }));
-    await user.click(screen.getByRole("radio", { name: "driveMountDirectory" }));
     expect(await screen.findByText("driveOneSubfolder")).toBeVisible();
-    await user.type(await screen.findByRole("textbox", { name: "driveSearchFolders" }), "rep");
+    await user.type(await screen.findByRole("searchbox", { name: "driveSearchFolders" }), "rep");
     expect(screen.queryByRole("button", { name: "note.txt" })).toBeNull();
     expect(getPersonalDrive).toHaveBeenCalled();
     expect(listDriveFiles).toHaveBeenCalledWith("personal-alice", "", expect.anything(), true);
