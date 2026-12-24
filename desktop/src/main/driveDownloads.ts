@@ -91,17 +91,20 @@ function validFilename(filename: string) {
     !(/[/\\:\x00-\x1f]/.test(filename));
 }
 
-async function verifyPartial(file: fs.FileHandle, size: number, hashes: string[]) {
+async function verifyPartial(file: fs.FileHandle, size: number, hashes: string[], lengths?: number[]) {
   const stat = await file.stat();
-  if (!stat.isFile() || stat.size !== size || hashes.length !== Math.ceil(size / chunkSize)) return false;
+  if (!stat.isFile() || stat.size !== size) return false;
+  if (lengths !== undefined && (!Array.isArray(lengths) || lengths.length !== hashes.length)) return false;
   const buffer = Buffer.alloc(Math.min(size, chunkSize));
+  let offset = 0;
   for (let i = 0; i < hashes.length; i++) {
-    const offset = i * chunkSize;
-    const length = Math.min(chunkSize, size - offset);
+    const length = lengths ? lengths[i] : Math.min(chunkSize, size - offset);
+    if (length === undefined || !Number.isSafeInteger(length) || length <= 0 || length > buffer.length || length > size - offset) return false;
     const { bytesRead } = await file.read(buffer, 0, length, offset);
     if (bytesRead !== length || createHash("sha256").update(buffer.subarray(0, length)).digest("hex") !== hashes[i]) return false;
+    offset += length;
   }
-  return true;
+  return offset === size;
 }
 
 export class DriveDownloads {
@@ -132,7 +135,7 @@ export class DriveDownloads {
         if (!stat.isFile() || stat.nlink !== 1) throw new Error("Invalid Drive partial file.");
         if (request.action === "write") {
           const { offset, bytes } = request;
-          if (!Number.isSafeInteger(offset) || offset < 0 || offset % chunkSize ||
+          if (!Number.isSafeInteger(offset) || offset < 0 ||
               !(bytes instanceof ArrayBuffer) || !bytes.byteLength || bytes.byteLength > chunkSize) {
             throw new Error("Invalid Drive download range.");
           }
@@ -148,7 +151,7 @@ export class DriveDownloads {
             !Number.isSafeInteger(request.size) || request.size < 0 || !Array.isArray(request.hashes)) {
           throw new Error("Invalid Drive download.");
         }
-        if (!await verifyPartial(file, request.size, request.hashes)) return "invalid" as const;
+        if (!await verifyPartial(file, request.size, request.hashes, request.lengths)) return "invalid" as const;
       } finally {
         await file.close();
       }

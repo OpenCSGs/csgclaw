@@ -34,6 +34,8 @@ type DownloadRequest struct {
 	Path                string
 	IsDir               bool
 	Offset, End         int64
+	// WritePart consumes a borrowed buffer before the next read.
+	WritePart func(DownloadProgress, []byte) error
 }
 
 type DownloadProgress struct {
@@ -41,7 +43,6 @@ type DownloadProgress struct {
 	Size      int64  `json:"size"`
 	Prepared  int64  `json:"prepared"`
 	Preparing bool   `json:"preparing"`
-	Data      []byte `json:"-"`
 }
 
 type downloadObject struct {
@@ -213,20 +214,20 @@ func (d downloadStore) run(ctx context.Context, req DownloadRequest) (DownloadPr
 	if req.Action != "part" || result.Preparing || req.Offset < 0 || req.End < req.Offset || req.End >= result.Size || req.End-req.Offset >= DownloadPartSize {
 		return result, ErrFilePath
 	}
+	if req.WritePart == nil {
+		return result, ErrFilePath
+	}
+	emit := func(data []byte) error { return req.WritePart(result, data) }
 	if plan.IsDir {
 		f, err := os.Open(filepath.Join(dir, "archive.zip"))
 		if err != nil {
 			return result, ErrDownloadExpired
 		}
 		defer f.Close()
-		result.Data = make([]byte, req.End-req.Offset+1)
-		if _, err = f.ReadAt(result.Data, req.Offset); err != nil {
-			return result, ErrDownloadCache
-		}
-	} else {
-		result.Data, err = d.read(ctx, plan.Entries[0], req.Offset, req.End)
+		size := req.End - req.Offset + 1
+		return result, streamRange(ctx, io.NewSectionReader(f, req.Offset, size), size, ErrDownloadCache, emit)
 	}
-	return result, err
+	return result, d.read(ctx, plan.Entries[0], req.Offset, req.End, emit)
 }
 
 func downloadError(err error) error {
@@ -266,25 +267,41 @@ func (d downloadStore) snapshot(ctx context.Context, key string, isDir bool) (do
 
 // A partial response is usable only if it describes exactly the requested
 // bytes of the object that was selected when the transfer began.
-func (d downloadStore) read(ctx context.Context, obj downloadObject, start, end int64) ([]byte, error) {
+func (d downloadStore) read(ctx context.Context, obj downloadObject, start, end int64, emit func([]byte) error) error {
 	if d.mounted != nil {
-		return d.mounted.readDownloadRange(ctx, obj, start, end)
+		return d.mounted.readDownloadRange(ctx, obj, start, end, emit)
 	}
 	part := fmt.Sprintf("%d-%d", start, end)
 	res, err := d.client.GetObject(ctx, &s3.GetObjectInput{Bucket: &d.bucket, Key: &obj.Key, IfMatch: &obj.Tag, Range: aws.String("bytes=" + part)})
 	if err != nil {
-		return nil, downloadError(err)
+		return downloadError(err)
 	}
 	defer res.Body.Close()
 	if aws.ToString(res.ETag) != obj.Tag || aws.ToString(res.ContentRange) != fmt.Sprintf("bytes %s/%d", part, obj.Size) {
-		return nil, ErrDownloadChanged
+		return ErrDownloadChanged
 	}
 	if aws.ToInt64(res.ContentLength) != end-start+1 {
-		return nil, ErrFileTransfer
+		return ErrFileTransfer
 	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, end-start+2))
-	if err != nil || int64(len(data)) != end-start+1 {
-		return nil, ErrFileTransfer
+	return streamRange(ctx, res.Body, end-start+1, ErrFileTransfer, emit)
+}
+
+// A range is the retry boundary, not the progress reporting interval.
+// Keep the final bytes back until the source has supplied the entire range.
+func streamRange(ctx context.Context, src io.Reader, remaining int64, readErr error, emit func([]byte) error) error {
+	buf := make([]byte, min(remaining, 64<<10))
+	for remaining > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		block := buf[:min(int64(len(buf)), remaining)]
+		if _, err := io.ReadFull(src, block); err != nil {
+			return readErr
+		}
+		if err := emit(block); err != nil {
+			return err
+		}
+		remaining -= int64(len(block))
 	}
-	return data, nil
+	return nil
 }

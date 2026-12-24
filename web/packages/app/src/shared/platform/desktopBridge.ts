@@ -51,7 +51,7 @@ export type DesktopWindowState = { focused: boolean; fullscreen: boolean };
 
 export type DesktopDrivePart =
   | { action: "write"; id: string; offset: number; bytes: ArrayBuffer }
-  | { action: "publish"; id: string; filename: string; size: number; hashes: string[] }
+  | { action: "publish"; id: string; filename: string; size: number; hashes: string[]; lengths?: number[] }
   | { action: "discard"; id: string };
 
 export type DesktopBridge = {

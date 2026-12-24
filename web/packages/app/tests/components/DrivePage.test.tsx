@@ -2021,6 +2021,67 @@ describe("resumable drive downloads", () => {
       if (key.startsWith(DRIVE_DOWNLOAD_PREFIX)) localStorage.removeItem(key);
   });
 
+  test("shows live bytes before the first range finishes and resumes a paused prefix after restart", async () => {
+    const user = userEvent.setup();
+    const { part, start, driveDownloadPart } = setup();
+    start.mockResolvedValue({ ...info, size: 242099799 });
+    mockProject([documentFile]);
+    const first = renderDrive();
+    await user.click(await screen.findByRole("checkbox", { name: "Select all" }));
+    await user.click(screen.getByRole("button", { name: "Download" }));
+    const panel = await openTransfers(user);
+    await waitFor(() => expect(part).toHaveBeenCalledTimes(1));
+    const bar = panel.getByRole("progressbar", { name: "notes.md" });
+    expect(bar).not.toHaveAttribute("aria-valuenow");
+    expect(panel.getByText("230.9 MiB")).toBeVisible();
+    const report = part.mock.calls[0][4]!;
+    act(() => report(new Uint8Array(65536)));
+    expect(panel.getByText("<0.1%")).toBeVisible();
+    expect(panel.getByText("64 KiB / 230.9 MiB")).toBeVisible();
+    expect(Number(bar.getAttribute("aria-valuenow"))).toBeGreaterThan(0);
+    const prefix = new Uint8Array(1024 * 1024).fill(2);
+    act(() => report(prefix));
+    expect(panel.getByText("0.4%")).toBeVisible();
+    expect(panel.getByText("1 MiB / 230.9 MiB")).toBeVisible();
+    expect(driveDownloadPart).not.toHaveBeenCalled();
+    await user.click(panel.getByRole("button", { name: "Pause download of notes.md" }));
+    const record = () =>
+      JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith(DRIVE_DOWNLOAD_PREFIX))!)!);
+    await waitFor(() => expect(record().offset).toBe(prefix.length));
+    expect(record().lengths).toEqual([prefix.length]);
+    expect(driveDownloadPart).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "write", offset: 0, bytes: prefix.buffer }),
+    );
+    act(() => report(new Uint8Array(2 * prefix.length)));
+    expect(panel.getByText("1 MiB / 230.9 MiB")).toBeVisible();
+    first.unmount();
+    renderDrive();
+    await screen.findByRole("checkbox", { name: "Select all" });
+    const next = await openTransfers(user);
+    await user.click(await next.findByRole("button", { name: "Resume download of notes.md" }));
+    await waitFor(() => expect(part).toHaveBeenCalledTimes(2));
+    expect(part.mock.calls[1][1]).toBe(prefix.length);
+    act(() => part.mock.calls[1][4]?.(new Uint8Array(512 * 1024)));
+    expect(next.getByText("1.5 MiB / 230.9 MiB")).toBeVisible();
+    expect(next.getByText("0.6%")).toBeVisible();
+  });
+
+  test("reports a rejected partial write without counting unconfirmed bytes", async () => {
+    const user = userEvent.setup();
+    const { part, driveDownloadPart } = setup();
+    driveDownloadPart.mockRejectedValueOnce(new Error("full"));
+    mockProject([documentFile]);
+    renderDrive();
+    await user.click(await screen.findByRole("checkbox", { name: "Select all" }));
+    await user.click(screen.getByRole("button", { name: "Download" }));
+    const panel = await openTransfers(user);
+    await waitFor(() => expect(part).toHaveBeenCalledTimes(1));
+    act(() => part.mock.calls[0][4]?.(new Uint8Array(65536)));
+    await user.click(panel.getByRole("button", { name: "Pause download of notes.md" }));
+    expect(await panel.findByRole("alert")).toBeVisible();
+    expect(panel.getByText("0 B / 8 MiB")).toBeVisible();
+    expect(panel.getByRole("button", { name: "Retry" })).toBeEnabled();
+  });
   test("retains completed parts in the current tab when private storage is unavailable", async () => {
     const user = userEvent.setup();
     const { part } = setup();
@@ -2060,9 +2121,14 @@ describe("resumable drive downloads", () => {
     await user.click(panel.getByRole("button", { name: "Pause download of notes.md" }));
     expect(part.mock.calls[1][3].aborted).toBe(true);
     expect(panel.queryByText("Paused")).toBeNull();
-    expect(panel.getByRole("progressbar")).toHaveAttribute("aria-valuetext", "99% Paused");
+    expect(panel.getByRole("progressbar")).toHaveAttribute("aria-valuetext", "99.9% Paused");
     expect(panel.getByRole("button", { name: "Clear finished" })).toBeDisabled();
     expect(release).not.toHaveBeenCalled();
+    // Reopen a checkpoint written by the build that only saved whole ranges.
+    const key = Object.keys(localStorage).find((k) => k.startsWith(DRIVE_DOWNLOAD_PREFIX))!;
+    const record = JSON.parse(localStorage.getItem(key)!);
+    delete record.lengths;
+    localStorage.setItem(key, JSON.stringify(record));
     first.rerender(workspace("/drive", "bob"));
     expect((await openTransfers(user)).getByText("Download 0")).toBeVisible();
     first.unmount();

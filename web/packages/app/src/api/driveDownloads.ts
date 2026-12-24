@@ -37,7 +37,13 @@ export function prepareDownload(session: DownloadSession, signal: AbortSignal) {
   return state(post<State>(url(session, "prepare"), undefined, { signal, headers: { "If-Match": version(session) } }));
 }
 
-export async function readDownloadPart(session: DownloadSession, offset: number, size: number, signal: AbortSignal) {
+export async function readDownloadPart(
+  session: DownloadSession,
+  offset: number,
+  size: number,
+  signal: AbortSignal,
+  onProgress?: (received: Uint8Array) => void,
+) {
   const end = Math.min(offset + downloadPartSize, size) - 1;
   const response = await fetch(resolveRequestPath(url(session, "part")), {
     signal,
@@ -53,9 +59,34 @@ export async function readDownloadPart(session: DownloadSession, offset: number,
     await response.body?.cancel();
     throw { code: "drive_download_changed" };
   }
-  const bytes = await response.arrayBuffer();
-  if (bytes.byteLength !== end - offset + 1) throw { code: "drive_file_transfer_failed", status: 0 };
-  return bytes;
+  const reader = response.body?.getReader();
+  if (!reader) throw { code: "drive_file_transfer_failed", status: 0 };
+  const bytes = new Uint8Array(end - offset + 1);
+  let used = 0;
+  let nextReport = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      signal.throwIfAborted();
+      if (done) break;
+      if (used + value.byteLength > bytes.length) {
+        await reader.cancel().catch(() => {});
+        throw { code: "drive_download_changed" };
+      }
+      bytes.set(value, used);
+      used += value.byteLength;
+      // Report the first bytes immediately and cap subsequent renders at 10 Hz.
+      const now = performance.now();
+      if (used > 0 && used < bytes.length && now >= nextReport) {
+        onProgress?.(bytes.subarray(0, used));
+        nextReport = now + 100;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  if (used !== bytes.length) throw { code: "drive_file_transfer_failed", status: 0 };
+  return bytes.buffer;
 }
 
 export function releaseDownload(session: DownloadSession) {

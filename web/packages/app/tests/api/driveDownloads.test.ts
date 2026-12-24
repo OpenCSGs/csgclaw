@@ -25,6 +25,33 @@ describe("download range validation", () => {
     });
     return result;
   }
+  test("reports a prefix before the server finishes a range", async () => {
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        controller = c;
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(stream, {
+          status: 206,
+          headers: { ETag: tag, "Content-Range": "bytes 10-12/13", "Content-Length": "3" },
+        }),
+      ),
+    );
+    const report = vi.fn();
+    const result = readDownloadPart(session, 10, 13, new AbortController().signal, report);
+    controller.enqueue(Uint8Array.of(1));
+    await vi.waitFor(() => expect(report).toHaveBeenCalledWith(Uint8Array.of(1)));
+    controller.enqueue(Uint8Array.of(2, 3));
+    controller.close();
+    expect(new Uint8Array(await result)).toEqual(Uint8Array.of(1, 2, 3));
+  });
+  test("rejects overlong payloads even if the declared size is correct", async () => {
+    await expect(read(206, "bytes 10-12/13", tag, 4)).rejects.toMatchObject({ code: "drive_download_changed" });
+  });
   test("accepts exactly the requested range", async () => {
     expect((await read(206, "bytes 10-12/13")).byteLength).toBe(3);
   });

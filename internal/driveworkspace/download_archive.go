@@ -101,16 +101,18 @@ func (d downloadStore) archive(ctx context.Context, dir string, plan *downloadPl
 			if out.Prepared < base+obj.Size {
 				start := out.Prepared - base
 				end := min(start+budget, obj.Size) - 1
-				data, err := d.read(ctx, obj, start, end)
+				err := d.read(ctx, obj, start, end, func(data []byte) error {
+					if _, err := f.WriteAt(data, out.Prepared); err != nil {
+						_ = f.Truncate(out.Prepared)
+						return ErrDownloadCache
+					}
+					out.Prepared += int64(len(data))
+					budget -= int64(len(data))
+					return nil
+				})
 				if err != nil {
 					return &EntryError{Path: obj.Key, Err: err}
 				}
-				if _, err = f.WriteAt(data, out.Prepared); err != nil {
-					_ = f.Truncate(out.Prepared)
-					return ErrDownloadCache
-				}
-				out.Prepared += int64(len(data))
-				budget -= int64(len(data))
 				if budget == 0 {
 					break
 				}

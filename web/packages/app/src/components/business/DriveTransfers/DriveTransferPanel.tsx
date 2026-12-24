@@ -59,8 +59,18 @@ function canceledCount(row: DriveTransfer) {
 function TransferRow({ row, transfers, t }: Props & { row: DriveTransfer }) {
   const { id, name, direction, status, failure, loaded, total } = row;
   const complete = status === "completed";
-  const percent = complete || status === "skipped" ? 100 : total ? Math.min(99, Math.floor((loaded / total) * 100)) : 0;
-  const unknown = status === "running" && total === undefined;
+  const ratio = total ? (loaded / total) * 100 : 0;
+  const live = direction === "download" && row.resumable;
+  const percent =
+    complete || status === "skipped"
+      ? 100
+      : live
+        ? Math.min(99.9, Math.round(ratio * 10) / 10)
+        : Math.min(99, Math.floor(ratio));
+  const progressLabel = live && ratio > 0 && ratio < 0.1 && !complete ? "<0.1%" : percent + "%";
+  const progress = live && !complete ? Math.min(99.9, ratio) : percent;
+  const awaitingData = live && !row.preparing && loaded === 0 && !!total;
+  const unknown = status === "running" && (total === undefined || awaitingData);
   const paused = status === "paused";
   const toggle = t(paused ? "driveResumeDownload" : "drivePauseDownload", { name });
   const action = t(isActive(row) || paused || status === "offline" ? "driveTransferCancel" : "driveTransferRemove", {
@@ -109,7 +119,7 @@ function TransferRow({ row, transfers, t }: Props & { row: DriveTransfer }) {
         </span>
         <span className={styles.status}>
           {complete && <Check size={15} aria-hidden="true" />}
-          {(status === "running" || paused || status === "offline") && !unknown ? percent + "%" : statusText}
+          {(status === "running" || paused || status === "offline") && !unknown ? progressLabel : statusText}
         </span>
         {(canPause(row) || paused) && (
           <button
@@ -137,16 +147,22 @@ function TransferRow({ row, transfers, t }: Props & { row: DriveTransfer }) {
         className={styles.track}
         role="progressbar"
         aria-label={name}
-        aria-valuenow={unknown ? undefined : percent}
-        aria-valuetext={unknown ? statusText : percent + "% " + statusText}
+        aria-valuenow={unknown ? undefined : progress}
+        aria-valuetext={unknown ? statusText : progressLabel + " " + statusText}
       >
-        <div className={styles.fill} style={{ width: unknown ? undefined : percent + "%" }} />
+        <div className={styles.fill} style={{ width: unknown ? undefined : progress + "%" }} />
       </div>
       {!conflict && (
         <div className={styles.details}>
           <span>
-            {formatFileSize(loaded, "binary")}
-            {!complete && status !== "skipped" && total !== undefined && " / " + formatFileSize(total, "binary")}
+            {unknown && awaitingData ? (
+              formatFileSize(total, "binary")
+            ) : (
+              <>
+                {formatFileSize(loaded, "binary")}
+                {!complete && status !== "skipped" && total !== undefined && " / " + formatFileSize(total, "binary")}
+              </>
+            )}
           </span>
           {row.is_dir && direction === "upload" && (
             <span>

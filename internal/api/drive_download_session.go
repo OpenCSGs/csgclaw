@@ -52,24 +52,38 @@ func (h *Handler) handleDriveDownloadSession(w http.ResponseWriter, r *http.Requ
 		driveFileError(w, driveworkspace.ErrFilePath)
 		return
 	}
+	started := false
+	req.WritePart = func(result driveworkspace.DownloadProgress, data []byte) error {
+		if !started {
+			started = true
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("Content-Disposition", "attachment")
+			w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+			w.Header().Set("ETag", strconv.Quote(result.Version))
+			w.Header().Set("Content-Length", strconv.FormatInt(req.End-req.Offset+1, 10))
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", req.Offset, req.End, result.Size))
+			w.WriteHeader(http.StatusPartialContent)
+		}
+		if _, err := w.Write(data); err != nil {
+			return err
+		}
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		return nil
+	}
 	result, err := session.DownloadRange(r.Context(), driveID, req, func() (*os.Root, error) {
 		return h.driveFilesRoot(r.Context(), session, driveID, false)
 	})
+	// After a partial response, the short body signals a retry. Appending
+	// an error document would corrupt the bytes of the download.
+	if started {
+		return
+	}
 	if err != nil {
 		driveFileError(w, err)
 		return
 	}
-	if req.Action != "part" {
-		writeJSON(w, http.StatusOK, result)
-		return
-	}
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Disposition", "attachment")
-	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-	w.Header().Set("ETag", strconv.Quote(result.Version))
-	w.Header().Set("Content-Length", strconv.Itoa(len(result.Data)))
-	w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", req.Offset, req.End, result.Size))
-	w.WriteHeader(http.StatusPartialContent)
-	_, _ = w.Write(result.Data)
+	writeJSON(w, http.StatusOK, result)
 }

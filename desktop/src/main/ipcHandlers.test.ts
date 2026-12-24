@@ -353,3 +353,23 @@ test("Drive download ranges survive a desktop restart, verify every part and pre
   assert.equal(fs.existsSync(partial), false);
   assert.equal(fs.existsSync(saved), true);
 });
+
+test("Drive resumes a paused range at the exact prefix and checks the stored part lengths", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "drive-prefix-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const id = "0123456789abcdef".repeat(2);
+  const first = new Uint8Array(65536).fill(8);
+  const tail = new Uint8Array([1, 2, 3]);
+  const channel = DesktopIPC.driveDownload;
+  await createHarness(0, dir).invokeChannel(channel, { action: "write", id, offset: 0, bytes: first.buffer });
+  const next = createHarness(0, dir);
+  const invoke = (request: unknown) => next.invokeChannel(channel, request);
+  await invoke({ action: "write", id, offset: first.length, bytes: tail.buffer });
+  const hashes = [first, tail].map(bytes => createHash("sha256").update(bytes).digest("hex"));
+  const publish = { action: "publish", id, size: first.length + tail.length, filename: "range.bin", hashes };
+  for (const lengths of [[first.length], [0, 3], [first.length, 2], [first.length, 4], [65535, 4]]) {
+    assert.equal(await invoke({ ...publish, lengths }), "invalid");
+  }
+  await invoke({ ...publish, lengths: [first.length, tail.length] });
+  assert.deepEqual(fs.readFileSync(path.join(dir, publish.filename)), Buffer.concat([first, tail]));
+});

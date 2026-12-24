@@ -17,6 +17,7 @@ export type DownloadCheckpoint = Selection &
     key: string;
     offset: number;
     hashes: string[];
+    lengths: number[];
     paused: boolean;
     size?: number;
     preparing?: boolean;
@@ -24,6 +25,10 @@ export type DownloadCheckpoint = Selection &
     saving?: boolean;
     memory?: ArrayBuffer[];
   };
+// Only acknowledged writes belong in localStorage. The current response is
+// borrowed from the stream until it completes or the user pauses.
+const receiving = new WeakMap<DownloadCheckpoint, Uint8Array>();
+export const pauseDownload = Symbol("pauseDownload");
 const validID = /^[a-f0-9]{32}$/;
 function prefix(account: string) {
   return DRIVE_DOWNLOAD_PREFIX + account + ".";
@@ -42,6 +47,7 @@ export function createDownload(account: string, item: Selection): DownloadCheckp
     is_dir,
     offset: 0,
     hashes: [],
+    lengths: [],
     paused: false,
     key: account ? prefix(account) + id : "",
   };
@@ -81,10 +87,22 @@ export function restoreDownloads(account: string) {
           state.offset < 0 ||
           (state.offset > 0 && (!state.version || !state.size || state.offset > state.size)) ||
           (state.version !== undefined && !/^[0-9a-f]{64}$/.test(state.version)) ||
-          !Array.isArray(state.hashes) ||
-          state.hashes.length !== Math.ceil(state.offset / downloadPartSize)
+          !Array.isArray(state.hashes)
         )
           continue;
+        // Transfers created before within-range pauses used fixed 8 MiB parts.
+        if (state.lengths === undefined && state.offset !== state.size && state.offset % downloadPartSize !== 0)
+          continue;
+        const lengths =
+          state.lengths ?? state.hashes.map((_, i) => Math.min(downloadPartSize, state.offset - i * downloadPartSize));
+        if (
+          !Array.isArray(lengths) ||
+          lengths.length !== state.hashes.length ||
+          lengths.some((n) => !Number.isSafeInteger(n) || n <= 0 || n > downloadPartSize) ||
+          lengths.reduce((s, n) => s + n, 0) !== state.offset
+        )
+          continue;
+        state.lengths = lengths;
         records.push({ ...state, key, saving: false });
       } catch {
         /* A broken record should not prevent other tasks from resuming. */
@@ -137,6 +155,7 @@ export function retryDownloadCleanup(account: string) {
 export function disposeDownload(state: DownloadCheckpoint, completed = false) {
   const { key, id, driveID } = state;
   state.key = "";
+  receiving.delete(state);
   const cleanup = key ? key.slice(0, -id.length) + "cleanup." + id : "";
   if (key) {
     try {
@@ -163,7 +182,7 @@ async function savePart(state: DownloadCheckpoint, bytes: ArrayBuffer) {
       throw { code: "drive_download_partial_invalid" };
   } else {
     if (state.memory) {
-      state.memory[offset / downloadPartSize] = bytes;
+      state.memory[state.hashes.length] = bytes;
       return;
     }
     let dir;
@@ -198,16 +217,18 @@ async function publish(state: DownloadCheckpoint, signal: AbortSignal) {
   const filename = name + (is_dir ? ".zip" : "");
   const native = getDesktopBridge()?.driveDownloadPart;
   if (native) {
-    const result = await native({ action: "publish", id, filename, size: offset, hashes });
+    const result = await native({ action: "publish", id, filename, size: offset, hashes, lengths: state.lengths });
     if (result === "invalid") throw { code: "drive_download_partial_invalid" };
     if (!result) throw { code: "drive_download_save_failed" };
     return result;
   }
   const parts: BlobPart[] = state.memory ?? [];
   const dir = !state.memory && hashes.length ? await browserFolder(id, false) : undefined;
+  let position = 0;
   for (let i = 0; dir && i < hashes.length; i++) {
     signal.throwIfAborted();
-    const file = await (await dir.getFileHandle(String(i * downloadPartSize))).getFile();
+    const file = await (await dir.getFileHandle(String(position))).getFile();
+    position += state.lengths[i];
     if ((await digest(await file.arrayBuffer())) !== hashes[i]) throw { code: "drive_download_partial_invalid" };
     parts.push(file);
   }
@@ -228,7 +249,7 @@ async function publish(state: DownloadCheckpoint, signal: AbortSignal) {
 
 export function downloadProgress(state: DownloadCheckpoint) {
   return {
-    loaded: state.preparing ? (state.prepared ?? 0) : state.offset,
+    loaded: state.preparing ? (state.prepared ?? 0) : state.offset + (receiving.get(state)?.byteLength ?? 0),
     total: state.size,
     preparing: state.preparing,
     saving: state.saving,
@@ -242,6 +263,33 @@ function destinationError(error: unknown) {
   )
     return { code: "drive_download_partial_invalid" };
   return { code: "drive_download_save_failed" };
+}
+
+async function receivePart(state: DownloadCheckpoint, size: number, signal: AbortSignal, report: () => void) {
+  let bytes: ArrayBuffer;
+  try {
+    bytes = await readDownloadPart(state, state.offset, size, signal, (prefix) => {
+      if (signal.aborted) return;
+      receiving.set(state, prefix);
+      report();
+    });
+  } catch (error) {
+    const prefix = receiving.get(state);
+    if (signal.reason !== pauseDownload || !prefix) throw error;
+    // A manual pause keeps the exact prefix displayed to the user.
+    bytes = prefix.slice().buffer;
+  }
+  const hash = state.memory ? "" : await digest(bytes);
+  if (signal.reason !== pauseDownload || !receiving.has(state)) signal.throwIfAborted();
+  try {
+    await savePart(state, bytes);
+  } catch (error) {
+    throw destinationError(error);
+  }
+  state.hashes.push(hash);
+  state.lengths.push(bytes.byteLength);
+  state.offset += bytes.byteLength;
+  persistDownload(state);
 }
 
 export async function receiveDownload(state: DownloadCheckpoint, signal: AbortSignal, report: () => void) {
@@ -263,22 +311,14 @@ export async function receiveDownload(state: DownloadCheckpoint, signal: AbortSi
     info = await prepareDownload(state, signal);
     signal.throwIfAborted();
   }
-  if (state.offset > info.size || (state.offset !== info.size && state.offset % downloadPartSize !== 0))
-    throw { code: "drive_download_partial_invalid" };
+  if (state.offset > info.size) throw { code: "drive_download_partial_invalid" };
   while (state.offset < info.size) {
     signal.throwIfAborted();
-    const bytes = await readDownloadPart(state, state.offset, info.size, signal);
-    const hash = state.memory ? "" : await digest(bytes);
-    signal.throwIfAborted();
     try {
-      await savePart(state, bytes);
-    } catch (error) {
-      throw destinationError(error);
+      await receivePart(state, info.size, signal, report);
+    } finally {
+      receiving.delete(state);
     }
-    signal.throwIfAborted();
-    state.hashes.push(hash);
-    state.offset += bytes.byteLength;
-    persistDownload(state);
     report();
   }
   signal.throwIfAborted();

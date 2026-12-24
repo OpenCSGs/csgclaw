@@ -53,7 +53,10 @@ func TestDownloadSessionResume(t *testing.T) {
 	defer server.Close()
 	root := t.TempDir()
 	req := DownloadRequest{ID: id, Path: "docs/nested/notes.bin"}
+	var body bytes.Buffer
 	run := func(op string, want error) DownloadProgress {
+		body.Reset()
+		req.WritePart = func(_ DownloadProgress, data []byte) error { _, err := body.Write(data); return err }
 		t.Helper()
 		client := s3.New(s3.Options{Region: "test", UsePathStyle: true, BaseEndpoint: &server.URL, Credentials: aws.AnonymousCredentials{}})
 		store := downloadStore{client: client, bucket: "bucket", root: root}
@@ -68,14 +71,14 @@ func TestDownloadSessionResume(t *testing.T) {
 	req.End = DownloadPartSize
 	run("part", ErrFilePath)
 	req.End--
-	if got := run("part", nil); !bytes.Equal(got.Data, data[:DownloadPartSize]) {
+	if run("part", nil); !bytes.Equal(body.Bytes(), data[:DownloadPartSize]) {
 		t.Fatal("first range")
 	}
 	if got := run("start", nil); got.Version != req.Version {
 		t.Fatal("snapshot changed")
 	}
 	req.Offset, req.End = DownloadPartSize, int64(len(data))-1
-	if got := run("part", nil); !bytes.Equal(got.Data, data[DownloadPartSize:]) {
+	if run("part", nil); !bytes.Equal(body.Bytes(), data[DownloadPartSize:]) {
 		t.Fatal("resumed tail")
 	}
 	mu.Lock()
@@ -103,10 +106,12 @@ func TestDownloadSessionResume(t *testing.T) {
 		t.Fatal(ready)
 	}
 	req.End = ready.Size / 2
-	first := run("part", nil).Data
+	run("part", nil)
+	first := bytes.Clone(body.Bytes())
 	run("start", nil)
 	req.Offset, req.End = req.End+1, ready.Size-1
-	last := run("part", nil).Data
+	run("part", nil)
+	last := body.Bytes()
 	archive, err := zip.NewReader(bytes.NewReader(append(first, last...)), ready.Size)
 	if err != nil {
 		t.Fatal(err)
@@ -174,7 +179,10 @@ func TestDownloadSessionMountedResume(t *testing.T) {
 	mounted := root
 	store := downloadStore{root: t.TempDir(), resolveMount: func() (*os.Root, error) { return mounted, nil }}
 	req := DownloadRequest{Path: key, ID: strings.Repeat("d", 32)}
+	var body bytes.Buffer
 	run := func(op string, want error) DownloadProgress {
+		body.Reset()
+		req.WritePart = func(_ DownloadProgress, data []byte) error { _, err := body.Write(data); return err }
 		t.Helper()
 		req.Action = op
 		result, err := store.run(t.Context(), req)
@@ -185,7 +193,7 @@ func TestDownloadSessionMountedResume(t *testing.T) {
 	}
 	req.Version = run("start", nil).Version
 	req.End = DownloadPartSize - 1
-	if !bytes.Equal(run("part", nil).Data, data[:DownloadPartSize]) {
+	if run("part", nil); !bytes.Equal(body.Bytes(), data[:DownloadPartSize]) {
 		t.Fatal("wrong first range")
 	}
 	mounted = nil
@@ -197,7 +205,10 @@ func TestDownloadSessionMountedResume(t *testing.T) {
 	}
 	defer mounted.Close()
 	req.Offset, req.End = DownloadPartSize, int64(len(data))-1
-	if run("start", nil).Version != req.Version || !bytes.Equal(run("part", nil).Data, data[DownloadPartSize:]) {
+	if run("start", nil).Version != req.Version {
+		t.Fatal("changed on remount")
+	}
+	if run("part", nil); !bytes.Equal(body.Bytes(), data[DownloadPartSize:]) {
 		t.Fatal("resume after remount")
 	}
 	then := time.Now().Add(-time.Hour)
@@ -215,7 +226,8 @@ func TestDownloadSessionMountedResume(t *testing.T) {
 	}
 	run("prepare", nil)
 	req.End = run("prepare", nil).Size - 1
-	buf := run("part", nil).Data
+	run("part", nil)
+	buf := body.Bytes()
 	z, err := zip.NewReader(bytes.NewReader(buf), int64(len(buf)))
 	if err != nil {
 		t.Fatal(err)
@@ -237,4 +249,58 @@ func TestDownloadSessionMountedResume(t *testing.T) {
 	run("start", ErrDownloadChanged)
 	mounted = nil
 	run("cancel", nil)
+}
+
+func TestDownloadRangeStreamsBeforeEOF(t *testing.T) {
+	const block = 64 << 10
+	input := bytes.NewReader(bytes.Repeat([]byte("a"), block+3))
+	var received []int
+	err := streamRange(t.Context(), input, block+3, ErrFileTransfer, func(data []byte) error {
+		if len(received) == 0 && input.Len() != 3 {
+			t.Fatalf("first update waited for %d bytes", block+3-input.Len())
+		}
+		received = append(received, len(data))
+		return nil
+	})
+	if err != nil || !slices.Equal(received, []int{block, 3}) {
+		t.Fatal(received, err)
+	}
+	input.Seek(0, io.SeekStart)
+	n := 0
+	err = streamRange(t.Context(), input, block+4, ErrFileTransfer, func(data []byte) error { n += len(data); return nil })
+	if !errors.Is(err, ErrFileTransfer) || n != block {
+		t.Fatalf("short stream wrote %d: %v", n, err)
+	}
+	input.Seek(0, io.SeekStart)
+	err = streamRange(t.Context(), input, block+3, ErrFileTransfer, func(data []byte) error { return context.Canceled })
+	if !errors.Is(err, context.Canceled) || input.Len() != 3 {
+		t.Fatal("read past cancellation", err)
+	}
+}
+
+func TestMountedRangeStopsWhenFileChanges(t *testing.T) {
+	const size = 3 << 20
+	const key = "item.bin"
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := root.WriteFile(key, make([]byte, size), 0600); err != nil {
+		t.Fatal(err)
+	}
+	mounted := MountedFiles{Root: root}
+	plan := downloadPlan{Path: key}
+	if err := mounted.snapshotDownload(t.Context(), &plan); err != nil {
+		t.Fatal(err)
+	}
+	var received int
+	err = mounted.readDownloadRange(t.Context(), plan.Entries[0], 0, size-1, func(data []byte) error {
+		received += len(data)
+		stamp := time.Now().Add(-time.Hour)
+		return root.Chtimes(key, stamp, stamp)
+	})
+	if !errors.Is(err, ErrDownloadChanged) || received != 64<<10 {
+		t.Fatalf("received %d: %v", received, err)
+	}
 }

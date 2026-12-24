@@ -2,6 +2,7 @@ package driveworkspace
 
 import (
 	"context"
+	"io"
 	"path"
 	"slices"
 	"strings"
@@ -54,10 +55,10 @@ func (f MountedFiles) snapshotDownload(ctx context.Context, plan *downloadPlan) 
 	return nil
 }
 
-func (f MountedFiles) readDownloadRange(ctx context.Context, obj downloadObject, start, end int64) ([]byte, error) {
+func (f MountedFiles) readDownloadRange(ctx context.Context, obj downloadObject, start, end int64, emit func([]byte) error) error {
 	file, err := f.openDownloadEntry(ctx, obj.Key, false)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer file.Close()
 	stop := context.AfterFunc(ctx, func() { file.Close() })
@@ -73,15 +74,13 @@ func (f MountedFiles) readDownloadRange(ctx context.Context, obj downloadObject,
 		return nil
 	}
 	if err := check(); err != nil {
-		return nil, err
+		return err
 	}
-	data := make([]byte, end-start+1)
-	_, err = file.ReadAt(data, start)
-	if changed := check(); changed != nil {
-		return nil, changed
-	}
-	if err != nil {
-		return nil, fileError(err)
-	}
-	return data, nil
+	size := end - start + 1
+	return streamRange(ctx, io.NewSectionReader(file, start, size), size, ErrFileTransfer, func(block []byte) error {
+		if err := check(); err != nil {
+			return err
+		}
+		return emit(block)
+	})
 }

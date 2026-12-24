@@ -13,6 +13,7 @@ import {
   createDownload,
   disposeDownload,
   downloadProgress,
+  pauseDownload,
   persistDownload,
   receiveDownload,
   restoreDownloads,
@@ -324,8 +325,19 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
           status: task.direction === "upload" && task.skipped ? "skipped" : "completed",
         });
       } catch (error) {
-        if (signal.aborted) return;
         const code = apiErrorCode(error);
+        if (signal.aborted) {
+          // A pause may have started a final write. Report a failed save only
+          // while this same paused task still owns the row.
+          const item = tasks.current.get(id);
+          if (
+            signal.reason !== pauseDownload ||
+            item?.task !== task ||
+            item.controller ||
+            (code !== "drive_download_save_failed" && code !== "drive_download_partial_invalid")
+          )
+            return;
+        }
         const stale =
           direction === "download" && (code === "drive_download_type_changed" || code === "drive_file_missing");
         if (task.direction === "download" && task.checkpoint) {
@@ -368,6 +380,7 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
         const file = task.direction === "upload" ? task.failures[0]?.file : undefined;
         update(id, {
           status: "failed",
+          ...(task.direction === "download" && task.checkpoint ? downloadProgress(task.checkpoint) : {}),
           saving: false,
           conflicts:
             task.direction === "upload"
@@ -488,7 +501,7 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
     if (!item?.controller || item.task.direction !== "download" || !item.task.checkpoint || item.task.checkpoint.saving)
       return;
     const state = item.task.checkpoint;
-    item.controller.abort();
+    item.controller.abort(pauseDownload);
     tasks.current.set(id, { task: item.task });
     state.paused = true;
     persistDownload(state);
