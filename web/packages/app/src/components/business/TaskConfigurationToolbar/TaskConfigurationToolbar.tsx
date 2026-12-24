@@ -156,6 +156,7 @@ export function TaskConfigurationToolbar({
             repository={repository}
             onRepositoryChange={onRepositoryChange}
             value={configuration.workspace_dir || ""}
+            savedDriveID={configuration.drive_id}
             scion={
               showScion && !repository && agent?.id && editable && !agentSandboxEnabled(agent)
                 ? {
@@ -167,7 +168,7 @@ export function TaskConfigurationToolbar({
                 : undefined
             }
             cloudDrive={
-              personalDrive && editable
+              personalDrive && (editable || directoryLocked)
                 ? {
                     personal: personalDrive,
                     id: configuration.drive_id,

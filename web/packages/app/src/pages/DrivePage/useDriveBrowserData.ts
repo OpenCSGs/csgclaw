@@ -44,7 +44,13 @@ export function useDrivePageAccount(account?: AuthStatus | null) {
   const options = personalDriveOptions(account);
   const query = useQuery({
     ...options,
-    refetchInterval: ({ state }) => (isTemporaryFailure(state.error) ? drivePageQueryOptions.refetchInterval : false),
+    refetchInterval: ({ state }) =>
+      isTemporaryFailure(state.error)
+        ? drivePageQueryOptions.refetchInterval
+        : state.status === "success" && state.data?.mount_status
+          ? 5_000
+          : false,
+    refetchIntervalInBackground: false,
   });
   const scope = hashKey(options.queryKey);
   const { error } = useDrivePollResult(scope, query);

@@ -4,6 +4,7 @@ import { pathForNewCloudTask } from "@/models/routing";
 import { hasPendingCloudTask } from "@/models/cloudTasks";
 import type { TaskConfiguration } from "@/models/taskConfiguration";
 import { useOptionalWorkspaceControllerContext } from "@/hooks/workspace";
+import { usePersonalDrive } from "@/hooks/workspace/usePersonalDrive";
 import { SquarePen } from "lucide-react";
 import { Button, Tooltip } from "@/components/ui";
 import type { ConversationWorkingParticipant } from "@/components/business/ConversationPane";
@@ -41,6 +42,9 @@ export function TaskConversationControls({
 }) {
   const controller = useOptionalWorkspaceControllerContext();
   const entry = controller?.taskEntry;
+  const personalDrive = usePersonalDrive(
+    conversation.configuration?.drive_id ? controller?.sidebarProps?.authStatus : undefined,
+  );
   const agent = agents.find((item) => conversation.members.includes(resolveAgentChannelUserID(item)));
   const hasChatMessages = conversation.messages.some(
     (message) => !isEventMessage(message) && !isToolCallMessage(message),
@@ -63,6 +67,7 @@ export function TaskConversationControls({
               ((isOnDemandConversation(conversation) || unreadRoom) && conversation.configuration?.workspace_dir),
             )}
             configuration={conversation.configuration}
+            personalDrive={conversation.configuration?.drive_id ? personalDrive : undefined}
             directoryLocked
             disabled={
               conversationCompacting(conversation) ||

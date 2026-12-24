@@ -25,10 +25,12 @@ import {
   readTaskDirectories,
   rememberTaskDirectory,
   readCloudTaskDirectories,
+  relativeDriveFolder,
   forgetCloudTaskDirectories,
   rememberCloudTaskDirectory,
   type CloudTaskDirectory,
 } from "@/shared/storage/taskDirectories";
+import { matchesTaskDrive } from "@/models/taskConfiguration";
 import type { TranslateFn } from "@/models/conversations";
 import { TaskCloudDrivePicker, type TaskCloudDriveChoice } from "./TaskCloudDrivePicker";
 import { TaskScionIcon, TaskScionPicker, type TaskScionChoice } from "./TaskScionPicker";
@@ -62,6 +64,7 @@ function directoryName(path: string): string {
 
 export function TaskDirectoryPicker({
   value,
+  savedDriveID,
   repository,
   onRepositoryChange,
   showTeamRepository = false,
@@ -76,6 +79,7 @@ export function TaskDirectoryPicker({
   t,
 }: {
   value: string;
+  savedDriveID?: string;
   repository?: string;
   showTeamRepository?: boolean;
   onRepositoryChange?: (repo: string) => void;
@@ -118,6 +122,7 @@ export function TaskDirectoryPicker({
   const clearMissingSelection = useEffectEvent(async (removed: CloudTaskDirectory[]) => {
     if (!locked && removed.some((item) => item.id === cloudDrive?.id && item.directory === value)) {
       await onChoose("");
+      setError(t("driveRecentMissingReset"));
     }
   });
   useEffect(() => {
@@ -149,24 +154,22 @@ export function TaskDirectoryPicker({
   const effective = value || defaultDirectory;
   const automaticLabel = defaultLabel ?? t("iaWorkdirDefault");
   const automaticHint = defaultHint ?? t("iaWorkdirDefaultHint");
-  const selectedCloud = storedHistory.find((item) => item.id === cloudDrive?.id && item.directory === value);
+  const selectedDriveID = savedDriveID || cloudDrive?.id;
+  const selectedDrive = drive && selectedDriveID && matchesTaskDrive(drive, selectedDriveID) ? drive : undefined;
+  const selectedPath = selectedDrive && relativeDriveFolder(selectedDrive.mount_point, value);
   function cloudFolderName(choice: CloudTaskDirectory) {
-    return choice.path === "" && cloudDrive?.personal.data
-      ? cloudDrive.personal.data.user_id
-      : directoryName(choice.directory);
+    return choice.path === "" ? t("driveMountAll") : directoryName(choice.directory);
   }
-  const folderName = cloudDrive?.id
-    ? cloudDrive.personal.data?.mount_point === value
-      ? cloudDrive.personal.data.user_id
-      : selectedCloud
-        ? cloudFolderName(selectedCloud)
-        : directoryName(value)
+  const folderName = selectedDriveID
+    ? selectedPath === ""
+      ? t("driveMountAll")
+      : directoryName(value)
     : effective
       ? directoryName(effective)
       : automaticLabel;
-  const selectionLabel = cloudDrive?.id ? `${t("driveCloudDrive")} · ${folderName}` : folderName;
-  const directoryDescription = cloudDrive?.id
-    ? `${t("driveCloudDrive")} · ${selectedCloud?.path || folderName}`
+  const selectionLabel = selectedDriveID ? `${t("driveCloudDrive")} · ${folderName}` : folderName;
+  const directoryDescription = selectedDriveID
+    ? `${t("driveCloudDrive")} · ${selectedPath === "" ? folderName : selectedPath || value}`
     : effective || automaticHint;
   const label = repository ? (
     <>
@@ -175,7 +178,7 @@ export function TaskDirectoryPicker({
     </>
   ) : (
     <>
-      {cloudDrive?.id ? <Cloud size={16} aria-hidden="true" /> : <Folder size={16} aria-hidden="true" />}
+      {selectedDriveID ? <Cloud size={16} aria-hidden="true" /> : <Folder size={16} aria-hidden="true" />}
       <span>{selectionLabel}</span>
     </>
   );
@@ -356,7 +359,10 @@ export function TaskDirectoryPicker({
             label: (
               <span className={styles.directoryRow} title={choice.path || cloudFolderName(choice)}>
                 <Folder size={16} aria-hidden="true" />
-                <span>{cloudFolderName(choice)}</span>
+                <span>
+                  {cloudFolderName(choice)}
+                  {choice.path.includes("/") && <small className={styles.recentCloudPath}>{choice.path}</small>}
+                </span>
                 <Cloud size={13} aria-label={t("driveCloudDrive")} />
               </span>
             ),

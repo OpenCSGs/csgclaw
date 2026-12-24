@@ -48,6 +48,43 @@
 .header h1 {
   flex: none;
 }
+.mountControls,
+.mountState {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.mountControls {
+  flex-wrap: wrap;
+}
+
+.mountState {
+  color: var(--muted);
+  font: var(--text-sm-normal);
+}
+
+.mountState svg {
+  flex: none;
+}
+
+.mountState[data-state="mounted"] {
+  color: var(--success-text);
+}
+
+.mountState[data-state="error"] {
+  color: var(--danger);
+}
+
+.mountFailure {
+  flex: none;
+  padding: var(--space-2) var(--space-5);
+  border-bottom: 1px solid var(--line);
+  color: var(--danger);
+  font: var(--text-sm-normal);
+  overflow-wrap: anywhere;
+}
+
 .header h1 {
   margin: 0;
   font-size: 15px;

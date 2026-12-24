@@ -475,6 +475,80 @@
 .cloudFolders > nav {
   padding: 2px 4px;
 }
+.mountScope {
+  flex: none;
+  align-self: stretch;
+}
+
+.mountStatus {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+  font: var(--text-sm-normal);
+}
+
+.mountStatus[data-state="ready"] {
+  color: var(--success-text);
+}
+
+.mountStatus[data-state="error"] {
+  color: var(--danger);
+}
+
+.mountHint {
+  margin: 0;
+  color: var(--muted);
+  font: var(--text-xs-normal);
+}
+
+.mountRoot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
+.mountRoot > svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.mountRoot > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.mountRoot span {
+  overflow: hidden;
+  color: var(--muted);
+  font: var(--text-xs-normal);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mountError {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  color: var(--danger);
+  font: var(--text-sm-normal);
+}
+
+.mountError > span {
+  flex: 1 1 180px;
+  overflow-wrap: anywhere;
+}
+
 .folderList {
   min-height: 0;
   max-height: min(48vh, 320px);
@@ -514,30 +588,9 @@
 }
 .useFolder {
   flex: none;
-  height: 26px;
-  padding: 0 8px;
-  opacity: 0;
-  pointer-events: none;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text);
-  cursor: pointer;
-  font: var(--text-xs-normal);
 }
-.folderItem:hover .useFolder,
-.folderItem:focus-within .useFolder {
-  opacity: 1;
-  pointer-events: auto;
-}
-@media (hover: none), (pointer: coarse) {
-  .useFolder {
-    opacity: 1;
-    pointer-events: auto;
-  }
-}
-.useFolder:hover {
-  background: var(--panel);
+.folderItem[data-selected="true"] {
+  background: var(--panel-soft);
 }
 .folderRow > svg {
   flex: none;
@@ -554,8 +607,7 @@
   outline: 2px solid var(--primary);
   outline-offset: -2px;
 }
-.folderName,
-.cloudCurrent span {
+.folderName {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -581,17 +633,38 @@
   color: var(--danger);
 }
 .cloudCurrent {
-  display: inline-flex;
-  flex: 1 1 0;
-  gap: 6px;
-  align-items: center;
-  min-width: 0;
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
   color: var(--muted);
   font: var(--text-xs-normal);
 }
 .cloudCurrent svg {
   flex: none;
 }
+.cloudCurrent > div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.cloudCurrent strong {
+  color: var(--text);
+  font: var(--text-sm-medium);
+  overflow-wrap: anywhere;
+}
 .cloudFooter {
   align-items: center;
+}
+
+.recentCloudPath {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font: var(--text-xs-normal);
 }
