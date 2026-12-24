@@ -2,6 +2,8 @@ package auth
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"golang.org/x/oauth2"
+	"golang.org/x/sync/singleflight"
 )
 
 const LoginMethodOAuth = "oauth"
@@ -174,6 +177,8 @@ func (s Store) expireOAuth(ctx context.Context, current Record) error {
 	return err
 }
 
+var oauthRefreshes singleflight.Group
+
 // ValidRecord resolves a credential for outbound requests. Passing a rejected
 // access token forces renewal only if no other caller already replaced it.
 func (s Store) ValidRecord(ctx context.Context, client *http.Client, rejected string) (Record, bool, error) {
@@ -188,36 +193,48 @@ func (s Store) ValidRecord(ctx context.Context, client *http.Client, rejected st
 		return initial, true, nil
 	}
 
-	// A token rotation invalidates the previous refresh token. Re-read the
-	// session after acquiring the lock shared by the CLI and desktop backend.
-	lock, err := s.lockAuth(ctx, ".refresh.lock")
+	if err := ctx.Err(); err != nil {
+		return Record{}, false, err
+	}
+	path, err := s.Path()
 	if err != nil {
 		return Record{}, false, err
 	}
-	// Once a refresh has been sent, abandoning its response can invalidate
-	// the session. The rotation owns the file lock even if its caller leaves.
-	if err := ctx.Err(); err != nil {
-		lock.Close()
-		return Record{}, false, err
-	}
-	type result struct {
-		record Record
-		found  bool
-		err    error
-	}
-	done := make(chan result, 1)
-	go func() {
+	// The file lock serializes rotations across processes, but a failed refresh
+	// leaves the tokens unchanged. Share that attempt among concurrent callers.
+	identity, _ := json.Marshal([]string{
+		path, initial.OAuth.ID, initial.OAuth.Issuer, initial.OAuth.ClientID,
+		initial.Account.UserUUID, initial.Tokens.AccessToken, initial.OAuth.RefreshToken,
+	})
+	key := sha256.Sum256(identity)
+	done := oauthRefreshes.DoChan(string(key[:]), func() (any, error) {
+		// Each caller may stop waiting. The rotation must still save its response.
+		shared := context.WithoutCancel(ctx)
+		wait, stop := context.WithTimeout(shared, 15*time.Second)
+		lock, err := s.lockAuth(wait, ".refresh.lock")
+		stop()
+		if err != nil {
+			return nil, err
+		}
 		defer lock.Close()
-		rotation, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		rotation, cancel := context.WithTimeout(shared, 15*time.Second)
 		defer cancel()
 		record, found, err := s.refreshOAuth(rotation, client, initial)
-		done <- result{record, found, err}
-	}()
+		if !found {
+			return nil, err
+		}
+		return record, err
+	})
 	select {
 	case <-ctx.Done():
 		return Record{}, false, ctx.Err()
 	case res := <-done:
-		return res.record, res.found, res.err
+		record, found := res.Val.(Record)
+		if res.Shared && record.OAuth != nil {
+			session := *record.OAuth
+			record.OAuth = &session
+		}
+		return record, found, res.Err
 	}
 }
 

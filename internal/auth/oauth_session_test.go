@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -83,6 +84,56 @@ func TestOAuthSessionRotatesOnceAcrossStoreHandles(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOAuthRefreshSharesTemporaryFailureAndRetries(t *testing.T) {
+	store := newTestStore(t)
+	synctest.Test(t, func(t *testing.T) {
+		grant := testOAuthGrant("https://drive.example.org")
+		grant.OAuth.ExpiresAt = time.Now().Add(-time.Minute)
+		if err := store.Save(grant); err != nil {
+			t.Fatal(err)
+		}
+		release := make(chan struct{})
+		calls := 0
+		offline := true
+		client := loginClient(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			<-release
+			w.Header().Set("Content-Type", "application/json")
+			if offline {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				fmt.Fprint(w, `{"error":"temporarily_unavailable"}`)
+				return
+			}
+			fmt.Fprint(w, testRotatedToken)
+		})
+		done := make(chan error, 3)
+		for _, rejected := range []string{"", grant.Tokens.AccessToken, ""} {
+			go func() {
+				_, found, err := NewStore(store.path).ValidRecord(t.Context(), client, rejected)
+				if found {
+					t.Error("returned a credential during the outage")
+				}
+				done <- err
+			}()
+		}
+		synctest.Wait()
+		close(release)
+		for range cap(done) {
+			if err := <-done; err == nil || !strings.Contains(err.Error(), "503") {
+				t.Errorf("expected a temporary refresh failure, got %v", err)
+			}
+		}
+		if calls != 1 {
+			t.Fatalf("got %d token requests for one concurrent refresh, want 1", calls)
+		}
+		offline = false
+		current, found, err := store.ValidRecord(t.Context(), client, "")
+		if err != nil || !found || current.Tokens.AccessToken != "new-access" || calls != 2 {
+			t.Fatalf("next request did not recover: found=%v calls=%d err=%v", found, calls, err)
+		}
+	})
 }
 
 func TestOAuthSessionHandlesTokenErrors(t *testing.T) {
