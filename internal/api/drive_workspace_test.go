@@ -7,8 +7,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"csgclaw/internal/auth"
 )
 
 func testDriveAuthModes(t *testing.T, run func(*testing.T, bool)) {
@@ -53,6 +57,69 @@ func testDriveOperationsRequireLogin(t *testing.T, noAuth bool) {
 				}
 			})
 		}
+	}
+}
+
+func TestDriveRequestsShareOAuthRefresh(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	const site = "https://drive.example.org"
+	svc := auth.Default()
+	previous := svc.HTTPClient
+	t.Cleanup(func() { svc.HTTPClient = previous })
+	err := svc.Store.Save(auth.Record{
+		Account: auth.Account{LoginMethod: auth.LoginMethodOAuth, BaseURL: site, OpenCSGBaseURL: site, UserID: "alice", UserUUID: "uuid-alice"},
+		Tokens:  auth.Tokens{AccessToken: "expired"},
+		OAuth: &auth.OAuthSession{
+			ID: "grant", Issuer: site, ClientID: "claw",
+			TokenEndpoint: site + "/token", RevocationEndpoint: site + "/revoke",
+			RefreshToken: "old-refresh", ExpiresAt: time.Now().Add(-time.Minute),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	api := (&Handler{workspace: openDriveWorkspace{root: root}}).Routes()
+	post := func(path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "http://localhost/api/v1/local/drive/"+path, strings.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:1234"
+		req.Header.Set("Origin", "http://localhost")
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, req)
+		return w
+	}
+
+	// A temporary outage must leave the grant available for the next poll.
+	svc.HTTPClient = &http.Client{Transport: failingTransport{}}
+	if w := post("usage", `{"drive_id":"saved-resource"}`); w.Code != http.StatusBadGateway {
+		t.Fatalf("usage during OAuth outage returned %d: %s", w.Code, w.Body)
+	}
+
+	var refreshes atomic.Int32
+	svc.HTTPClient = &http.Client{Transport: oauthAPITransport(func(r *http.Request) string {
+		refreshes.Add(1)
+		if r.URL.String() != site+"/token" || r.PostFormValue("refresh_token") != "old-refresh" {
+			t.Error("unexpected OAuth refresh request")
+		}
+		return `{"token_type":"Bearer","access_token":"renewed","refresh_token":"new-refresh","expires_in":1800}`
+	})}
+	var requests sync.WaitGroup
+	for path, body := range map[string]string{"files/list": `{"drive_id":"saved-resource"}`, "personal": "{}"} {
+		requests.Go(func() {
+			if w := post(path, body); w.Code != http.StatusOK {
+				t.Errorf("%s returned %d: %s", path, w.Code, w.Body)
+			}
+		})
+	}
+	requests.Wait()
+	if n := refreshes.Load(); n != 1 {
+		t.Fatalf("got %d OAuth refreshes, want 1", n)
 	}
 }
 

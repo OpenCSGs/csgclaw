@@ -1,6 +1,7 @@
 package driveworkspace
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/url"
@@ -41,13 +42,19 @@ type Session struct {
 	endpoints   endpoints
 }
 
-// CurrentSession loads the signed-in account for a supported Drive environment.
+// CurrentSession reads the local login without refreshing it. Mount and account
+// changes can call this while holding the lock needed by session expiry.
 func CurrentSession() (Session, error) {
-	store, err := auth.DefaultStore()
-	if err != nil {
-		return Session{}, err
-	}
-	record, found, err := store.Load()
+	return sessionFromRecord(auth.Default().Store.Load())
+}
+
+// SessionForRequest refreshes OAuth credentials or waits for an ongoing refresh.
+func SessionForRequest(ctx context.Context) (Session, error) {
+	svc := auth.Default()
+	return sessionFromRecord(svc.Store.ValidRecord(ctx, svc.HTTPClient, ""))
+}
+
+func sessionFromRecord(record auth.Record, found bool, err error) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
