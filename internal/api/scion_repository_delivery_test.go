@@ -250,9 +250,9 @@ func TestScionRepositoryResumeAndCommentIdentity(t *testing.T) {
 		return x
 	}
 	rev := remote.branches["work"]
-	remote.branches["feature"] = rev
+	remote.branches["task/csgclaw-review"] = rev
 	must("dev", "claim", scionWorkInput{Target: "work"})
-	delivery := must("dev", "deliver", scionWorkInput{Branch: "feature", Revision: rev})
+	delivery := must("dev", "deliver", scionWorkInput{Branch: "task/csgclaw-review", Revision: rev})
 	if b, _ := json.Marshal(delivery); strings.Contains(string(b), "private-submission") || strings.Contains(string(b), "fencing_token") {
 		t.Fatal("private handle exposed")
 	}
@@ -281,18 +281,14 @@ func TestScionRepositoryResumeAndCommentIdentity(t *testing.T) {
 		t.Fatal("another worker resumed a submission")
 	}
 	must("dev", "resume", scionWorkInput{})
-	revised := strings.Repeat("c", 66)
-	remote.branches["feature"] = revised
-	remote.review.Head = revised
-	remote.review.Revisions = []scionReviewRevision{{Revision: 1, Head: rev}, {Revision: 2, Head: revised}}
-	must("dev", "deliver", scionWorkInput{Branch: "feature", Revision: revised})
-	if remote.reviews != 1 || remote.review.Target != "work" {
+	revised := must("dev", "deliver", scionWorkInput{Path: "deliveries/blog-spec.md", Content: "Updated acceptance criteria"}).(scionIssue)
+	if remote.reviews != 1 || remote.review.Target != "work" || remote.review.SourceBranch != "task/csgclaw-review" || remote.review.Head != revised.WorkspaceCommit {
 		t.Fatal("resubmission did not reuse the single review on its selected target")
 	}
 	if _, err := do("manager", "comment", scionWorkInput{Body: "Accepted", CommentKind: "accepted", Revision: rev}); err == nil {
 		t.Fatal("accepted stale revision")
 	}
-	must("manager", "comment", scionWorkInput{Body: "One more change", CommentKind: "changes_requested", Revision: revised})
+	must("manager", "comment", scionWorkInput{Body: "One more change", CommentKind: "changes_requested", Revision: remote.review.Head})
 	if len(remote.issues[18].Comments) != 5 {
 		t.Fatal("lost verdict on new revision")
 	}

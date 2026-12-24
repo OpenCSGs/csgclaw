@@ -299,6 +299,50 @@ func TestScionClaimRefreshesMovedTarget(t *testing.T) {
 	}
 }
 
+func TestScionResumedWorkspaceFilesAcceptExistingReviewBranch(t *testing.T) {
+	h, _, remote := repositoryTestRoom(t)
+	root := t.TempDir()
+	room, err := h.im.CreateRoom(im.CreateRoomRequest{
+		Title: "Resume review", Type: apitypes.RoomTypeScion, CreatorID: "admin",
+		CoordinatorID: "manager", MemberIDs: []string{"manager", "dev"}, ScionRepository: "acme/demo",
+		Configuration: &taskconfig.Config{WorkspaceDir: root},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "change.txt"), []byte("follow-up"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	base := remote.branches["work"]
+	remote.branches["task/csgclaw-review"] = base
+	remote.issues[516] = scionIssue{Number: 516, State: "open", Lane: "ready"}
+	remote.nativeClaims = true
+	if _, err := h.scionConversation(t.Context(), room.ID, "dev", scionWorkInput{Operation: "claim", Number: 516, Target: "work"}, false); err != nil {
+		t.Fatal(err)
+	}
+	remote.review = scionDeliveryReview{Number: 1, Head: base, SourceBranch: "task/csgclaw-review", Target: "work", State: "open"}
+	value, ok := h.scionRooms.leases.Load(scionKey(room.ID, "issue", 516))
+	if !ok {
+		t.Fatal("claim lease missing")
+	}
+	held := value.(*conversationLease)
+	held.branch, held.target, held.targetRevision, held.review, held.base = "task/csgclaw-review", "work", base, 1, base
+	issue := scionIssue{Number: 516, State: "open", Lane: "ready"}
+	refs, err := scionBranches(t.Context(), remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = h.publishScionWorkspaceFiles(t.Context(), remote, room, issue, held, refs, scionWorkInput{
+		Revision: base, WorkspaceFiles: []string{"change.txt"},
+	})
+	if err != nil {
+		t.Fatalf("resumed workspace_files failed on the existing review branch: %v", err)
+	}
+	if held.branch != "task/csgclaw-review" || remote.branches["task/csgclaw-review"] == base || remote.review.Head != remote.branches["task/csgclaw-review"] || remote.commits != 1 {
+		t.Fatalf("resume did not stay on the existing review branch: held=%+v branches=%v", held, remote.branches)
+	}
+}
+
 func TestScionWorkspaceTransport(t *testing.T) {
 	root := t.TempDir()
 	room := apitypes.Room{Configuration: &taskconfig.Config{WorkspaceDir: root}}

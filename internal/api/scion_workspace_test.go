@@ -294,10 +294,17 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 		}
 		s.commits++
 		revision := fmt.Sprintf("%066x", s.commits)
+		if s.files == nil {
+			s.files = make(map[string]string)
+		}
 		for _, file := range args["files"].([]map[string]string) {
 			s.files[revision+"/"+file["path"]] = file["content"]
 		}
 		s.branches[branch] = revision
+		if branch == s.review.SourceBranch && s.review.Number > 0 {
+			s.review.Head = revision
+			s.review.Revisions = append(s.review.Revisions, scionReviewRevision{Revision: len(s.review.Revisions) + 1, Head: revision})
+		}
 		if s.publications == nil {
 			s.publications = make(map[string]map[string]any)
 		}
