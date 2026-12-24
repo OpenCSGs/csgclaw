@@ -151,7 +151,9 @@ func (h *Handler) registerScionWorkspaceTools(agentID string) {
 			fields["scope"] = map[string]any{"type": "string", "enum": []string{"room", "repository"}}
 		}
 		if !op.read {
-			fields["workspace_files"] = map[string]any{"type": "array", "minItems": 1, "maxItems": scionWorkspaceFileLimit, "uniqueItems": true, "items": map[string]any{"type": "string"}, "description": "Deliver local files without a flow. List exact visible repository-relative paths beneath workspace_dir or its workspace_subdir. Text and binary files (e.g. DOCX, PDF, images) can be mixed. Limit 100 MiB per file and 256 MiB total. CSGClaw uploads large files in chunks. Include the root .gitignore when needed. Exclude other hidden files, secrets and build outputs. Provide the base revision from inspect repository. CSGClaw publishes these files together on a task branch. Omit branch, content and path."}
+			fields["confirm_target"] = map[string]any{"type": "boolean", "description": "Confirm keeping an existing review target when a requested target conflicts."}
+			fields["revision"] = map[string]any{"type": "string", "description": "For initial workspace_files use target_revision returned by claim. On resumed reviews, use source_revision returned by resume. If the target moved before publication, repeat claim with the same target and its latest full revision to refresh the pin."}
+			fields["workspace_files"] = map[string]any{"type": "array", "minItems": 1, "maxItems": scionWorkspaceFileLimit, "uniqueItems": true, "items": map[string]any{"type": "string"}, "description": "Deliver local files without a flow. List exact visible repository-relative paths beneath workspace_dir or its workspace_subdir. Text and binary files (e.g. DOCX, PDF, images) can be mixed. Limit 100 MiB per file and 256 MiB total. CSGClaw uploads large files in chunks. Include the root .gitignore when needed. Exclude other hidden files, secrets and build outputs. Use target_revision returned by claim as the base revision. CSGClaw publishes these files together on the selected review branch. Omit branch, content and path."}
 			fields["workspace_subdir"] = map[string]any{"type": "string", "description": "Optional relative folder under workspace_dir containing the repository root for workspace_files. Omit when working at workspace_dir."}
 			fields["close_reason"] = map[string]any{"type": "string", "enum": []string{"completed", "not_planned"}, "description": "For close only. completed (default) requires accepted work. Only the current Scion coordinator can cancel by using not_planned on an explicit human request. Use number for one issue, or all=true for the requested set. No review or handoff for cancellations."}
 			fields["all"] = map[string]any{"type": "boolean", "description": "Only with close and close_reason=not_planned. Omit number. The server derives the set from the human request, limited to the current discussion or room unless the user explicitly names the repository scope."}
@@ -223,6 +225,7 @@ type conversationLease struct {
 	branch         string
 	target         string
 	targetRevision string
+	targetSource   string
 	review         int
 	touched        time.Time
 	stage          string
@@ -263,7 +266,7 @@ func (h *Handler) scionConversation(ctx context.Context, id, actor string, in sc
 	}
 	if in.WorkspaceFiles != nil || in.WorkspaceSubdir != "" {
 		if read || !usesRepositoryScionIssues(room) || in.Operation != "deliver" || len(in.WorkspaceFiles) == 0 || in.Path != "" || in.Content != "" || in.Branch != "" || !scionRevision.MatchString(in.Revision) {
-			return nil, errors.New("workspace_files requires deliver without a flow and the full default branch revision from room_scion_inspect repository. Omit branch, path and content")
+			return nil, errors.New("workspace_files requires deliver without a flow and the full target_revision returned by claim. Omit branch, path and content")
 		}
 	}
 	if in.CloseReason != "" || in.All {

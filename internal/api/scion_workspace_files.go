@@ -190,12 +190,22 @@ func (h *Handler) publishScionWorkspaceFiles(ctx context.Context, c scionClient,
 	lease := &held.lease
 	key := scionKey(room.ScionRepository+"/"+lease.Run, "files/"+digest, issue.Number)
 	branch := "task/" + key[:28]
+	if held.review > 0 && held.branch != "" {
+		branch = held.branch
+	}
 	if held.workspaceDigest == "" {
-		if held.path != "" || lease.commit != "" || held.branch != "" {
+		if held.path != "" || lease.commit != "" || held.branch != "" && held.review == 0 {
 			return errors.New("retry this delivery with its original inputs")
 		}
-		if held.target == "" || held.targetRevision == "" || refs.tip(held.target) != held.targetRevision || in.Revision != held.targetRevision {
+		if held.target == "" || held.targetRevision == "" || refs.tip(held.target) != held.targetRevision {
 			return fmt.Errorf("target branch %q changed since claim. Inspect its latest full revision, reconcile changes and retest before delivering workspace_files", held.target)
+		}
+		if held.review > 0 {
+			if held.base == "" || in.Revision != held.base || refs.tip(branch) != held.base {
+				return fmt.Errorf("resumed review branch %q moved. Use its full source_revision returned by claim", branch)
+			}
+		} else if in.Revision != held.targetRevision {
+			return fmt.Errorf("workspace_files base does not match target_revision %s returned by claim", held.targetRevision)
 		}
 	} else if held.workspaceDigest != digest || held.base != in.Revision {
 		return errors.New("retry this publication with the original workspace_files contents and base revision")

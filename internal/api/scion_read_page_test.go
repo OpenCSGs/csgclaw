@@ -118,6 +118,36 @@ func TestScionReadToolSchemas(t *testing.T) {
 	}
 }
 
+func TestScionWorkConfirmTargetSchemaIsBoolean(t *testing.T) {
+	h, room, _ := repositoryTestRoom(t)
+	tools, err := taskMCPClient(t, h, "agent-dev").ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tools.Tools {
+		if tool.Name != "room_scion_work" {
+			continue
+		}
+		raw, _ := json.Marshal(tool.InputSchema)
+		var shape jsonschema.Schema
+		if err := json.Unmarshal(raw, &shape); err != nil {
+			t.Fatal(err)
+		}
+		schema, err := shape.Resolve(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := schema.Validate(map[string]any{"room_id": room.ID, "operation": "claim", "number": 516, "confirm_target": true}); err != nil {
+			t.Fatalf("boolean confirmation rejected: %v", err)
+		}
+		if err := schema.Validate(map[string]any{"room_id": room.ID, "operation": "claim", "number": 516, "confirm_target": "true"}); err == nil {
+			t.Fatal("accepted a string for confirm_target")
+		}
+		return
+	}
+	t.Fatal("room_scion_work tool was not registered")
+}
+
 func TestScionReadPageBoundaries(t *testing.T) {
 	for _, s := range []string{"", "\n", "a\nb", "a\nb\n", "一\r\n\r\n", "\t\"\x00"} {
 		p, err := scionTextPage(scionText{Content: &s}, scionReadRange{})

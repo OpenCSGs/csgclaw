@@ -124,13 +124,31 @@ func verifyScionTargetBase(ctx context.Context, c scionClient, targetRevision, d
 	return nil
 }
 
-func createRepositoryReview(ctx context.Context, c scionClient, repo string, issue scionIssue, refs scionRefs, target string, p scionProgress, lease *scionLease) (scionDeliveryReview, error) {
+func pendingScionReviewMatches(ctx context.Context, c scionClient, held *conversationLease) bool {
+	if held == nil || held.review <= 0 || held.lease.commit == "" || held.branch == "" || held.target == "" {
+		return false
+	}
+	refs, err := scionBranches(ctx, c)
+	if err != nil || refs.tip(held.branch) != held.lease.commit {
+		return false
+	}
+	var review scionDeliveryReview
+	if err := c.Call(ctx, "review_get", map[string]any{"number": held.review}, &review); err != nil {
+		return false
+	}
+	return review.Number == held.review && review.State == "open" && review.Head == held.lease.commit && review.Target == held.target &&
+		(review.SourceBranch == "" || review.SourceBranch == held.branch)
+}
+
+func createRepositoryReview(ctx context.Context, c scionClient, repo string, issue scionIssue, refs scionRefs, target string, p scionProgress, lease *scionLease, requireCurrentTarget bool) (scionDeliveryReview, error) {
 	var review scionDeliveryReview
 	if target == "" || target == p.Branch || refs.tip(target) == "" || refs.tip(p.Branch) != p.Commit {
 		return review, errors.New("verify the delivery branch and target before opening a review")
 	}
-	if err := verifyScionTargetBase(ctx, c, refs.tip(target), p.Commit); err != nil {
-		return review, err
+	if requireCurrentTarget {
+		if err := verifyScionTargetBase(ctx, c, refs.tip(target), p.Commit); err != nil {
+			return review, err
+		}
 	}
 	args := map[string]any{
 		"head": p.Commit, "source_branch": p.Branch, "target": target,
@@ -171,7 +189,7 @@ func submitRepositoryReview(ctx context.Context, c scionClient, repo string, iss
 	commit := held.lease.commit
 	var review scionDeliveryReview
 	if held.review == 0 {
-		review, err = createRepositoryReview(ctx, c, repo, issue, refs, held.target, scionProgress{Branch: held.branch, Commit: commit}, &held.lease)
+		review, err = createRepositoryReview(ctx, c, repo, issue, refs, held.target, scionProgress{Branch: held.branch, Commit: commit}, &held.lease, true)
 	} else {
 		err = c.Call(ctx, "review_get", map[string]any{"number": held.review}, &review)
 		if err == nil && (review.Number != held.review || review.Head != commit || review.Target != held.target || review.SourceBranch != "" && review.SourceBranch != held.branch || refs.tip(held.branch) != commit) {

@@ -58,6 +58,7 @@ func TestScionBlogDeliveryAndParallelHandoff(t *testing.T) {
 			t.Fatal("announced incomplete delivery")
 		}
 	}
+	remote.branches["trunk"] = strings.Repeat("d", 66)
 	remote.failSubmit = false
 	remote.loseSubmitReply = true
 	for range 2 {
@@ -105,6 +106,31 @@ func TestScionBlogDeliveryAndParallelHandoff(t *testing.T) {
 	}
 	if remote.closed != 1 {
 		t.Fatalf("closed %d times", remote.closed)
+	}
+}
+
+func TestScionOpenReviewAfterBranchOnlyTargetAdvances(t *testing.T) {
+	h, room, remote := repositoryTestRoom(t)
+	remote.issues[516] = scionIssue{Number: 516, State: "open", Lane: "ready", Title: "Target advance"}
+	base := remote.branches["work"]
+	remote.branches["feature"] = base
+	call := func(actor string, in scionWorkInput) (any, error) {
+		in.Number = 516
+		return h.scionConversation(t.Context(), room.ID, actor, in, false)
+	}
+	if _, err := call("dev", scionWorkInput{Operation: "claim", Target: "work"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call("dev", scionWorkInput{Operation: "deliver", Branch: "feature", Revision: base, Outcome: "branch_only"}); err != nil {
+		t.Fatal(err)
+	}
+	remote.branches["work"] = strings.Repeat("f", 66)
+	got, err := call("manager", scionWorkInput{Operation: "open_review"})
+	if err != nil {
+		t.Fatal("open_review should recover the confirmed delivery after target movement:", err)
+	}
+	if review := got.(scionDeliveryReview); review.Target != "work" || remote.reviews != 1 {
+		t.Fatalf("recovered review did not retain its target: %+v (created %d)", review, remote.reviews)
 	}
 }
 

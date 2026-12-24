@@ -201,6 +201,8 @@ type scionIssue struct {
 	TargetBranch      string                 `json:"target_branch,omitempty"`
 	TargetRevision    string                 `json:"target_revision,omitempty"`
 	TargetSource      string                 `json:"target_source,omitempty"`
+	SourceBranch      string                 `json:"source_branch,omitempty"`
+	SourceRevision    string                 `json:"source_revision,omitempty"`
 	Permissions       *scionIssuePermissions `json:"permissions,omitempty"`
 	CheckpointStep    int                    `json:"checkpoint_step,omitempty"`
 	Step              int                    `json:"step,omitempty"`

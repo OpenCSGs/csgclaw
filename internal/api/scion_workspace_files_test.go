@@ -267,6 +267,38 @@ func TestScionWorkspaceFilesKeepExplicitTargetWhenRefsMatch(t *testing.T) {
 	}
 }
 
+func TestScionClaimRefreshesMovedTarget(t *testing.T) {
+	h, _, remote := repositoryTestRoom(t)
+	root := t.TempDir()
+	room, err := h.im.CreateRoom(im.CreateRoomRequest{
+		Title: "Refresh target", Type: apitypes.RoomTypeScion, CreatorID: "admin",
+		CoordinatorID: "manager", MemberIDs: []string{"manager", "dev"}, ScionRepository: "acme/demo",
+		Configuration: &taskconfig.Config{WorkspaceDir: root},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote.files = map[string]string{}
+	remote.issues[519] = scionIssue{Number: 519, State: "open", Lane: "ready"}
+	if err := os.WriteFile(filepath.Join(root, "change.txt"), []byte("refreshed baseline"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.scionConversation(t.Context(), room.ID, "dev", scionWorkInput{Operation: "claim", Number: 519, Target: "work"}, false); err != nil {
+		t.Fatal(err)
+	}
+	remote.branches["work"] = strings.Repeat("e", 66)
+	if _, err := h.scionConversation(t.Context(), room.ID, "dev", scionWorkInput{Operation: "claim", Number: 519, Target: "work"}, false); err == nil {
+		t.Fatal("claim silently kept an outdated target pin")
+	}
+	claim, err := h.scionConversation(t.Context(), room.ID, "dev", scionWorkInput{Operation: "claim", Number: 519, Target: "work", Revision: remote.branches["work"]}, false)
+	if err != nil || claim.(scionIssue).TargetRevision != remote.branches["work"] {
+		t.Fatalf("claim did not refresh to the current target tip: %+v %v", claim, err)
+	}
+	if _, err := h.scionConversation(t.Context(), room.ID, "dev", scionWorkInput{Operation: "deliver", Number: 519, Revision: remote.branches["work"], WorkspaceFiles: []string{"change.txt"}}, false); err != nil {
+		t.Fatal("delivery on refreshed baseline failed:", err)
+	}
+}
+
 func TestScionWorkspaceTransport(t *testing.T) {
 	root := t.TempDir()
 	room := apitypes.Room{Configuration: &taskconfig.Config{WorkspaceDir: root}}
