@@ -686,7 +686,7 @@ describe("StartTaskPage task preparation", () => {
     const user = userEvent.setup();
     const directoryPicker = screen.getByRole("combobox", { name: "iaWorkdirTitle" });
     await waitFor(() =>
-      expect(directoryPicker).toHaveTextContent(direct ? "acme/previous" : "driveCloudDrive · alice"),
+      expect(directoryPicker).toHaveTextContent(direct ? "acme/previous" : "driveCloudDrive · driveMountAll"),
     );
     const chooseRepo = async () => {
       await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
