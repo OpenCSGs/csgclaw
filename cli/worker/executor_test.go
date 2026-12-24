@@ -521,3 +521,37 @@ func TestWorkerRetriesAssignmentAfterStartupFailure(t *testing.T) {
 		t.Fatalf("expected initial start, failed refresh and one recovery, got %d starts", starts)
 	}
 }
+
+func TestWorkerProgressMatchesNativeTools(t *testing.T) {
+	exec := executor{state: t.TempDir(), releaseEnv: map[string]string{"PRIVATE": "privatevalue"}}
+	tool := contract.ToolActivity{Kind: "exec_command", Title: "Run shell command", ID: "call", Status: "completed", Payload: map[string]any{"command": "printf ready", "aggregatedOutput": "ready", "cwd": "hidden", "private": "hidden"}}
+	var progress struct{ Tool contract.NativeTool }
+	b := exec.progress(contract.TurnEvent{Kind: contract.TurnEventToolCallUpdate, Tool: &tool, Text: "hidden"})
+	if json.Unmarshal(b, &progress) != nil || strings.Contains(string(b), "hidden") || progress.Tool.Input != "printf ready" || progress.Tool.Output != "ready" {
+		t.Fatal("incorrect live projection")
+	}
+	req := frame{Agent: "agent_1", Session: "session_1"}
+	dir := exec.receiptDir(req.Agent, req.Session)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := json.Marshal(receiptFields{Run: "run_1", Status: "completed", NativeSession: "thread", NativeTurn: "t1"})
+	if err := writeHistory(dir, "run_1", rec); err != nil {
+		t.Fatal(err)
+	}
+	exec.history = func(context.Context, string, string, string) (contract.NativeHistory, error) {
+		return contract.NativeHistory{Session: "thread", Turns: []contract.NativeTurn{{ID: "t1", Output: "reply", Tools: []contract.NativeTool{progress.Tool, {Kind: "test", Output: "privatevalue"}}}}}, nil
+	}
+	data := exec.readHistory(t.Context(), req)
+	if strings.Contains(string(data), "privatevalue") || !strings.Contains(string(data), "printf ready") || !strings.Contains(string(data), "redacted") {
+		t.Fatal("incorrect history projection")
+	}
+	req.View = "final"
+	if data := string(exec.readHistory(t.Context(), req)); strings.Contains(data, "tools") || !strings.Contains(data, "reply") {
+		t.Fatal("final history exposed tools")
+	}
+	tool.Payload = map[string]any{"command": "curl -H 'Authorization: Bearer hidden'", "aggregatedOutput": "privatevalue"}
+	if b := string(exec.progress(contract.TurnEvent{Tool: &tool})); strings.Contains(b, "hidden") || strings.Contains(b, "privatevalue") {
+		t.Fatal("credentials escaped")
+	}
+}

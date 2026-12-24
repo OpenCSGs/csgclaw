@@ -20,6 +20,7 @@ import (
 	"csgclaw/internal/agentsession"
 	"csgclaw/internal/llm"
 	runtimeworkspace "csgclaw/internal/runtime/workspace"
+	"csgclaw/internal/toolpreview"
 	"github.com/gorilla/websocket"
 )
 
@@ -77,6 +78,7 @@ type executor struct {
 	ready       atomic.Bool
 	mu          sync.Mutex
 	active      *runningTurn
+	releaseEnv  map[string]string // immutable after publication under mu
 	assigned    string
 	needsApply  bool
 	adapter     string
@@ -441,6 +443,44 @@ func (s *executor) connect(ctx context.Context, conn *websocket.Conn, readTimeou
 	}
 }
 
+// A command can print a configured credential without a recognizable key.
+func (s *executor) visibleTool(tool contract.NativeTool) contract.NativeTool {
+	s.mu.Lock()
+	env := s.releaseEnv
+	s.mu.Unlock()
+	for _, field := range []*string{&tool.Input, &tool.Output, &tool.Name, &tool.Title} {
+		if *field == "" {
+			continue
+		}
+		if s.model.APIKey != "" && strings.Contains(*field, s.model.APIKey) {
+			*field = "[redacted]"
+			continue
+		}
+		for _, values := range []map[string]string{env, s.model.Headers, s.model.Env} {
+			for _, value := range values {
+				if value != "" && strings.Contains(*field, value) {
+					*field = "[redacted]"
+					break
+				}
+			}
+		}
+	}
+	return tool
+}
+
+func (s *executor) progress(event contract.TurnEvent) json.RawMessage {
+	public := map[string]any{"kind": event.Kind, "text": event.Text, "item_id": event.ItemID}
+	if event.Interaction != nil && !event.Interaction.Detached {
+		public["interaction"] = publicInteraction(*event.Interaction)
+	}
+	if event.Tool != nil {
+		public["tool"] = s.visibleTool(toolpreview.Project(*event.Tool))
+		delete(public, "text")
+	}
+	body, _ := json.Marshal(public)
+	return body
+}
+
 func (s *executor) run(ctx context.Context, f frame, send func(frame) error) {
 	out := frame{Type: "completed", Agent: f.Agent, Run: f.Run, Status: "failed"}
 	created := time.Now().UTC()
@@ -519,14 +559,7 @@ func (s *executor) run(ctx context.Context, f frame, send func(frame) error) {
 		if event.Kind == contract.TurnEventThoughtDelta || event.Phase == "commentary" {
 			return nil
 		}
-		public := map[string]any{"kind": event.Kind, "text": event.Text, "item_id": event.ItemID}
-		if event.Interaction != nil && !event.Interaction.Detached {
-			public["interaction"] = publicInteraction(*event.Interaction)
-		}
-		if event.Tool != nil {
-			public["tool"] = map[string]string{"id": event.Tool.ID, "kind": event.Tool.Kind, "title": event.Tool.Title, "status": event.Tool.Status}
-		}
-		body, _ := json.Marshal(public)
+		body := s.progress(event)
 		seq++
 		return send(frame{Type: "event", Agent: f.Agent, Run: f.Run, Sequence: seq, Body: body})
 	}))
@@ -732,7 +765,12 @@ func (s *executor) readHistory(ctx context.Context, req frame) json.RawMessage {
 				snapshots[item.NativeSession] = snapshot
 			}
 			if turn, ok := nativeTurn(snapshot, item.NativeTurn); ok {
-				item.Input, item.Output, item.Tools = turn.Input, turn.Output, turn.Tools
+				item.Input, item.Output = turn.Input, turn.Output
+				if req.View != "final" {
+					for _, tool := range turn.Tools[:min(16, len(turn.Tools))] {
+						item.Tools = append(item.Tools, s.visibleTool(tool))
+					}
+				}
 			}
 		}
 		if req.View == "final" {
@@ -743,9 +781,6 @@ func (s *executor) readHistory(ctx context.Context, req frame) json.RawMessage {
 		// Keep the reply under the WebSocket and NATS frame limits.
 		item.Input = boundedText(item.Input, 6144)
 		item.Output = boundedText(item.Output, 6144)
-		if len(item.Tools) > 16 {
-			item.Tools = item.Tools[:16]
-		}
 	}
 	for {
 		next := ""

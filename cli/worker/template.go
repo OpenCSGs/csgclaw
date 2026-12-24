@@ -279,6 +279,9 @@ func (s *executor) applyTemplate(ctx context.Context, spec agentSpec) error {
 	if err := writeTemplateIndex(path, *index); err != nil {
 		return err
 	}
+	s.mu.Lock()
+	s.releaseEnv = bundle.Environment
+	s.mu.Unlock()
 	return os.Remove(pendingPath)
 }
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"csgclaw/internal/agentengine/contract"
+	"csgclaw/internal/toolpreview"
 )
 
 // Archive only displaced bindings. The shared owner index independently
@@ -75,15 +76,7 @@ func decodeNativeHistory(raw json.RawMessage, wanted string) (contract.NativeHis
 			ID    string
 			Turns []struct {
 				ID    string
-				Items []struct {
-					ID      string
-					Type    string
-					Text    string
-					Phase   string
-					Tool    string
-					Status  string
-					Content json.RawMessage
-				}
+				Items []json.RawMessage
 			}
 		}
 	}
@@ -100,7 +93,14 @@ func decodeNativeHistory(raw json.RawMessage, wanted string) (contract.NativeHis
 			continue
 		}
 		var prompts, replies []string
-		for _, native := range turn.Items {
+		for _, rawItem := range turn.Items {
+			var native struct {
+				ID, Type, Text, Phase, Tool, Status string
+				Content                             json.RawMessage
+			}
+			if err := json.Unmarshal(rawItem, &native); err != nil {
+				return contract.NativeHistory{}, err
+			}
 			switch native.Type {
 			case "userMessage":
 				var content []struct {
@@ -120,7 +120,26 @@ func decodeNativeHistory(raw json.RawMessage, wanted string) (contract.NativeHis
 					replies = append(replies, native.Text)
 				}
 			case "mcpToolCall", "commandExecution", "fileChange", "webSearch", "dynamicToolCall":
-				item.Tools = append(item.Tools, contract.NativeTool{ID: native.ID, Kind: native.Type, Name: native.Tool, Status: native.Status})
+				var payload map[string]any
+				if err := json.Unmarshal(rawItem, &payload); err != nil {
+					return contract.NativeHistory{}, err
+				}
+				if native.Type == "commandExecution" {
+					if output, ok := payload["aggregatedOutput"].(string); ok && strings.Contains(output, structuredOutputPrefix) {
+						payload["aggregatedOutput"], _, _ = decodeStructuredCommandOutput(output)
+					}
+				}
+				event, ok := nativeToolEvent(payload, true)
+				if !ok {
+					continue
+				}
+				tool := toolpreview.Project(*toolActivity(event))
+				// Preserve the native kind for existing history consumers.
+				tool.Kind, tool.Name = native.Type, native.Tool
+				if native.Status != "" {
+					tool.Status = native.Status
+				}
+				item.Tools = append(item.Tools, tool)
 			}
 		}
 		item.Input, item.Output = strings.Join(prompts, "\n"), strings.Join(replies, "\n")

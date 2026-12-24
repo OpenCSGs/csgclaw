@@ -22,6 +22,9 @@ type NativeTurn struct {
 }
 
 type NativeTool struct {
+	Title  string `json:"title,omitempty"`
+	Input  string `json:"input,omitempty"`
+	Output string `json:"output,omitempty"`
 	ID     string `json:"id,omitempty"`
 	Kind   string `json:"kind"`
 	Name   string `json:"name,omitempty"`

@@ -16,6 +16,7 @@ import (
 
 	"csgclaw/internal/agentengine/contract"
 	agentruntime "csgclaw/internal/runtime"
+	"csgclaw/internal/toolpreview"
 	"github.com/klauspost/compress/zstd"
 )
 
@@ -144,6 +145,7 @@ func decodeNativeTurns(ctx context.Context, input io.Reader) ([]contract.NativeT
 	})
 	var turns []contract.NativeTurn
 	var current contract.NativeTurn
+	calls := make(map[string]int)
 	for reader.Scan() {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -162,6 +164,7 @@ func decodeNativeTurns(ctx context.Context, input io.Reader) ([]contract.NativeT
 			if json.Unmarshal(event.Data, &turn) != nil {
 				return nil, errors.New("invalid DSH turn")
 			}
+			clear(calls)
 			current = contract.NativeTurn{ID: strconv.FormatInt(turn.Turn, 10)}
 		case "user/message":
 			var m nativeMessage
@@ -178,9 +181,55 @@ func decodeNativeTurns(ctx context.Context, input io.Reader) ([]contract.NativeT
 			if current.ID != "" && json.Unmarshal(event.Data, &data) == nil {
 				current.Output += visibleDSHText(data.Message.Content)
 			}
+		case "tool/call":
+			var call struct {
+				CallID, Name string
+				Arguments    any
+			}
+			if current.ID == "" || json.Unmarshal(event.Data, &call) != nil || call.CallID == "" {
+				continue
+			}
+			if _, exists := calls[call.CallID]; exists {
+				continue
+			}
+			calls[call.CallID] = len(current.Tools)
+			current.Tools = append(current.Tools, toolpreview.Call(call.CallID, call.Name, call.Arguments))
 		case "tool/result":
-			if current.ID != "" {
-				current.Tools = append(current.Tools, contract.NativeTool{ID: strconv.FormatInt(event.Seq, 10), Kind: "tool_result"})
+			if current.ID == "" {
+				continue
+			}
+			var result struct {
+				Message struct {
+					Content []struct {
+						Type, ToolCallID string
+						IsError          bool
+						Content          any
+					}
+				}
+			}
+			if json.Unmarshal(event.Data, &result) != nil {
+				continue
+			}
+			for _, part := range result.Message.Content {
+				if part.Type != "tool-result" {
+					continue
+				}
+				id := part.ToolCallID
+				if id == "" {
+					id = strconv.FormatInt(event.Seq, 10)
+				}
+				i, ok := calls[id]
+				if !ok {
+					i = len(current.Tools)
+					calls[id] = i
+					current.Tools = append(current.Tools, contract.NativeTool{ID: id, Kind: "tool_result"})
+				}
+				t := &current.Tools[i]
+				t.Status = "completed"
+				if part.IsError {
+					t.Status = "failed"
+				}
+				t.Output = toolpreview.Content(part.Content)
 			}
 		case "turn/end":
 			if current.ID != "" {
