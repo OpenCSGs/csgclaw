@@ -2,6 +2,8 @@ import { post, request } from "@/api/client";
 
 export type FeedbackResult = {
   success: boolean;
+  ticket_id?: number;
+  ticket_reference_number?: string;
   issue_id?: number;
   issue_url?: string;
 };

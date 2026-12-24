@@ -17,7 +17,7 @@ import (
 	"csgclaw/internal/diagnostics"
 )
 
-const Endpoint = "/api/v1/csgbot/user-feedback"
+const Endpoint = "/internal_api/feedbacks/report"
 
 // Keep original image uploads compatible and request extension-preserving URLs for archive downloads.
 const (
@@ -27,20 +27,19 @@ const (
 
 type Submission struct {
 	Description string
-	SiteURL     string
 	Version     string
 	Channel     string
-	UserID      string
-	UserName    string
 	Images      []Image
 	Archives    []Archive
 }
 
 type Result struct {
-	Success  bool   `json:"success"`
-	IssueID  int    `json:"issue_id,omitempty"`
-	IssueURL string `json:"issue_url,omitempty"`
-	Message  string `json:"message,omitempty"`
+	TicketID        int    `json:"ticket_id,omitempty"`
+	TicketReference string `json:"ticket_reference_number,omitempty"`
+	Success         bool   `json:"success"`
+	IssueID         int    `json:"issue_id,omitempty"`
+	IssueURL        string `json:"issue_url,omitempty"`
+	Message         string `json:"message,omitempty"`
 }
 
 type Client struct {
@@ -50,11 +49,6 @@ type Client struct {
 }
 
 const maxErrorResponseBytes = 4096
-
-var markdownFilenameEscaper = strings.NewReplacer(
-	`\`, `\\`, "[", `\[`, "]", `\]`, "*", `\*`, "_", `\_`,
-	"<", `\<`, ">", `\>`, "&", `\&`, "`", "\\`", "~", `\~`,
-)
 
 var responseURLWithQuery = regexp.MustCompile(`(?i)(https?:(?:/|\\/){2}[^?#\s"'<>]+)[?#][^\s"'<>]*`)
 
@@ -67,7 +61,22 @@ type HTTPError struct {
 
 func (e *HTTPError) Error() string { return fmt.Sprintf("feedback service returned HTTP %d", e.Status) }
 
-// UploadError means attachment processing stopped before the issue request.
+// A gateway error alone cannot tell us whether support received a ticket.
+func (e *HTTPError) RejectedBeforeSubmission() bool {
+	var body struct {
+		Code string `json:"code"`
+	}
+	if e.ResponseBodyTruncated || json.Unmarshal([]byte(e.ResponseBody), &body) != nil {
+		return false
+	}
+	switch body.Code {
+	case "feedback_auth_unavailable", "feedback_rate_limit_unavailable", "feedback_libredesk_not_configured", "feedback_libredesk_invalid_configuration":
+		return true
+	}
+	return false
+}
+
+// UploadError means attachment processing stopped before the ticket request.
 type UploadError struct {
 	Kind string
 	Err  error
@@ -80,30 +89,25 @@ func (c *Client) Submit(ctx context.Context, submission Submission) (Result, err
 	urls := make([]string, 0, len(submission.Images))
 	for index, image := range submission.Images {
 		filename := attachmentFilename(image.Filename, index, image.Extension)
-		imageURL, err := c.upload(ctx, submission.SiteURL, UploadEndpoint, filename, image.Data)
+		imageURL, err := c.upload(ctx, UploadEndpoint, filename, image.Data)
 		if err != nil {
 			return Result{}, &UploadError{Kind: "image", Err: err}
 		}
 		urls = append(urls, imageURL)
 	}
-	// Place links before user Markdown so an unfinished code fence cannot hide them.
-	var description strings.Builder
-	if len(submission.Archives) > 0 {
-		for index, archive := range submission.Archives {
-			filename := attachmentFilename(archive.Filename, len(submission.Images)+index, archive.Extension)
-			archiveURL, err := c.upload(ctx, submission.SiteURL, ArchiveUploadEndpoint, filename, archive.Data)
-			if err != nil {
-				return Result{}, &UploadError{Kind: "archive", Err: err}
-			}
-			fmt.Fprintf(&description, "- [%s](<%s>)\n", markdownFilenameEscaper.Replace(filename), archiveURL)
+	archives := make([]map[string]string, 0, len(submission.Archives))
+	for index, archive := range submission.Archives {
+		filename := attachmentFilename(archive.Filename, len(submission.Images)+index, archive.Extension)
+		archiveURL, err := c.upload(ctx, ArchiveUploadEndpoint, filename, archive.Data)
+		if err != nil {
+			return Result{}, &UploadError{Kind: "archive", Err: err}
 		}
-		description.WriteString("\n")
+		archives = append(archives, map[string]string{"name": filename, "url": archiveURL})
 	}
-	description.WriteString(submission.Description)
 	body, err := json.Marshal(map[string]any{
-		"problem_module": "feature", "problem_description": description.String(),
-		"screenshot_urls": urls, "user_id": submission.UserID, "user_name": submission.UserName,
-		"csgclaw": map[string]string{"site_url": submission.SiteURL, "version": submission.Version, "channel": submission.Channel},
+		"problem_module": "feature", "problem_description": submission.Description,
+		"screenshot_urls": urls, "site_url": c.BaseURL,
+		"csgclaw": map[string]any{"version": submission.Version, "channel": submission.Channel, "archives": archives},
 	})
 	if err != nil {
 		return Result{}, err
@@ -114,9 +118,17 @@ func (c *Client) Submit(ctx context.Context, submission Submission) (Result, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set("Content-Type", "application/json")
-	var result Result
-	err = c.request(req, &result)
-	return result, err
+	var ticket struct {
+		ID        int    `json:"ticket_id"`
+		Reference string `json:"ticket_reference_number"`
+	}
+	if err := c.request(req, &ticket); err != nil {
+		return Result{}, err
+	}
+	if ticket.ID <= 0 {
+		return Result{}, fmt.Errorf("feedback response is missing the ticket ID")
+	}
+	return Result{Success: true, TicketID: ticket.ID, TicketReference: strings.TrimSpace(ticket.Reference)}, nil
 }
 
 func attachmentFilename(filename string, index int, extension string) string {
@@ -126,7 +138,7 @@ func attachmentFilename(filename string, index int, extension string) string {
 	return filename
 }
 
-func (c *Client) upload(ctx context.Context, site, endpoint, filename string, data []byte) (string, error) {
+func (c *Client) upload(ctx context.Context, endpoint, filename string, data []byte) (string, error) {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	part, err := writer.CreateFormFile("file", filename)
@@ -139,7 +151,7 @@ func (c *Client) upload(ctx context.Context, site, endpoint, filename string, da
 	if err = writer.Close(); err != nil {
 		return "", err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(site, "/")+endpoint, &body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.BaseURL, "/")+endpoint, &body)
 	if err != nil {
 		return "", err
 	}

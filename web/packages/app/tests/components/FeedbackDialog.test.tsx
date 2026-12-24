@@ -214,7 +214,16 @@ it.each([
     401,
     "Local service access could not be verified. Submit feedback from the local page or CSGClaw App.",
   ],
+  ["zh", "feedback_rate_limited", 429, "提交过于频繁，请稍后重试。"],
+  ["zh", "feedback_service_unavailable", 503, "反馈服务暂时不可用，请稍后重试。"],
   ["zh", "feedback_login_required", 401, "请登录 OpenCSG 后提交反馈。"],
+  ["en", "feedback_rate_limited", 429, "Too many feedback requests. Please try again later."],
+  [
+    "en",
+    "feedback_service_unavailable",
+    503,
+    "The feedback service is temporarily unavailable. Please try again later.",
+  ],
   ["en", "feedback_login_required", 401, "Sign in to OpenCSG to submit feedback."],
   ["zh", "feedback_upload_failed", 502, "附件上传失败，反馈尚未提交。已保留填写内容和附件，可以重试。"],
   ["zh", "feedback_upload_too_large", 413, "门户拒绝了过大的附件，反馈尚未提交。请移除该附件或换用更小的文件后重试。"],
@@ -312,6 +321,19 @@ it("accepts window paste and dropped files while the form is open", () => {
   rerender(<FeedbackDialog {...props} open={false} onAddAttachments={addAttachments} />);
   window.dispatchEvent(paste);
   expect(addAttachments).toHaveBeenCalledTimes(2);
+});
+
+it("displays the ticket reference with its prefix and leading zeros", () => {
+  const { rerender } = render(
+    <FeedbackDialog
+      {...props}
+      t={createTranslator("en")}
+      receipt={{ success: true, ticket_id: 123, ticket_reference_number: "CS-0042" }}
+    />,
+  );
+  expect(screen.getByText("Ticket #CS-0042")).toBeInTheDocument();
+  rerender(<FeedbackDialog {...props} t={createTranslator("en")} receipt={{ success: true, ticket_id: 123 }} />);
+  expect(screen.getByText("Ticket #123")).toBeInTheDocument();
 });
 
 it("shows the issue number and a safe link after feedback is submitted", () => {

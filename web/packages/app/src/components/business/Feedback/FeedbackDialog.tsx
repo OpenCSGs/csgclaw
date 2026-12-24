@@ -81,7 +81,8 @@ export function FeedbackDialog(props: Props) {
   const [discarding, setDiscarding] = useState(false);
   const [copyResult, setCopyResult] = useState<"copied" | "failed">();
   const issueURL = safeFeedbackURL(receipt?.issue_url);
-  const issueNumber = receipt?.issue_id ? `#${receipt.issue_id}` : "";
+  const reference = receipt?.ticket_reference_number || receipt?.ticket_id || receipt?.issue_id;
+  const issueNumber = reference ? `#${reference}` : "";
   const site = safeFeedbackURL(props.site)?.host;
   const countWarnings = new Set<FeedbackAttachmentRejection["reason"]>();
   const fileRejections = props.rejections?.filter(({ reason }) => {

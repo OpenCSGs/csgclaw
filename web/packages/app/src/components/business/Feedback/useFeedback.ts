@@ -21,6 +21,8 @@ const retryableErrors = new Set([
   "feedback_upload_failed",
   "feedback_upload_too_large",
   "feedback_tracking_unavailable",
+  "feedback_rate_limited",
+  "feedback_service_unavailable",
 ]);
 
 export type FeedbackAttachmentRejection = {

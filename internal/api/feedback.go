@@ -86,7 +86,7 @@ func (h *Handler) handleFeedback(w http.ResponseWriter, r *http.Request) {
 	}
 	status := record.Status()
 	environment := auth.EnvironmentFromStatus(status)
-	client := feedback.Client{BaseURL: environment.CSGHubBaseURL, Token: record.Tokens.AccessToken}
+	client := feedback.Client{BaseURL: environment.OpenCSGBaseURL, Token: record.Tokens.AccessToken}
 	r.Body = http.MaxBytesReader(w, r.Body, feedback.MaxRequestBytes)
 	if parseErr := r.ParseMultipartForm(2 << 20); parseErr != nil {
 		writeCodedAPIError(w, http.StatusBadRequest, "feedback_invalid", "Invalid feedback upload")
@@ -169,8 +169,8 @@ func (h *Handler) handleFeedback(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 	}
 	currentVersion := version.Current()
-	result, err := client.Submit(ctx, feedback.Submission{Description: description, UserID: status.UserUUID, UserName: status.UserID,
-		SiteURL: environment.OpenCSGBaseURL, Version: currentVersion, Channel: string(upgrade.InferChannelFromVersion(currentVersion)), Images: images, Archives: archives})
+	result, err := client.Submit(ctx, feedback.Submission{Description: description,
+		Version: currentVersion, Channel: string(upgrade.InferChannelFromVersion(currentVersion)), Images: images, Archives: archives})
 	finish := func(receipt *feedback.Result) {
 		if requestID != "" {
 			if err := store.Finish(environment.OpenCSGBaseURL, account, requestID, receipt); err != nil {
@@ -181,7 +181,7 @@ func (h *Handler) handleFeedback(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		statusCode := http.StatusBadGateway
 		code := "feedback_unavailable"
-		stage := "issue_submission"
+		stage := "ticket_submission"
 		var uploadErr *feedback.UploadError
 		if errors.As(err, &uploadErr) {
 			code = "feedback_upload_failed"
@@ -200,6 +200,16 @@ func (h *Handler) handleFeedback(w http.ResponseWriter, r *http.Request) {
 			case 401, 403:
 				statusCode = http.StatusUnauthorized
 				code = "feedback_login_required"
+			case http.StatusTooManyRequests:
+				if uploadErr == nil {
+					statusCode = http.StatusTooManyRequests
+					code = "feedback_rate_limited"
+				}
+			case http.StatusBadGateway, http.StatusServiceUnavailable:
+				if uploadErr == nil && upstream.RejectedBeforeSubmission() {
+					statusCode = http.StatusServiceUnavailable
+					code = "feedback_service_unavailable"
+				}
 			case http.StatusRequestEntityTooLarge:
 				if uploadErr != nil {
 					statusCode = http.StatusRequestEntityTooLarge

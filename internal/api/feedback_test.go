@@ -21,31 +21,31 @@ func TestFeedbackUsesAuthenticatedSiteAndServerVersion(t *testing.T) {
 	var called bool
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called = true
-		if r.URL.Path != "/api/v1/csgbot/user-feedback" {
+		if r.URL.Path != "/internal_api/feedbacks/report" {
 			t.Error(r.URL.Path)
 		}
 		if r.Header.Get("Authorization") != "Bearer test-token" {
 			t.Error("missing user token")
 		}
 		var payload struct {
+			SiteURL string `json:"site_url"`
 			CSGClaw struct {
-				SiteURL string `json:"site_url"`
 				Version string `json:"version"`
 			} `json:"csgclaw"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			t.Fatal(err)
 		}
-		if payload.CSGClaw.SiteURL == "https://attacker.example" || payload.CSGClaw.Version == "fake" {
+		if payload.SiteURL != "http://"+r.Host || payload.CSGClaw.Version == "fake" {
 			t.Error("trusted caller metadata")
 		}
-		io.WriteString(w, `{"success":true,"issue_id":5}`)
+		io.WriteString(w, `{"ticket_id":5,"ticket_reference_number":"CS-5"}`)
 	}))
 	defer upstream.Close()
 	previousStore := auth.Default().Store
 	t.Cleanup(func() { auth.Default().Store = previousStore })
 	auth.Default().Store = auth.NewStore(filepath.Join(t.TempDir(), "auth.json"))
-	if err := auth.Default().Store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "test-token"}, Account: auth.Account{BaseURL: upstream.URL}}); err != nil {
+	if err := auth.Default().Store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "test-token"}, Account: auth.Account{LoginMethod: auth.LoginMethodToken, BaseURL: "https://hub.invalid", OpenCSGBaseURL: upstream.URL}}); err != nil {
 		t.Fatal(err)
 	}
 	var body bytes.Buffer
@@ -88,9 +88,11 @@ func TestFeedbackValidatesAndUploadsArchives(t *testing.T) {
 				return
 			}
 			io.WriteString(w, `{"url":"https://files.example/diagnostic.zip"}`)
-		case "/api/v1/csgbot/user-feedback":
+		case "/internal_api/feedbacks/report":
 			var payload struct {
-				Description    string   `json:"problem_description"`
+				CSGClaw struct {
+					Archives []struct{ Name, URL string } `json:"archives"`
+				} `json:"csgclaw"`
 				ScreenshotURLs []string `json:"screenshot_urls"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
@@ -98,11 +100,11 @@ func TestFeedbackValidatesAndUploadsArchives(t *testing.T) {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			if len(payload.ScreenshotURLs) != 0 || !strings.Contains(payload.Description, "["+filename+"](<https://files.example/diagnostic.zip>)") {
+			if len(payload.ScreenshotURLs) != 0 || len(payload.CSGClaw.Archives) != 1 || payload.CSGClaw.Archives[0].Name != filename || payload.CSGClaw.Archives[0].URL != "https://files.example/diagnostic.zip" {
 				t.Errorf("unexpected feedback payload: %+v", payload)
 			}
 			issues.Add(1)
-			io.WriteString(w, `{"success":true,"issue_id":42,"issue_url":"https://issues.example/42"}`)
+			io.WriteString(w, `{"ticket_id":42,"ticket_reference_number":"CS-241"}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -151,8 +153,8 @@ func TestFeedbackValidatesAndUploadsArchives(t *testing.T) {
 			if recorder.Code != tc.wantCode {
 				t.Fatalf("got status %d, want %d: %s", recorder.Code, tc.wantCode, recorder.Body)
 			}
-			if tc.wantCode == http.StatusOK && !strings.Contains(recorder.Body.String(), "https://issues.example/42") {
-				t.Errorf("missing issue URL in %s", recorder.Body)
+			if tc.wantCode == http.StatusOK && !strings.Contains(recorder.Body.String(), "CS-241") {
+				t.Errorf("missing ticket reference in %s", recorder.Body)
 			}
 			if tc.rejectUpload {
 				var response struct {
@@ -205,13 +207,17 @@ func TestFeedbackReferencePreventsDuplicateIssueRequests(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	var calls atomic.Int32
 	var upstreamStatus atomic.Int32
+	var rejection atomic.Value
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		if code := upstreamStatus.Load(); code != 0 {
 			w.WriteHeader(int(code))
+			if body, ok := rejection.Load().(string); ok {
+				io.WriteString(w, body)
+			}
 			return
 		}
-		io.WriteString(w, `{"success":true,"issue_id":42,"issue_url":"https://issues.example/42"}`)
+		io.WriteString(w, `{"ticket_id":42,"ticket_reference_number":"CS-241"}`)
 	}))
 	defer upstream.Close()
 	previousStore := auth.Default().Store
@@ -256,9 +262,9 @@ func TestFeedbackReferencePreventsDuplicateIssueRequests(t *testing.T) {
 
 	const confirmed = "0123456789abcdef0123456789abcdef"
 	expect(confirmed, true, http.StatusOK, `"state":"not_found"`)
-	expect(confirmed, false, http.StatusOK, `"issue_id":42`)
+	expect(confirmed, false, http.StatusOK, `"ticket_reference_number":"CS-241"`)
 	expect(confirmed, true, http.StatusOK, `"state":"submitted"`)
-	expect(confirmed, false, http.StatusOK, `"issue_id":42`)
+	expect(confirmed, false, http.StatusOK, `"ticket_reference_number":"CS-241"`)
 	signIn("another-account")
 	expect(confirmed, true, http.StatusOK, `"state":"not_found"`)
 	signIn("first-account")
@@ -279,9 +285,17 @@ func TestFeedbackReferencePreventsDuplicateIssueRequests(t *testing.T) {
 	upstreamStatus.Store(http.StatusBadRequest)
 	expect(rejected, false, http.StatusBadRequest, "feedback_invalid")
 	expect(rejected, true, http.StatusOK, `"state":"not_found"`)
+	upstreamStatus.Store(http.StatusTooManyRequests)
+	expect(rejected, false, 429, "feedback_rate_limited")
+	upstreamStatus.Store(http.StatusServiceUnavailable)
+	rejection.Store(`{"code":"feedback_auth_unavailable"}`)
+	expect(rejected, false, 503, "feedback_service_unavailable")
+	upstreamStatus.Store(http.StatusBadGateway)
+	rejection.Store(`{"code":"feedback_libredesk_invalid_configuration"}`)
+	expect(rejected, false, 503, "feedback_service_unavailable")
 	upstreamStatus.Store(0)
-	expect(rejected, false, http.StatusOK, `"issue_id":42`)
-	if n := calls.Load(); n != 4 {
+	expect(rejected, false, http.StatusOK, `"ticket_reference_number":"CS-241"`)
+	if n := calls.Load(); n != 7 {
 		t.Fatalf("definitely rejected submission was not retried: %d upstream requests", n)
 	}
 }
@@ -296,7 +310,7 @@ func TestFeedbackValidatesServerCredential(t *testing.T) {
 		if r.Header.Get("Authorization") != "Bearer account-token" {
 			t.Error("upstream must receive the account credential")
 		}
-		io.WriteString(w, `{"success":true,"issue_id":5}`)
+		io.WriteString(w, `{"ticket_id":5,"ticket_reference_number":"CS-5"}`)
 	}))
 	defer upstream.Close()
 	if err := auth.Default().Store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "account-token"}, Account: auth.Account{BaseURL: upstream.URL}}); err != nil {
@@ -362,7 +376,7 @@ func TestFeedbackLocalBrowserAccess(t *testing.T) {
 		if r.Header.Get("Authorization") != "Bearer account-token" {
 			t.Error("upstream must receive the account credential")
 		}
-		io.WriteString(w, `{"success":true,"issue_id":5}`)
+		io.WriteString(w, `{"ticket_id":5,"ticket_reference_number":"CS-5"}`)
 	}))
 	defer upstream.Close()
 	if err := auth.Default().Store.Save(auth.Record{Tokens: auth.Tokens{AccessToken: "account-token"}, Account: auth.Account{BaseURL: upstream.URL}}); err != nil {

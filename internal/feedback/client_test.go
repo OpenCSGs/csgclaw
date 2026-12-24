@@ -13,7 +13,10 @@ import (
 
 func TestClientUploadsToPortalAndSubmitsJSON(t *testing.T) {
 	uploaded := false
-	portal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux := http.NewServeMux()
+	portal := httptest.NewServer(mux)
+	defer portal.Close()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		cookie, err := r.Cookie("user_token")
 		if err != nil || cookie.Value != "test-token" {
 			t.Error("missing storage proxy credential")
@@ -43,9 +46,8 @@ func TestClientUploadsToPortalAndSubmitsJSON(t *testing.T) {
 		}
 		uploaded = true
 		io.WriteString(w, `{"url":"https://images.example/test.png"}`)
-	}))
-	defer portal.Close()
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	})
+	mux.HandleFunc("/internal_api/feedbacks/report", func(w http.ResponseWriter, r *http.Request) {
 		if !uploaded || r.URL.Path != Endpoint || r.Header.Get("Content-Type") != "application/json" {
 			t.Error("incorrect submission sequence or format")
 		}
@@ -55,39 +57,52 @@ func TestClientUploadsToPortalAndSubmitsJSON(t *testing.T) {
 		var payload struct {
 			Description    string   `json:"problem_description"`
 			ScreenshotURLs []string `json:"screenshot_urls"`
-			UserName       string   `json:"user_name"`
+			SiteURL        string   `json:"site_url"`
 			CSGClaw        struct {
-				SiteURL string `json:"site_url"`
-				Version string `json:"version"`
+				Archives []struct{ Name, URL string } `json:"archives"`
+				Version  string                       `json:"version"`
 			} `json:"csgclaw"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.HasPrefix(payload.Description, "- [logs \\[1\\].zip](<https://files.example/diagnostic.zip>)\n\nTest\n```text\nlog") {
-			t.Errorf("archive link must precede the unfinished code fence: %q", payload.Description)
+		if payload.Description != "Test\n```text\nlog" || len(payload.CSGClaw.Archives) != 1 || payload.CSGClaw.Archives[0].Name != "logs [1].zip" || payload.CSGClaw.Archives[0].URL != "https://files.example/diagnostic.zip" {
+			t.Errorf("unexpected description or archive: %+v", payload)
 		}
-		if len(payload.ScreenshotURLs) != 1 || payload.ScreenshotURLs[0] != "https://images.example/test.png" || payload.CSGClaw.SiteURL != portal.URL || payload.CSGClaw.Version != "v0.8.0" || payload.UserName != "alice" {
+		if len(payload.ScreenshotURLs) != 1 || payload.ScreenshotURLs[0] != "https://images.example/test.png" || payload.SiteURL != portal.URL || payload.CSGClaw.Version != "v0.8.0" {
 			t.Errorf("payload=%+v", payload)
 		}
-		io.WriteString(w, `{"success":true,"issue_id":42}`)
-	}))
-	defer upstream.Close()
-	client := Client{BaseURL: upstream.URL, Token: "test-token"}
-	result, err := client.Submit(context.Background(), Submission{Description: "Test\n```text\nlog", SiteURL: portal.URL, Version: "v0.8.0", Channel: "release", UserName: "alice", Images: []Image{{Data: []byte("image"), Extension: "png", Filename: "Screenshot (1).PNG"}}, Archives: []Archive{{Data: []byte("archive"), Extension: "zip", Filename: "logs [1].zip"}}})
-	if err != nil || result.IssueID != 42 {
+		w.WriteHeader(http.StatusCreated)
+		io.WriteString(w, `{"ticket_id":42,"ticket_reference_number":"CS-0042"}`)
+	})
+	client := Client{BaseURL: portal.URL, Token: "test-token"}
+	result, err := client.Submit(context.Background(), Submission{Description: "Test\n```text\nlog", Version: "v0.8.0", Channel: "release", Images: []Image{{Data: []byte("image"), Extension: "png", Filename: "Screenshot (1).PNG"}}, Archives: []Archive{{Data: []byte("archive"), Extension: "zip", Filename: "logs [1].zip"}}})
+	if err != nil || !result.Success || result.TicketID != 42 || result.TicketReference != "CS-0042" {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
 }
 
-func TestClientUploadFailurePreventsIssueCreation(t *testing.T) {
+func TestClientRejectsMissingReceipt(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"message":"no receipt"}`)
+	}))
+	defer s.Close()
+	if result, err := (&Client{BaseURL: s.URL}).Submit(context.Background(), Submission{}); err == nil || result.Success {
+		t.Fatal("accepted an unconfirmed ticket")
+	}
+}
+
+func TestClientUploadFailurePreventsTicketCreation(t *testing.T) {
 	for _, body := range []string{`{"url":""}`, `{"url":"javascript:alert(1)"}`, `invalid JSON`} {
 		t.Run(body, func(t *testing.T) {
-			portal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, body) }))
+			portal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == Endpoint {
+					t.Error("created ticket after failed upload")
+				}
+				io.WriteString(w, body)
+			}))
 			defer portal.Close()
-			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("created issue after failed upload") }))
-			defer upstream.Close()
-			_, err := (&Client{BaseURL: upstream.URL}).Submit(context.Background(), Submission{SiteURL: portal.URL, Images: []Image{{Data: []byte("image"), Extension: "png"}}})
+			_, err := (&Client{BaseURL: portal.URL}).Submit(context.Background(), Submission{Images: []Image{{Data: []byte("image"), Extension: "png"}}})
 			var uploadErr *UploadError
 			if !errors.As(err, &uploadErr) || uploadErr.Kind != "image" {
 				t.Fatalf("expected image upload error, got %v", err)
@@ -103,7 +118,7 @@ func TestClientRejectsRedirect(t *testing.T) {
 	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target.URL, 302) }))
 	defer source.Close()
 	for _, images := range [][]Image{nil, {{Data: []byte("image"), Extension: "png"}}} {
-		_, err := (&Client{BaseURL: source.URL, Token: "test-token"}).Submit(context.Background(), Submission{SiteURL: source.URL, Images: images})
+		_, err := (&Client{BaseURL: source.URL, Token: "test-token"}).Submit(context.Background(), Submission{Images: images})
 		if err == nil || redirected {
 			t.Fatalf("err=%v redirected=%v", err, redirected)
 		}
