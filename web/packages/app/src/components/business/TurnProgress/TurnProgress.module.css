@@ -130,6 +130,10 @@
   margin-bottom: 20px;
 }
 
+.historyToggle {
+  margin: 0 0 8px 32px;
+}
+
 .shell button.summaryToggle,
 .shell button.toolToggle {
   display: flex;

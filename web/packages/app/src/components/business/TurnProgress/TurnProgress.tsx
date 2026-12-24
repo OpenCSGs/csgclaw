@@ -201,6 +201,35 @@ export const TurnProgress = memo(function TurnProgress({
   const shell = useRef<HTMLElement>(null);
   const id = useId();
   const groups = useMemo(() => progressGroups(progress.items), [progress.items]);
+  const [history, setHistory] = useState({ id: progress.id, expanded: false });
+  if (history.id !== progress.id) setHistory({ id: progress.id, expanded: false });
+  const historyExpanded = history.id === progress.id && history.expanded;
+  const visibleGroupIndexes = useMemo(() => {
+    const visible = new Set<number>();
+    for (const kind of ["reasoning", "tool"] as const) {
+      for (let index = groups.length - 1; index >= 0; index -= 1) {
+        if (groups[index].kind === kind) {
+          visible.add(index);
+          break;
+        }
+      }
+    }
+    if (!visible.size) {
+      for (let index = groups.length - 1; index >= 0; index -= 1) {
+        if (groups[index].kind === "commentary") {
+          visible.add(index);
+          break;
+        }
+      }
+    }
+    groups.forEach((group, index) => {
+      if (group.kind === "tool" && group.items.some((item) => item.tool && !terminalTool(item.tool.status))) {
+        visible.add(index);
+      }
+    });
+    return visible;
+  }, [groups]);
+  const hiddenGroupCount = groups.length - visibleGroupIndexes.size;
   const toolStatuses = useMemo(
     () => progress.items.flatMap(({ tool }) => (tool ? [progressToolStatus(tool.status, tool.exit_code)] : [])),
     [progress.items],
@@ -281,16 +310,29 @@ export const TurnProgress = memo(function TurnProgress({
           {open ? (
             <div id={id} className={styles.body} role="region" aria-label={t("progressDetails")}>
               <ModelRetryHistory retries={progress.model_retries} current={currentRetry} t={t} />
-              {groups.map((group, index) => (
-                <Group
-                  key={group.id}
-                  group={group}
-                  renderText={renderText}
-                  t={t}
-                  running={running}
-                  streaming={progress.status === "running" && !answer && index === groups.length - 1}
-                />
-              ))}
+              {hiddenGroupCount > 0 ? (
+                <Button
+                  variant="linkColor"
+                  size="sm"
+                  className={styles.historyToggle}
+                  aria-expanded={historyExpanded}
+                  onClick={() => setHistory({ id: progress.id, expanded: !historyExpanded })}
+                >
+                  {historyExpanded ? t("progressShowLatest") : t("progressShowAll", { count: hiddenGroupCount })}
+                </Button>
+              ) : null}
+              {groups.map((group, index) =>
+                historyExpanded || visibleGroupIndexes.has(index) ? (
+                  <Group
+                    key={group.id}
+                    group={group}
+                    renderText={renderText}
+                    t={t}
+                    running={running}
+                    streaming={progress.status === "running" && !answer && index === groups.length - 1}
+                  />
+                ) : null,
+              )}
               {!groups.length && !answer && !hasRetryHistory ? (
                 <p className={styles.waiting}>{t("progressStarting")}</p>
               ) : null}

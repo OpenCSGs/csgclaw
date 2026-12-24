@@ -31,9 +31,10 @@ const progress: Progress = {
 };
 const renderText = (text: string) => <p>{text}</p>;
 describe("TurnProgress", () => {
-  it("shows intermediate text while running and collapses it on completion", () => {
+  it("shows the latest activity while running and collapses the process on completion", async () => {
+    const user = userEvent.setup();
     const { rerender } = render(<TurnProgress progress={progress} t={t} renderText={renderText} />);
-    expect(screen.getByText("正在检查文件")).toBeTruthy();
+    expect(screen.queryByText("正在检查文件")).toBeNull();
     expect(document.querySelector('[data-preserve-scroll="true"]')).toBeNull();
     expect(document.querySelector("[data-scroll-anchor-toggle]")).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("README.md")).toBeVisible();
@@ -41,6 +42,8 @@ describe("TurnProgress", () => {
     expect(screen.queryByText("cat README.md")).not.toBeInTheDocument();
     expect(screen.queryByText("contents")).toBeNull();
     expect(screen.getByText("Detailed reasoning")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /展开全部过程/ }));
+    expect(screen.getByText("正在检查文件")).toBeVisible();
     rerender(
       <TurnProgress
         progress={{ ...progress, revision: 2, status: "succeeded", ended_at: new Date().toISOString() }}
@@ -66,7 +69,42 @@ describe("TurnProgress", () => {
     await userEvent.setup().click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(reasoning).not.toBeInTheDocument();
-    expect(screen.getByText("正在检查文件")).toBeVisible();
+    expect(screen.queryByText("正在检查文件")).toBeNull();
+  });
+
+  it("shows the latest reasoning and command first, while keeping earlier activity expandable in order", async () => {
+    const user = userEvent.setup();
+    const items: Progress["items"] = [
+      { id: "old-reasoning", kind: "reasoning", text: "Earlier reasoning" },
+      {
+        id: "old-command",
+        kind: "tool",
+        tool: { name: "Shell", actions: ["execute"], status: "completed", command: "old command" },
+      },
+      { id: "latest-reasoning", kind: "reasoning", text: "Latest reasoning" },
+      {
+        id: "current-command",
+        kind: "tool",
+        tool: { name: "Shell", actions: ["execute"], status: "running", command: "current command" },
+      },
+    ];
+    render(<TurnProgress progress={{ ...progress, items }} t={t} renderText={renderText} />);
+
+    expect(screen.queryByText("Earlier reasoning")).not.toBeInTheDocument();
+    expect(screen.getByText("Latest reasoning")).toBeVisible();
+    expect(screen.getAllByRole("list", { name: "工具调用" })).toHaveLength(1);
+    const expand = screen.getByRole("button", { name: "展开全部过程（2 条历史）" });
+    expect(expand).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(expand);
+    expect(screen.getByText("Earlier reasoning")).toBeVisible();
+    expect(screen.getByText("Latest reasoning")).toBeVisible();
+    expect(screen.getAllByRole("list", { name: "工具调用" })).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "仅显示最新过程" })).toHaveAttribute("aria-expanded", "true");
+    const body = screen.getByRole("region", { name: "工作过程" });
+    expect(body.textContent?.indexOf("Earlier reasoning")).toBeLessThan(
+      body.textContent?.indexOf("Latest reasoning") ?? -1,
+    );
   });
 
   it("shows the title shimmer on running tools and clears it when the turn is waiting", () => {
@@ -76,7 +114,7 @@ describe("TurnProgress", () => {
     ];
     const { rerender } = render(<TurnProgress progress={{ ...progress, items }} t={t} renderText={renderText} />);
     expect(screen.getByText("运行命令")).toHaveAttribute("data-progress-shimmer");
-    expect(screen.getByText("读取文件")).not.toHaveAttribute("data-progress-shimmer");
+    expect(screen.queryByText("读取文件")).not.toBeInTheDocument();
     expect(screen.getByText("思考过程")).not.toHaveAttribute("data-progress-shimmer");
 
     rerender(<TurnProgress progress={{ ...progress, items, status: "waiting" }} t={t} renderText={renderText} />);
@@ -529,7 +567,7 @@ describe("TurnProgress", () => {
       expect(screen.queryByText("first output")).toBeNull();
     },
   );
-  it("preserves manual collapse during a run and allows reopening after completion", async () => {
+  it("preserves manual process collapse and lets users expand history after completion", async () => {
     const user = userEvent.setup();
     const { rerender } = render(
       <TurnProgress progress={progress} t={t} renderText={renderText} answer={<p>最终答案</p>} />,
@@ -547,11 +585,14 @@ describe("TurnProgress", () => {
     );
     expect(screen.queryByText("正在检查文件")).toBeNull();
     await user.click(screen.getByRole("button", { name: /回复用时/ }));
-    expect(screen.getByText("正在检查文件")).toBeTruthy();
+    expect(screen.queryByText("正在检查文件")).toBeNull();
     expect(screen.getByText("Detailed reasoning")).toBeTruthy();
     expect(screen.getByRole("button", { name: /第 1 步/ })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /展开全部过程/ }));
+    expect(screen.getByText("正在检查文件")).toBeVisible();
   });
-  it("numbers all commands in the turn even when explanations split groups", () => {
+  it("numbers all commands in the turn after expanding history, even when explanations split groups", async () => {
+    const user = userEvent.setup();
     const first: Progress["items"][number] = {
       id: "a",
       kind: "tool",
@@ -566,6 +607,7 @@ describe("TurnProgress", () => {
     const { rerender } = render(
       <TurnProgress progress={{ ...progress, items: [first, explanation, last] }} t={t} renderText={renderText} />,
     );
+    await user.click(screen.getByRole("button", { name: /展开全部过程/ }));
     expect(screen.getByRole("button", { name: /第 1 步：运行命令/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /第 2 步：读取文件/ })).toBeTruthy();
     // The last group's items keep their identity, so its memo must also track the number offset.
@@ -616,6 +658,8 @@ describe("TurnProgress", () => {
     const context = screen.getByRole("button", { name: "Context usage" });
     expect(context.parentElement?.closest("button")).toBeNull();
     await user.click(context);
+    expect(screen.queryByText("正在检查文件")).toBeNull();
+    await user.click(screen.getByRole("button", { name: /展开全部过程/ }));
     expect(screen.getByText("正在检查文件")).toBeVisible();
     await user.click(screen.getByRole("button", { name: /正在处理/ }));
     expect(context).toBeVisible();
@@ -627,7 +671,8 @@ describe("TurnProgress", () => {
     expect(screen.queryByText("正在检查文件")).toBeNull();
     await user.click(screen.getByRole("button", { name: /回复用时/ }));
     rerender(<TurnProgress progress={{ ...completed, revision: 2 }} t={t} renderText={renderText} />);
-    expect(screen.getByText("正在检查文件")).toBeVisible();
+    expect(screen.queryByText("正在检查文件")).toBeNull();
+    expect(screen.getByText("Detailed reasoning")).toBeVisible();
   });
 });
 
