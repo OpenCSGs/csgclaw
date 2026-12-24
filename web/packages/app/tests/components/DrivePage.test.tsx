@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen, within, waitFor } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import {
+  createDriveDirectory,
+  type DriveFile,
   deleteDriveEntry,
   ensureDriveDirectory,
   downloadDriveEntries,
@@ -29,6 +31,7 @@ const drive = { drive_id: "personal-alice", user_id: "alice", mount_point: "/mnt
 afterEach(() => vi.restoreAllMocks());
 
 beforeEach(async () => {
+  vi.clearAllMocks();
   const actual = await vi.importActual<typeof import("@/api/driveFiles")>("@/api/driveFiles");
   vi.mocked(driveFileContentURL).mockImplementation(actual.driveFileContentURL);
   vi.mocked(getDriveUsage).mockResolvedValue({ status: "ready", used_bytes: 0, directory_bytes: {} });
@@ -109,7 +112,7 @@ test("shows real mount status and supports retry without losing the drive page",
 test("refreshes the mount status without resetting the directory view", async () => {
   vi.useFakeTimers();
   vi.mocked(getPersonalDrive).mockResolvedValue({ ...drive, mount_status: "not_mounted" });
-  vi.mocked(listDriveFiles).mockResolvedValue([documentFile]);
+  mockProject([documentFile]);
   const view = render(workspace("/drive"), { wrapper: createQueryWrapper().wrapper });
   try {
     await act(() => vi.advanceTimersByTimeAsync(50));
@@ -126,26 +129,189 @@ test("refreshes the mount status without resetting the directory view", async ()
   }
 });
 
-test("lists project folders in the sidebar and returns to the root through the breadcrumb", async () => {
-  const user = userEvent.setup();
-  const project = { name: "Design", path: "Design", is_dir: true, modified_at: "", mime_type: "inode/directory" };
-  vi.mocked(listDriveFiles).mockImplementation(async (_, path) => (path === "" ? [project] : []));
-  renderDrive();
+function project(name: string): DriveFile {
+  return { name, path: name, is_dir: true, mime_type: "inode/directory" };
+}
+function inProject(entry: DriveFile): DriveFile {
+  return { ...entry, path: "Target/" + entry.name };
+}
+function mockProject(entries: DriveFile[]) {
+  return vi
+    .mocked(listDriveFiles)
+    .mockImplementation(async (_, path) => (path === "" ? [project("Target")] : entries.map(inProject)));
+}
 
+test("starts in the first project and keeps breadcrumb navigation inside it", async () => {
+  const user = userEvent.setup();
+  const folder = { ...project("Assets"), path: "Design/Assets" };
+  vi.mocked(listDriveFiles).mockImplementation(async (_, path) =>
+    path === "" ? [documentFile, project("Design"), project("Notes")] : path === "Design" ? [folder] : [],
+  );
+  renderDrive();
   const sidebar = within(await screen.findByRole("complementary", { name: "All projects" }));
-  const folder = await sidebar.findByRole("button", { name: project.name });
-  expect(sidebar.getAllByRole("button")).toEqual([sidebar.getByRole("button", { name: "New project" }), folder]);
-  await user.click(folder);
-  expect(folder).toHaveAttribute("aria-current", "page");
-  const breadcrumb = within(screen.getByRole("navigation", { name: "Drive location" }));
-  await user.click(breadcrumb.getByRole("button", { name: "All projects" }));
-  expect(within(screen.getByRole("table")).getByRole("button", { name: project.name })).toBeVisible();
+  expect(sidebar.getByRole("button", { name: "Design" })).toHaveAttribute("aria-current", "page");
+  expect(screen.queryByText(documentFile.name)).toBeNull();
+  await user.click(await screen.findByRole("button", { name: "Assets" }));
+  const crumb = within(screen.getByRole("navigation", { name: "Drive location" }));
+  expect(crumb.queryByText("All projects")).toBeNull();
+  await user.click(crumb.getByRole("button", { name: "Design" }));
+  expect(await screen.findByRole("button", { name: "Assets" })).toBeVisible();
+  await user.click(sidebar.getByRole("button", { name: "Notes" }));
+  expect(await screen.findByText("This directory is empty")).toBeVisible();
+});
+
+test("requires a project before uploading and enters it on creation", async () => {
+  const user = userEvent.setup();
+  let projects: DriveFile[] = [];
+  vi.mocked(listDriveFiles).mockImplementation(async (_, path) => (path ? [] : projects));
+  vi.mocked(createDriveDirectory)
+    .mockReset()
+    .mockImplementation(async (_, path) => {
+      projects = [project(path)];
+    });
+  const upload = vi.mocked(uploadDriveFile).mockReset().mockResolvedValue(undefined);
+  const { container } = renderDrive();
+  expect(await screen.findByRole("heading", { name: "Create your first project" })).toBeVisible();
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Upload" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "New folder" })).toBeNull();
+  expect(container.querySelector("input[type=file]")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "New project" }));
+  const dialog = within(screen.getByRole("dialog"));
+  await user.type(dialog.getByRole("textbox"), "New design");
+  await user.click(dialog.getByRole("button", { name: "Create" }));
+  await screen.findByText("This directory is empty");
+  expect(screen.getByRole("button", { name: "New design" })).toHaveAttribute("aria-current", "page");
+  const file = new File(["hi"], "draft.md");
+  await user.upload(container.querySelector<HTMLInputElement>("input[type=file]:not([webkitdirectory])")!, file);
+  expect(upload).toHaveBeenCalledWith(
+    drive.drive_id,
+    "New design/draft.md",
+    file,
+    expect.any(AbortSignal),
+    expect.any(Function),
+    undefined,
+  );
+});
+
+test("targets the chosen project without changing the active folder or its selection", async () => {
+  const user = userEvent.setup();
+  let projects = [project("Design"), project("Other")];
+  vi.mocked(listDriveFiles).mockImplementation(async (_, path) =>
+    !path ? projects : path === "Design/docs" ? [{ ...documentFile, path: "Design/docs/notes.md" }] : [],
+  );
+  const open = vi.mocked(openDriveEntry).mockReset().mockResolvedValue(undefined);
+  const download = vi
+    .mocked(downloadDriveEntries)
+    .mockReset()
+    .mockResolvedValue({ filename: "Other.zip", blob: new Blob(["zip"]) });
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const remove = vi
+    .mocked(deleteDriveEntry)
+    .mockReset()
+    .mockImplementation(async (_, path) => {
+      projects = projects.filter((p) => p.name !== path);
+    });
+  renderDrive(true, "/drive?dir=Design%2Fdocs");
+  const check = await screen.findByRole("checkbox", { name: "Select notes.md" });
+  await user.click(check);
+  const more = screen.getByRole("button", { name: "Project actions for Other" });
+  await user.click(more);
+  expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+    "Open locally",
+    "Download project (ZIP)",
+    "Delete project",
+  ]);
+  await user.click(screen.getByRole("menuitem", { name: "Open locally" }));
+  expect(open).toHaveBeenCalledWith(drive.drive_id, "Other");
+  await user.click(more);
+  await user.click(screen.getByRole("menuitem", { name: "Download project (ZIP)" }));
+  await waitFor(() =>
+    expect(download).toHaveBeenCalledWith(
+      drive.drive_id,
+      "",
+      [{ name: "Other", is_dir: true }],
+      expect.any(AbortSignal),
+      expect.any(Function),
+    ),
+  );
+  await user.keyboard("{Escape}");
+  await user.click(more);
+  await user.click(screen.getByRole("menuitem", { name: "Delete project" }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText("Other")).toBeVisible();
+  await user.click(dialog.getByRole("button", { name: "Cancel" }));
+  expect(remove).not.toHaveBeenCalled();
+  await user.click(more);
+  await user.click(screen.getByRole("menuitem", { name: "Delete project" }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(more).not.toBeInTheDocument());
+  expect(remove).toHaveBeenCalledWith(drive.drive_id, "Other", true);
+  expect(check).toBeChecked();
+});
+
+test("selects another project after deletion and returns to creation after the last project", async () => {
+  const user = userEvent.setup();
+  let projects = [project("First"), project("Second")];
+  vi.mocked(listDriveFiles).mockImplementation(async (_, path) => (path ? [] : projects));
+  vi.mocked(deleteDriveEntry)
+    .mockReset()
+    .mockImplementation(async (_, path) => {
+      projects = projects.filter((p) => p.name !== path);
+    });
+  renderDrive(false, "/drive?dir=First%2Fnested");
+  for (const name of ["First", "Second"]) {
+    const sidebar = within(await screen.findByRole("complementary", { name: "All projects" }));
+    expect(sidebar.getByRole("button", { name })).toHaveAttribute("aria-current", "page");
+    await user.click(screen.getByRole("button", { name: "Project actions for " + name }));
+    expect(screen.getByRole("menuitem", { name: "Open locally" })).toHaveAttribute("aria-disabled", "true");
+    await user.click(screen.getByRole("menuitem", { name: "Delete project" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(sidebar.queryByRole("button", { name })).not.toBeInTheDocument());
+  }
+  expect(await screen.findByText("Create your first project")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Upload" })).toBeNull();
+});
+
+test("keeps the active project across refreshes and closes a stale folder dialog when the project disappears", async () => {
+  const user = userEvent.setup();
+  let projects = [project("First")];
+  vi.mocked(listDriveFiles).mockImplementation(async (_, path) => (path ? [] : projects));
+  renderDrive();
+  await screen.findByText("This directory is empty");
+  projects = [project("Earlier"), ...projects];
+  fireEvent(window, new Event("focus"));
+  await screen.findByRole("button", { name: "Earlier" });
+  expect(screen.getByRole("button", { name: "First" })).toHaveAttribute("aria-current", "page");
+  await user.click(screen.getByRole("button", { name: "New folder" }));
+  await user.type(screen.getByRole("textbox"), "Draft");
+  projects = [project("Earlier")];
+  fireEvent(window, new Event("focus"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getByRole("button", { name: "Earlier" })).toHaveAttribute("aria-current", "page");
+  expect(createDriveDirectory).not.toHaveBeenCalled();
+});
+
+test("keeps existing root files accessible through search without enabling root uploads", async () => {
+  const user = userEvent.setup();
+  vi.mocked(listDriveFiles).mockResolvedValue([documentFile]);
+  vi.mocked(searchDriveFiles).mockResolvedValue({ status: "ready", entries: [documentFile] });
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("# Notes"));
+  renderDrive(false, "/drive?dir=deleted");
+  await screen.findByText("Create your first project");
+  expect(screen.queryByRole("table")).toBeNull();
+  await user.type(screen.getByRole("searchbox"), "notes");
+  await user.click(await screen.findByRole("button", { name: documentFile.name }));
+  expect(await screen.findByRole("dialog", { name: documentFile.name })).toBeVisible();
+  await user.keyboard("{Escape}");
+  await user.clear(screen.getByRole("searchbox"));
+  expect(screen.queryByRole("button", { name: "Upload" })).toBeNull();
 });
 
 test("keeps folders without a modification time last in either sort direction", async () => {
   const user = userEvent.setup();
   const folder = { is_dir: true, mime_type: "inode/directory" };
-  vi.mocked(listDriveFiles).mockResolvedValue([
+  mockProject([
     { ...folder, name: "Awaiting scan", path: "Awaiting scan" },
     { ...folder, name: "October", path: "October", modified_at: "2026-10-01T08:00:00Z" },
     { ...folder, name: "November", path: "November", modified_at: "2026-11-01T08:00:00Z" },
@@ -168,7 +334,7 @@ test("keeps folders without a modification time last in either sort direction", 
 
 test("displays and sorts remote directory sizes without a mount", async () => {
   const user = userEvent.setup();
-  vi.mocked(listDriveFiles).mockResolvedValue(
+  mockProject(
     ["A", "B", "Empty", "Local"].map((name) => ({
       name,
       path: name,
@@ -198,7 +364,7 @@ test("finds files across projects and reveals the selected file in its own folde
   const folder = { name: "First", path: "First", is_dir: true, modified_at: "", mime_type: "" };
   const file = { ...folder, name: "Readme.md", path: "Other/docs/Readme.md", is_dir: false, size_bytes: 1 };
   vi.mocked(listDriveFiles).mockImplementation(async (_, path) =>
-    path === "" ? [folder] : path === "Other/docs" ? [file] : [],
+    path === "" ? [folder, project("Other")] : path === "Other/docs" ? [file] : [],
   );
   vi.mocked(searchDriveFiles).mockResolvedValue({
     status: "ready",
@@ -229,7 +395,7 @@ test("finds files across projects and reveals the selected file in its own folde
 });
 
 test("shows file sizes, folder sizes, used space and quota in binary units", async () => {
-  vi.mocked(listDriveFiles).mockResolvedValue([
+  mockProject([
     { path: "Reports", name: "Reports", is_dir: true, modified_at: "", mime_type: "inode/directory" },
     {
       path: "notes.txt",
@@ -317,7 +483,7 @@ function reconnect() {
 test("keeps files selected after a transient reconnect failure and retries only until recovery", async () => {
   vi.useFakeTimers();
   const personal = vi.mocked(getPersonalDrive).mockClear();
-  const list = vi.mocked(listDriveFiles).mockClear().mockResolvedValue([documentFile]);
+  const list = mockProject([documentFile]).mockClear();
   const view = renderDrive();
   try {
     await act(() => vi.advanceTimersByTimeAsync(50));
@@ -351,7 +517,7 @@ test("keeps a failed initial Drive request visible during the next attempt", asy
     .mockClear()
     .mockRejectedValueOnce(new TypeError("offline"))
     .mockReturnValueOnce(pending.then(() => drive));
-  vi.mocked(listDriveFiles).mockResolvedValue([documentFile]);
+  mockProject([documentFile]);
   renderDrive();
   const alert = await screen.findByRole("alert");
   reconnect();
@@ -364,7 +530,7 @@ test("keeps a failed initial Drive request visible during the next attempt", asy
 
 test.each([401, 403])("hides cached files after a %i response from the personal Drive endpoint", async (status) => {
   const personal = vi.mocked(getPersonalDrive).mockClear();
-  vi.mocked(listDriveFiles).mockResolvedValue([documentFile]);
+  mockProject([documentFile]);
   renderDrive();
   await screen.findByText(documentFile.name);
   personal.mockRejectedValueOnce({ status, code: "drive_access_denied" }).mockRejectedValueOnce({ status: 502 });
@@ -380,7 +546,7 @@ test.each([401, 403])("hides cached files after a %i response from the personal 
 });
 
 test("shows intermittent directory errors below the table and preserves the same rows", async () => {
-  const list = vi.mocked(listDriveFiles).mockResolvedValue([documentFile]);
+  const list = mockProject([documentFile]);
   renderDrive();
   const file = await screen.findByText(documentFile.name);
   const table = screen.getByRole("table");
@@ -398,7 +564,7 @@ test("shows intermittent directory errors below the table and preserves the same
 
 test("keeps the last scan failure visible until capacity and search results recover", async () => {
   vi.useFakeTimers();
-  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  mockProject([]);
   const usage = vi.mocked(getDriveUsage).mockResolvedValue({ status: "unavailable", directory_bytes: null });
   const search = vi.mocked(searchDriveFiles).mockResolvedValue({ status: "unavailable", entries: [] });
   const view = renderDrive();
@@ -443,8 +609,11 @@ test("keeps the error and unavailable capacity in place while polling, then show
     expect(screen.getByText("Used Unavailable / Unavailable")).toBeVisible();
 
     const { pending, resume } = pauseRefresh();
-    list.mockReturnValueOnce(pending.then(() => [documentFile]));
-    usage.mockReturnValueOnce(
+    list.mockImplementation(async (_, path) => {
+      await pending;
+      return path ? [inProject(documentFile)] : [project("Target")];
+    });
+    usage.mockReturnValue(
       pending.then(() => ({ status: "ready", used_bytes: 24, quota_bytes: 0, directory_bytes: {} })),
     );
     await act(() => vi.advanceTimersByTimeAsync(3_000));
@@ -467,7 +636,7 @@ test("keeps the error and unavailable capacity in place while polling, then show
 });
 
 test("keeps search errors visible until a focus refresh finishes", async () => {
-  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  mockProject([]);
   const search = vi.mocked(searchDriveFiles).mockRejectedValue(new Error("offline"));
   renderDrive();
   fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "note" } });
@@ -488,7 +657,7 @@ test("keeps search errors visible until a focus refresh finishes", async () => {
 test("refreshes the current search results page when usage updates", async () => {
   const user = userEvent.setup();
   let name = "page-two.md";
-  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  mockProject([]);
   vi.mocked(searchDriveFiles).mockImplementation(async (_, __, cursor) =>
     cursor
       ? { status: "ready", entries: [{ path: name, is_dir: false }] }
@@ -521,7 +690,7 @@ test("previews a file in place, keeps the preview during directory refresh, and 
   const user = userEvent.setup();
   const name = "notes + 进度#.md";
   const content = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("# Meeting notes"));
-  vi.mocked(listDriveFiles).mockResolvedValue([
+  mockProject([
     {
       name,
       path: name,
@@ -540,7 +709,7 @@ test("previews a file in place, keeps the preview during directory refresh, and 
   expect(await drawer.findByRole("heading", { name: "Meeting notes" })).toBeVisible();
   expect(drawer.getByRole("link", { name: "download" })).toHaveAttribute(
     "href",
-    driveFileContentURL(drive.drive_id, name),
+    driveFileContentURL(drive.drive_id, "Target/" + name),
   );
   const list = vi.mocked(listDriveFiles).mockClear();
   fireEvent(window, new Event("focus"));
@@ -555,13 +724,13 @@ test("previews a file in place, keeps the preview during directory refresh, and 
   const menu = within(screen.getByRole("menu"));
   fireEvent.keyDown(menu.getByRole("menuitem", { name: "Open locally" }), { key: "ArrowRight" });
   await user.click(await screen.findByRole("menuitem", { name: "Open containing folder" }));
-  expect(openDriveEntry).toHaveBeenCalledWith(drive.drive_id, name);
+  expect(openDriveEntry).toHaveBeenCalledWith(drive.drive_id, "Target/" + name);
 });
 
 test("uses the Workspace browser for HTML files and retries failed previews", async () => {
   const user = userEvent.setup();
   const file = { ...documentFile, name: "page.html", path: "page.html", mime_type: "text/html" };
-  vi.mocked(listDriveFiles).mockResolvedValue([file]);
+  mockProject([file]);
   const content = vi
     .spyOn(globalThis, "fetch")
     .mockResolvedValueOnce(new Response(null, { status: 404 }))
@@ -583,7 +752,7 @@ test.each(["source", "video"])(
   async (kind) => {
     const user = userEvent.setup();
     const file = { ...documentFile, name: "sample.ts", path: "sample.ts", mime_type: "video/MP2T" };
-    vi.mocked(listDriveFiles).mockResolvedValue([file]);
+    mockProject([file]);
     const content = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation(
@@ -595,7 +764,7 @@ test.each(["source", "video"])(
     renderDrive(false);
     await user.click(await screen.findByRole("button", { name: file.name }));
     const drawer = await screen.findByRole("dialog", { name: file.name });
-    const url = driveFileContentURL(drive.drive_id, file.path);
+    const url = driveFileContentURL(drive.drive_id, inProject(file).path);
     if (kind === "source") {
       await waitFor(() =>
         expect(drawer.querySelector('[data-language="typescript"]')).toHaveTextContent(
@@ -661,7 +830,7 @@ test("uploads a selected file to the current directory", async () => {
 
 test.each(["Overwrite", "Keep both", "Skip"])("resolves a single upload conflict with %s", async (choice) => {
   const user = userEvent.setup();
-  vi.mocked(listDriveFiles).mockResolvedValue([documentFile]);
+  mockProject([documentFile]);
   const upload = vi
     .mocked(uploadDriveFile)
     .mockReset()
@@ -680,7 +849,7 @@ test.each(["Overwrite", "Keep both", "Skip"])("resolves a single upload conflict
   expect(panel.queryByRole("alert")).toBeNull();
   expect(upload).toHaveBeenCalledTimes(choice === "Skip" ? 1 : 2);
   if (choice !== "Skip") {
-    expect(upload.mock.calls[1][1]).toBe(file.name);
+    expect(upload.mock.calls[1][1]).toBe("Target/" + file.name);
     expect(upload.mock.calls[1][5]).toBe(choice === "Overwrite" ? "overwrite" : "rename");
     expect(panel.getByText(choice === "Overwrite" ? file.name : "notes (2).md")).toBeVisible();
   }
@@ -688,13 +857,13 @@ test.each(["Overwrite", "Keep both", "Skip"])("resolves a single upload conflict
 
 test("offers only auto-rename and skip when a folder has the same name", async () => {
   const user = userEvent.setup();
-  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  mockProject([]);
   vi.mocked(uploadDriveFile).mockReset().mockRejectedValueOnce({ code: "drive_upload_folder_exists" });
   const { container } = renderDrive();
   await screen.findByText("This directory is empty");
   const input = container.querySelector<HTMLInputElement>('input[type="file"]:not([webkitdirectory])')!;
   await user.upload(input, new File(["new"], "reports"));
-  expect(await screen.findByRole("alert")).toHaveTextContent("“reports” is a folder");
+  expect(await screen.findByRole("alert")).toHaveTextContent("“Target/reports” is a folder");
   expect(screen.queryByRole("button", { name: "Overwrite" })).toBeNull();
   expect(screen.getByRole("button", { name: "Keep both" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Skip" })).toBeVisible();
@@ -702,7 +871,7 @@ test("offers only auto-rename and skip when a folder has the same name", async (
 
 test("resolves concurrent conflicts in one folder individually without resending other files", async () => {
   const user = userEvent.setup();
-  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  mockProject([]);
   const upload = vi
     .mocked(uploadDriveFile)
     .mockReset()
@@ -730,14 +899,14 @@ test("resolves concurrent conflicts in one folder individually without resending
   expect(screen.getAllByRole("progressbar")).toHaveLength(1);
   expect(screen.getByRole("progressbar", { name: "folder" })).toHaveAttribute("aria-valuenow", "100");
   expect(upload.mock.calls.slice(4).map((call) => [call[1], call[5]])).toEqual([
-    ["folder/sub/first.txt", "overwrite"],
-    ["folder/sub/second.txt", "rename"],
+    ["Target/folder/sub/first.txt", "overwrite"],
+    ["Target/folder/sub/second.txt", "rename"],
   ]);
 });
 
 test("uploads up to ten files across batches and fills a free slot without waiting for earlier files", async () => {
   const user = userEvent.setup();
-  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  mockProject([]);
   const finish: (() => void)[] = [];
   const upload = vi
     .mocked(uploadDriveFile)
@@ -754,7 +923,7 @@ test("uploads up to ten files across batches and fills a free slot without waiti
   await user.click(screen.getByRole("link", { name: "Agents" }));
   await act(async () => finish[8]());
   expect(upload).toHaveBeenCalledTimes(11);
-  expect(upload.mock.calls[10][1]).toBe("10.txt");
+  expect(upload.mock.calls[10][1]).toBe("Target/10.txt");
   await act(async () => finish[2]());
   expect(upload).toHaveBeenCalledTimes(12);
   await act(async () => finish.forEach((resolve) => resolve()));
@@ -766,9 +935,7 @@ test("uploads up to ten files across batches and fills a free slot without waiti
 
 test("retries failed and unstarted files from a parallel folder upload in its original directory", async () => {
   const user = userEvent.setup();
-  vi.mocked(listDriveFiles).mockResolvedValue([
-    { name: "Project", path: "Project", is_dir: true, modified_at: "", mime_type: "" },
-  ]);
+  vi.mocked(listDriveFiles).mockResolvedValue([project("Project"), project("Other")]);
   const upload = vi
     .mocked(uploadDriveFile)
     .mockReset()
@@ -791,9 +958,8 @@ test("retries failed and unstarted files from a parallel folder upload in its or
   expect(screen.getAllByRole("progressbar")).toHaveLength(1);
   expect(screen.getByRole("progressbar", { name: "folder" })).toHaveAttribute("aria-valuenow", "58");
   expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
-  await user.click(
-    within(screen.getByRole("navigation", { name: "Drive location" })).getByRole("button", { name: "All projects" }),
-  );
+  await user.click(nav.getByRole("button", { name: "Other" }));
+
   await openTransfers(user);
   await user.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Project/folder/c");
@@ -809,10 +975,10 @@ test("retries failed and unstarted files from a parallel folder upload in its or
 
 test("cancels the current folder including its remaining files and continues other uploads", async () => {
   const user = userEvent.setup();
-  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  mockProject([]);
   const upload = vi.mocked(uploadDriveFile).mockReset().mockResolvedValue(undefined);
   upload.mockImplementation((_drive, path, _file, signal, progress) => {
-    if (path === "keep.md") return Promise.resolve();
+    if (path === "Target/keep.md") return Promise.resolve();
     progress(1);
     return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
   });
@@ -835,8 +1001,8 @@ test("cancels the current folder including its remaining files and continues oth
   await user.click(screen.getByRole("button", { name: "Cancel transfer of Design" }));
   expect(upload.mock.calls.slice(0, 10).every(([, , , signal]) => signal.aborted)).toBe(true);
   expect(upload.mock.calls.map(([, path]) => path)).toEqual([
-    ...files.slice(0, 10).map((f) => f.webkitRelativePath),
-    "keep.md",
+    ...files.slice(0, 10).map((f) => "Target/" + f.webkitRelativePath),
+    "Target/keep.md",
   ]);
   expect(await screen.findByText("Upload 3")).toBeVisible();
   expect(screen.getAllByText("Canceled")).toHaveLength(2);
@@ -873,7 +1039,7 @@ test("continues both queues outside Drive and keeps completed transfers removabl
   const user = userEvent.setup();
   const directory = "Project & docs";
   const file = { ...documentFile, path: directory + "/notes.md" };
-  vi.mocked(listDriveFiles).mockImplementation(async (_, path) => (path === directory ? [file] : []));
+  vi.mocked(listDriveFiles).mockImplementation(async (_, path) => (path === directory ? [file] : [project(directory)]));
   let finishUpload!: () => void;
   let finishDownload!: () => void;
   const upload = vi
@@ -934,7 +1100,7 @@ test("continues both queues outside Drive and keeps completed transfers removabl
 
 test("closing downloads outside Drive cancels active and queued downloads and keeps uploads", async () => {
   const user = userEvent.setup();
-  vi.mocked(listDriveFiles).mockResolvedValue([documentFile, projectFolder]);
+  mockProject([documentFile, projectFolder]);
   const upload = vi
     .mocked(uploadDriveFile)
     .mockReset()
@@ -973,7 +1139,7 @@ test("closing downloads outside Drive cancels active and queued downloads and ke
 
 test("cancels a queued download outside Drive and clears active work when the account changes", async () => {
   const user = userEvent.setup();
-  vi.mocked(listDriveFiles).mockResolvedValue([documentFile, projectFolder]);
+  mockProject([documentFile, projectFolder]);
   const download = vi
     .mocked(downloadDriveEntries)
     .mockReset()
@@ -996,7 +1162,7 @@ test("cancels a queued download outside Drive and clears active work when the ac
 
 test("keeps a preview download accessible inside the drawer and after navigation", async () => {
   const user = userEvent.setup();
-  vi.mocked(listDriveFiles).mockResolvedValue([documentFile]);
+  mockProject([documentFile]);
   vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("# Notes"));
   const download = vi
     .mocked(downloadDriveEntries)
@@ -1021,21 +1187,21 @@ test("keeps a preview download accessible inside the drawer and after navigation
 test("reconciles the delete dialog with refreshed names and types before confirmation and between requests", async () => {
   const user = userEvent.setup();
   const other = { ...documentFile, name: "other.txt", path: "other.txt" };
-  const list = vi.mocked(listDriveFiles).mockResolvedValue([projectFolder, documentFile, other]);
+  mockProject([projectFolder, documentFile, other]);
   const first = pauseRefresh();
   const remove = vi.mocked(deleteDriveEntry).mockReset().mockReturnValueOnce(first.pending);
   renderDrive(false);
   await user.click(await screen.findByRole("checkbox", { name: "Select all" }));
   await user.click(screen.getByRole("button", { name: "Delete" }));
   const dialog = within(screen.getByRole("dialog"));
-  list.mockResolvedValue([{ ...projectFolder, is_dir: false }, documentFile, other]);
+  mockProject([{ ...projectFolder, is_dir: false }, documentFile, other]);
   fireEvent(window, new Event("focus"));
-  await waitFor(() => expect(dialog.queryByText("Project")).toBeNull());
+  await waitFor(() => expect(dialog.queryByText("Target/Project")).toBeNull());
   await user.click(dialog.getByRole("button", { name: "Delete" }));
-  expect(remove.mock.calls).toEqual([[drive.drive_id, documentFile.path, false]]);
-  list.mockResolvedValue([documentFile]);
+  expect(remove.mock.calls).toEqual([[drive.drive_id, inProject(documentFile).path, false]]);
+  mockProject([documentFile]);
   fireEvent(window, new Event("focus"));
-  await waitFor(() => expect(dialog.queryByText("other.txt")).toBeNull());
+  await waitFor(() => expect(dialog.queryByText("Target/other.txt")).toBeNull());
   await act(async () => first.resume());
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(remove).toHaveBeenCalledTimes(1);
@@ -1043,13 +1209,13 @@ test("reconciles the delete dialog with refreshed names and types before confirm
 
 test("closes delete confirmation when all targets disappear", async () => {
   const user = userEvent.setup();
-  const list = vi.mocked(listDriveFiles).mockResolvedValue([documentFile]);
+  mockProject([documentFile]);
   const remove = vi.mocked(deleteDriveEntry).mockReset();
   renderDrive(false);
   await user.click(await screen.findByRole("checkbox", { name: "Select notes.md" }));
   await user.click(screen.getByRole("button", { name: "Delete" }));
   expect(screen.getByRole("dialog")).toBeVisible();
-  list.mockResolvedValue([]);
+  mockProject([]);
   fireEvent(window, new Event("focus"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(remove).not.toHaveBeenCalled();
@@ -1114,7 +1280,9 @@ test("tracks a direct download for the file row independently of the checked ite
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
     clicked.push(this.download);
   });
-  vi.mocked(listDriveFiles).mockImplementation(async (_, path) => (path === "Design" ? [file, folder] : []));
+  vi.mocked(listDriveFiles).mockImplementation(async (_, path) =>
+    path === "Design" ? [file, folder] : [project("Design")],
+  );
   renderDrive(false, "/drive?dir=Design");
 
   await user.click(await screen.findByRole("checkbox", { name: "Select Project" }));
@@ -1138,7 +1306,7 @@ test("tracks a direct download for the file row independently of the checked ite
 
 test("downloads a folder as one ZIP and retries just the failed item in a mixed selection", async () => {
   const user = userEvent.setup();
-  vi.mocked(listDriveFiles).mockResolvedValue([documentFile, projectFolder]);
+  mockProject([documentFile, projectFolder]);
   const download = vi
     .mocked(downloadDriveEntries)
     .mockReset()
@@ -1175,7 +1343,7 @@ test("downloads a folder as one ZIP and retries just the failed item in a mixed 
 
 test("keeps the file list and transfers interactive during a desktop save", async () => {
   const user = userEvent.setup();
-  vi.mocked(listDriveFiles).mockResolvedValue([documentFile, projectFolder]);
+  mockProject([documentFile, projectFolder]);
   vi.mocked(downloadDriveEntries)
     .mockReset()
     .mockResolvedValueOnce({ filename: "Project.zip", blob: new Blob(["archive"]) })
@@ -1212,7 +1380,7 @@ test("keeps the file list and transfers interactive during a desktop save", asyn
 
 test("closing downloads stops a desktop save, clears failed items and allows an immediate restart", async () => {
   const user = userEvent.setup();
-  vi.mocked(listDriveFiles).mockResolvedValue([documentFile, projectFolder]);
+  mockProject([documentFile, projectFolder]);
   vi.mocked(downloadDriveEntries)
     .mockReset()
     .mockRejectedValueOnce({ code: "drive_file_transfer_failed" })
@@ -1237,7 +1405,7 @@ test("closing downloads stops a desktop save, clears failed items and allows an 
 
 test("keeps progress while collapsed and never saves a canceled download, even if its response arrives late", async () => {
   const user = userEvent.setup();
-  vi.mocked(listDriveFiles).mockResolvedValue([documentFile, projectFolder]);
+  mockProject([documentFile, projectFolder]);
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   let finish!: () => void;
   const download = vi
@@ -1275,7 +1443,7 @@ test("keeps progress while collapsed and never saves a canceled download, even i
 test("requests the checked type and requires reselection if it changes during download", async () => {
   const user = userEvent.setup();
   let entry = documentFile;
-  vi.mocked(listDriveFiles).mockImplementation(async () => [entry]);
+  vi.mocked(listDriveFiles).mockImplementation(async (_, path) => (path ? [inProject(entry)] : [project("Target")]));
   const download = vi.mocked(downloadDriveEntries).mockReset().mockRejectedValue({
     code: "drive_download_type_changed",
     filePath: documentFile.name,
@@ -1288,7 +1456,7 @@ test("requests the checked type and requires reselection if it changes during do
   await user.click(screen.getByRole("button", { name: "Download" }));
   expect(download).toHaveBeenCalledWith(
     drive.drive_id,
-    "",
+    "Target",
     [{ name: documentFile.name, is_dir: false }],
     expect.any(AbortSignal),
     expect.any(Function),
@@ -1296,13 +1464,13 @@ test("requests the checked type and requires reselection if it changes during do
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("“notes.md” changed type. Select it again.");
   expect(within(alert).queryByRole("button")).toBeNull();
-  expect(listDriveFiles).toHaveBeenCalledWith(drive.drive_id, "", expect.any(AbortSignal));
+  expect(listDriveFiles).toHaveBeenCalledWith(drive.drive_id, "Target", expect.any(AbortSignal));
   expect(screen.queryByRole("button", { name: "Download" })).not.toBeInTheDocument();
   await user.click(await screen.findByRole("checkbox", { name: "Select notes.md" }));
   await user.click(screen.getByRole("button", { name: "Download" }));
   expect(download).toHaveBeenLastCalledWith(
     drive.drive_id,
-    "",
+    "Target",
     [{ name: documentFile.name, is_dir: true }],
     expect.any(AbortSignal),
     expect.any(Function),
@@ -1311,7 +1479,7 @@ test("requests the checked type and requires reselection if it changes during do
 
 test("keeps an active upload when hidden and offers a copy for a later version", async () => {
   const user = userEvent.setup();
-  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  mockProject([]);
   const upload = vi
     .mocked(uploadDriveFile)
     .mockReset()
@@ -1326,18 +1494,18 @@ test("keeps an active upload when hidden and offers a copy for a later version",
   expect(await screen.findByRole("alert")).toHaveTextContent("proposal.pdf");
   expect(upload).toHaveBeenCalledTimes(1);
   await user.click(screen.getByRole("button", { name: "Upload a copy" }));
-  expect(upload.mock.calls[1][1]).toBe("proposal (1).pdf");
+  expect(upload.mock.calls[1][1]).toBe("Target/proposal (1).pdf");
   expect(upload.mock.calls[1][2].size).toBe(11);
 });
 test("groups file conflicts without overwriting folders or blocking later files", async () => {
   const user = userEvent.setup();
-  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  mockProject([]);
   const upload = vi
     .mocked(uploadDriveFile)
     .mockReset()
     .mockImplementation(async (_, path, _f, _s, _p, action) => {
       if (path.endsWith("/2")) throw { code: "drive_upload_folder_exists" };
-      if (!action && ["d/0", "d/1"].includes(path)) throw { code: "drive_file_exists" };
+      if (!action && ["Target/d/0", "Target/d/1"].includes(path)) throw { code: "drive_file_exists" };
     });
   const { container } = renderDrive(false);
   await screen.findByText("This directory is empty");
@@ -1353,12 +1521,12 @@ test("groups file conflicts without overwriting folders or blocking later files"
   expect(upload).toHaveBeenCalledTimes(12);
   await user.click(screen.getByRole("button", { name: "Overwrite" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("d/2");
-  expect(upload.mock.calls.slice(12).map((c) => c[1])).toEqual(["d/0", "d/1"]);
+  expect(upload.mock.calls.slice(12).map((c) => c[1])).toEqual(["Target/d/0", "Target/d/1"]);
   expect(screen.queryByRole("button", { name: "Overwrite" })).toBeNull();
 });
 test("retries only failed uploads and leaves conflicts pending", async () => {
   const user = userEvent.setup();
-  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  mockProject([]);
   const upload = vi
     .mocked(uploadDriveFile)
     .mockReset()
@@ -1372,7 +1540,7 @@ test("retries only failed uploads and leaves conflicts pending", async () => {
     ["a", "b", "c"].map((n) => new File(["x"], n)),
   );
   await user.click(await screen.findByRole("button", { name: "Retry failed (1)" }));
-  expect(upload.mock.calls.map((c) => c[1])).toEqual(["a", "b", "c", "a"]);
+  expect(upload.mock.calls.map((c) => c[1])).toEqual(["Target/a", "Target/b", "Target/c", "Target/a"]);
   expect(screen.getByText("Action needed")).toBeVisible();
 });
 
@@ -1388,7 +1556,7 @@ describe("Drive display options", () => {
 
   test("offers only display options during search and keeps the directory sort", async () => {
     const user = userEvent.setup();
-    vi.mocked(listDriveFiles).mockResolvedValue([documentFile]);
+    mockProject([documentFile]);
     vi.mocked(searchDriveFiles).mockResolvedValue({ status: "ready", entries: [] });
     renderDrive(false);
     await user.click(await screen.findByRole("button", { name: "Name" }));
@@ -1410,8 +1578,8 @@ describe("Drive display options", () => {
     const user = userEvent.setup();
     const listing = pauseRefresh();
     const file = { ...hiddenFile, path: "Target/" + hiddenFile.name };
-    const list = vi.mocked(listDriveFiles).mockImplementation(async (_, dir) => {
-      if (!dir) return [];
+    vi.mocked(listDriveFiles).mockImplementation(async (_, dir) => {
+      if (!dir) return [project("Target")];
       if (state === "failed") throw new Error("offline");
       await listing.pending;
       return [file];
@@ -1432,7 +1600,7 @@ describe("Drive display options", () => {
     expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
     await toggle(user);
     if (state === "failed") {
-      list.mockResolvedValue([file]);
+      mockProject([file]);
       fireEvent(window, new Event("focus"));
     } else await act(async () => listing.resume());
     expect(await screen.findByRole("checkbox", { name: "Select " + file.name })).not.toBeChecked();
@@ -1440,7 +1608,9 @@ describe("Drive display options", () => {
 
   test("applies visibility to projects, select all and search including hidden ancestors", async () => {
     const user = userEvent.setup();
-    vi.mocked(listDriveFiles).mockResolvedValue([documentFile, hiddenFile, hiddenFolder]);
+    vi.mocked(listDriveFiles).mockImplementation(async (_, dir) =>
+      dir ? [documentFile, hiddenFile, hiddenFolder].map(inProject) : [project("Target"), hiddenFolder],
+    );
     const search = vi.mocked(searchDriveFiles).mockResolvedValue({
       status: "ready",
       entries: [
@@ -1481,7 +1651,7 @@ describe("Drive display options", () => {
     expect(screen.getByRole("checkbox", { name: "Select notes.md" })).not.toBeChecked();
   });
   test("toggles hidden items using the platform shortcut outside text inputs", async () => {
-    vi.mocked(listDriveFiles).mockResolvedValue([hiddenFile]);
+    mockProject([hiddenFile]);
     renderDrive(false);
     const search = await screen.findByRole("searchbox");
     const shortcut = navigator.platform.startsWith("Mac")
@@ -1502,16 +1672,16 @@ describe("Drive display options", () => {
     expect(screen.getByText(documentFile.name)).toBeVisible();
     view.unmount();
     const second = renderDrive(false);
-    expect(await screen.findByRole("checkbox", { name: "Select .config" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: ".config" })).toBeVisible();
     second.rerender(workspace("/drive", "bob"));
     expect(await screen.findByText("This folder contains only hidden items.")).toBeVisible();
-    expect(screen.queryByRole("checkbox", { name: "Select .config" })).toBeNull();
+    expect(screen.queryByRole("button", { name: ".config" })).toBeNull();
   });
 });
 test("removes missing and replaced selections after a successful refresh and keeps unaffected entries", async () => {
   const user = userEvent.setup();
   const other = { ...documentFile, name: "other.txt", path: "other.txt" };
-  const list = vi.mocked(listDriveFiles).mockResolvedValue([documentFile, projectFolder, other]);
+  const list = mockProject([documentFile, projectFolder, other]);
   renderDrive(false);
   await user.click(await screen.findByRole("checkbox", { name: "Select all" }));
   expect(screen.getByText("3 selected")).toBeVisible();
@@ -1519,7 +1689,7 @@ test("removes missing and replaced selections after a successful refresh and kee
   fireEvent(window, new Event("focus"));
   await screen.findByRole("alert");
   expect(screen.getByText("3 selected")).toBeVisible();
-  list.mockResolvedValue([{ ...documentFile, is_dir: true }, other]);
+  mockProject([{ ...documentFile, is_dir: true }, other]);
   fireEvent(window, new Event("focus"));
   expect(await screen.findByText("1 selected")).toBeVisible();
   expect(screen.queryByText("Project")).toBeNull();
@@ -1527,7 +1697,7 @@ test("removes missing and replaced selections after a successful refresh and kee
   expect(screen.getByRole("checkbox", { name: "Select other.txt" })).toBeChecked();
 });
 test("maintains the bottom of a scrolled list when a refresh warning reduces its height", async () => {
-  const list = vi.mocked(listDriveFiles).mockResolvedValue([documentFile]);
+  const list = mockProject([documentFile]);
   renderDrive(false);
   await screen.findByRole("checkbox", { name: "Select notes.md" });
   const viewport = screen.getByRole("table").parentElement!;
@@ -1541,7 +1711,7 @@ test("maintains the bottom of a scrolled list when a refresh warning reduces its
   fireEvent(window, new Event("focus"));
   await screen.findByRole("alert");
   expect(viewport.scrollTop).toBeGreaterThanOrEqual(500);
-  list.mockResolvedValue([documentFile]);
+  mockProject([documentFile]);
   fireEvent(window, new Event("focus"));
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   viewport.scrollTop = 65;
@@ -1555,7 +1725,7 @@ test("opens chat from the projects toolbar outside the file actions", async () =
   const user = userEvent.setup();
   const onOpenChange = vi.fn();
   vi.mocked(getPersonalDrive).mockResolvedValue(drive);
-  vi.mocked(listDriveFiles).mockResolvedValue([documentFile]);
+  mockProject([documentFile]);
   render(workspace("/drive", drive.user_id, onOpenChange), { wrapper: createQueryWrapper().wrapper });
   const sidebar = within(await screen.findByRole("complementary", { name: "All projects" }));
   await user.click(sidebar.getByRole("button", { name: "Open floating chat" }));
@@ -1565,7 +1735,7 @@ test("opens chat from the projects toolbar outside the file actions", async () =
 });
 test("opens the empty transfer list and dismisses it by Escape, outside click and the trigger", async () => {
   const user = userEvent.setup();
-  vi.mocked(listDriveFiles).mockResolvedValue([]);
+  mockProject([]);
   renderDrive(false);
   const open = await screen.findByRole("button", { name: "Transfers" });
   expect(open).not.toHaveAttribute("data-indicator");
@@ -1598,7 +1768,7 @@ describe("folder picker uploads", () => {
   }
   test("creates empty trees, including pure empty roots, and sends only real files", async () => {
     const user = userEvent.setup();
-    vi.mocked(listDriveFiles).mockResolvedValue([]);
+    mockProject([]);
     const ensure = vi.mocked(ensureDriveDirectory).mockReset().mockResolvedValue(undefined);
     const upload = vi.mocked(uploadDriveFile).mockReset().mockResolvedValue(undefined);
     const file = new File(["ok"], "a.txt");
@@ -1627,7 +1797,7 @@ describe("folder picker uploads", () => {
   test("discards a directory selection that resolves after an account switch", async () => {
     const user = userEvent.setup();
     const ensure = vi.mocked(ensureDriveDirectory).mockReset();
-    vi.mocked(listDriveFiles).mockResolvedValue([]);
+    mockProject([]);
     let resolveSelection!: (value: ReturnType<typeof folder>) => void;
     const picker = vi.fn(
       () =>
@@ -1650,7 +1820,7 @@ describe("folder picker uploads", () => {
       const user = userEvent.setup();
       const ensure = vi.mocked(ensureDriveDirectory).mockReset().mockResolvedValue(undefined);
       const upload = vi.mocked(uploadDriveFile).mockReset().mockResolvedValue(undefined);
-      vi.mocked(listDriveFiles).mockResolvedValue([]);
+      mockProject([]);
       const pause = pauseRefresh();
       const getFile = vi.fn(async () => new File(["text"], "notes.md"));
       vi.stubGlobal("showDirectoryPicker", async () => ({
@@ -1677,7 +1847,7 @@ describe("folder picker uploads", () => {
   );
   test("reports the blocking parent and offers no leaf conflict actions", async () => {
     const user = userEvent.setup();
-    vi.mocked(listDriveFiles).mockResolvedValue([]);
+    mockProject([]);
     const ensure = vi
       .mocked(ensureDriveDirectory)
       .mockReset()
@@ -1693,7 +1863,7 @@ describe("folder picker uploads", () => {
   });
   test("counts skipped and successful files once in a mixed folder", async () => {
     const user = userEvent.setup();
-    vi.mocked(listDriveFiles).mockResolvedValue([]);
+    mockProject([]);
     const upload = vi
       .mocked(uploadDriveFile)
       .mockReset()
@@ -1723,7 +1893,7 @@ describe("folder picker uploads", () => {
 test("never enables deletion of a cached file from another site while its directory is unavailable", async () => {
   const user = userEvent.setup();
   vi.mocked(getPersonalDrive).mockResolvedValue(drive);
-  vi.mocked(listDriveFiles).mockResolvedValue([documentFile]);
+  mockProject([documentFile]);
   const site = (url: string) => workspace("/drive", drive.user_id, undefined, url);
   const view = render(site("https://first.example"), { wrapper: createQueryWrapper().wrapper });
   await user.click(await screen.findByRole("checkbox", { name: "Select notes.md" }));

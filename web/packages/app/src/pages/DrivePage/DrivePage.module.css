@@ -189,6 +189,37 @@
   flex: 1;
   min-height: 0;
 }
+.firstProject {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  min-height: 0;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  overflow: auto;
+  text-align: center;
+  color: var(--muted);
+  font: var(--text-sm-normal);
+}
+.firstProject > svg {
+  flex: none;
+  color: var(--primary);
+  margin-bottom: var(--space-2);
+}
+.firstProject h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 17px;
+  font-weight: 600;
+}
+.firstProject p {
+  margin: 0;
+}
+.firstProject > button:last-child {
+  margin-top: var(--space-2);
+}
 .projects {
   display: flex;
   flex-direction: column;
@@ -203,12 +234,28 @@
   flex: 1;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
   min-height: 0;
   overflow: auto;
 }
-.projects button {
-  width: 100%;
+.projectCount {
+  padding: var(--space-2) var(--space-2) 0;
+  color: var(--muted);
+  font: var(--text-sm-medium);
+  white-space: nowrap;
+}
+.projectRow {
+  display: flex;
+  align-items: center;
   flex: none;
+  min-width: 0;
+  border-radius: var(--radius-md);
+}
+.projectRow > button:first-child,
+.projects .newProject {
+  width: 100%;
+  min-width: 0;
+  flex: 1;
   gap: 8px;
   min-height: 34px;
   padding: 0 8px;
@@ -221,14 +268,22 @@
   text-align: left;
   cursor: pointer;
 }
-.projects button:hover,
-.projects button[aria-current="page"],
+.projectRow:hover,
+.projects .newProject:hover,
 .table tbody tr:hover {
   background: var(--panel-soft);
 }
-.projects button[aria-current="page"] {
-  color: var(--text);
+.projectRow:has([aria-current="page"]) {
+  background: color-mix(in oklab, var(--primary) 12%, transparent);
+}
+.projectRow button[aria-current="page"],
+.projectRow:has([aria-current="page"]) .projectActions {
+  color: var(--accent-text);
   font-weight: 600;
+}
+.projectRow .projectActions {
+  flex: none;
+  color: var(--muted);
 }
 .projects button span,
 .nameText {
@@ -504,7 +559,11 @@ button.fileName:hover .nameText {
     flex: 1 0 auto;
     flex-direction: row;
   }
-  .projects button {
+  .projectCount {
+    padding: 0;
+  }
+  .projectRow,
+  .projects .newProject {
     width: auto;
     max-width: 160px;
     white-space: nowrap;

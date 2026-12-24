@@ -19,12 +19,15 @@ import styles from "./CloudDrive.module.css";
 export function DriveBreadcrumb({
   parts,
   onNavigate,
+  includeRoot = true,
   t,
 }: {
   parts: string[];
   onNavigate: (path: string) => void;
+  includeRoot?: boolean;
   t: TranslateFn;
 }) {
+  const labels = includeRoot ? [t("driveAllProjects"), ...parts] : parts;
   return (
     <Breadcrumb
       className={styles.path}
@@ -32,10 +35,10 @@ export function DriveBreadcrumb({
       overflowLabel={t("chatBreadcrumbShowEarlier")}
       dividerSrc="icons/chevron.svg"
       dividerSize={12}
-      items={[t("driveAllProjects"), ...parts].map((label, index) => ({
+      items={labels.map((label, index) => ({
         label,
-        current: index === parts.length,
-        onClick: () => onNavigate(parts.slice(0, index).join("/")),
+        current: index === labels.length - 1,
+        onClick: () => onNavigate(parts.slice(0, index + (includeRoot ? 0 : 1)).join("/")),
       }))}
     />
   );

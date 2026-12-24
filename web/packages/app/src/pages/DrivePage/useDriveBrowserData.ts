@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { hashKey, queryOptions, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { apiErrorCode } from "@/api/client";
-import { listDriveFiles, searchDriveFiles } from "@/api/driveFiles";
+import { listDriveFiles, searchDriveFiles, type DriveFile } from "@/api/driveFiles";
 import { getDriveUsage, type DriveUsage, type PersonalDrive } from "@/api/driveWorkspace";
 import { personalDriveFilesKey, personalDriveKey, personalDriveOptions } from "@/hooks/workspace/usePersonalDrive";
 import type { AuthStatus } from "@/models/auth";
+import { isHiddenPath } from "@/models/drive";
 
 const drivePageQueryOptions = {
   refetchInterval: 3_000,
@@ -111,10 +112,19 @@ export function useDriveSearch(
   return useDriveScan(cursor, search);
 }
 
-export function useDriveBrowserData(drive: PersonalDrive, directory: string) {
+export function useDriveBrowserData(drive: PersonalDrive, requested: string, showHidden: boolean) {
   const client = useQueryClient();
   const driveID = drive.drive_id;
   const root = useDriveDirectory(drive, "");
+  const projects = (root.data ?? []).filter((entry) => entry.is_dir && (showHidden || !isHiddenPath(entry.name)));
+  const parts = requested.split("/");
+  const valid = parts.every((part) => part && part !== "." && part !== ".." && !part.includes("\\"));
+  const requestedProject = valid && projects.find((project) => project.name === parts[0]);
+  // A refresh can reorder the root before the router finishes recording the automatic selection.
+  const [selectedProject, setSelectedProject] = useState<string>();
+  const project = requestedProject || projects.find((entry) => entry.name === selectedProject) || projects[0];
+  if (selectedProject !== project?.name) setSelectedProject(project?.name);
+  const directory = requestedProject ? requested : (project?.name ?? "");
   const folder = useDriveDirectory(drive, directory, !!directory);
   function usageOptions(refresh = false) {
     return queryOptions({
@@ -123,7 +133,7 @@ export function useDriveBrowserData(drive: PersonalDrive, directory: string) {
       queryFn: ({ signal }) => getDriveUsage(driveID, directory, signal, refresh),
     });
   }
-  const usage = useDriveScan(directory, useQuery(usageOptions()));
+  const usage = useDriveScan(directory, useQuery({ ...usageOptions(), enabled: !root.isPending }));
 
   // Desktop windows can regain focus without a visibility change.
   useEffect(() => {
@@ -142,5 +152,14 @@ export function useDriveBrowserData(drive: PersonalDrive, directory: string) {
   function refreshAfterWrite() {
     return Promise.allSettled([refreshDirectories(), client.fetchQuery({ ...usageOptions(true), staleTime: 0 })]);
   }
-  return { root, current: directory ? folder : root, usage, refreshDirectories, refreshAfterWrite };
+  // Reconcile successful writes before navigation so a cached root cannot redirect a new project.
+  function updateProject(name: string, change: "created" | "deleted") {
+    client.setQueryData<DriveFile[]>([...personalDriveFilesKey(drive), ""], (entries) => {
+      if (!entries) return entries;
+      if (change === "deleted") return entries.filter((entry) => entry.name !== name || !entry.is_dir);
+      if (entries.some((entry) => entry.name === name && entry.is_dir)) return entries;
+      return [...entries, { name, path: name, is_dir: true, mime_type: "inode/directory" }];
+    });
+  }
+  return { root, projects, directory, current: folder, usage, refreshDirectories, refreshAfterWrite, updateProject };
 }

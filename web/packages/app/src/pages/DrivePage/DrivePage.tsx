@@ -112,12 +112,12 @@ export default function DrivePage() {
         )}
       </section>
     );
-  function navigate(dir: string) {
+  function navigate(dir: string, replace = false) {
     const next = new URLSearchParams(params);
     next.delete("drive");
     if (dir) next.set("dir", dir);
     else next.delete("dir");
-    setParams(next);
+    setParams(next, { replace });
   }
   return (
     <DriveBrowser
@@ -136,7 +136,7 @@ function DriveBrowser({
   drive,
   accountError,
   retryAccount,
-  dir: currentDir,
+  dir,
   navigate,
   refreshMount,
 }: {
@@ -144,7 +144,7 @@ function DriveBrowser({
   accountError: Error | null;
   retryAccount: () => void;
   dir: string;
-  navigate: (dir: string) => void;
+  navigate: (dir: string, replace?: boolean) => void;
   refreshMount: () => Promise<unknown>;
 }) {
   const { sidebarProps, floatingChatProps } = useWorkspaceControllerContext();
@@ -166,16 +166,29 @@ function DriveBrowser({
     [locale],
   );
   const [menuEntry, setMenuEntry] = useState("");
-  const { root, current, usage, refreshDirectories, refreshAfterWrite } = useDriveBrowserData(drive, currentDir);
+  const {
+    root,
+    projects,
+    directory: currentDir,
+    current,
+    usage,
+    refreshDirectories,
+    refreshAfterWrite,
+    updateProject,
+  } = useDriveBrowserData(drive, dir, showHidden);
+  useEffect(() => {
+    if (root.isSuccess && dir !== currentDir) navigate(currentDir, true);
+  }, [root.isSuccess, dir, currentDir, navigate]);
   const [search, setSearch] = useState("");
+  const [dialog, setDialog] = useState<{ kind: "project" | "folder"; parent: string } | null>(null);
   const [preview, setPreview] = useState<{ dir: string; path: string; file?: DriveFile } | null>(null);
   const previewTrigger = useRef<HTMLElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     setPreview((open) => (open?.dir === currentDir ? open : null));
+    setDialog((open) => (open?.kind === "folder" && open.parent !== currentDir ? null : open));
   }, [currentDir]);
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "modTime", desc: true });
-  const [dialog, setDialog] = useState<"project" | "folder" | null>(null);
   const [deletion, setDeletion] = useState<{
     directory: string;
     entries: (DriveSelectionEntry & { path: string })[];
@@ -233,8 +246,8 @@ function DriveBrowser({
     const el = scroll.current;
     if (el && showError && atBottom.current) el.scrollTop = el.scrollHeight;
   }, [showError]);
-  const projects = (root.data ?? []).filter((f) => f.is_dir && (showHidden || !isHiddenPath(f.name)));
   const entries = useMemo(() => {
+    if (!currentDir) return [];
     const rows = (current.data ?? [])
       .filter((f) => showHidden || !isHiddenPath(join(currentDir, f.name)))
       .map((entry) => {
@@ -280,7 +293,7 @@ function DriveBrowser({
     navigate(path);
   }
   function showCreate(kind: "project" | "folder") {
-    setDialog(kind);
+    setDialog({ kind, parent: kind === "project" ? "" : currentDir });
     setError("");
   }
   function changeSort(key: SortKey) {
@@ -288,10 +301,11 @@ function DriveBrowser({
   }
   function uploadSelection(event: ChangeEvent<HTMLInputElement>) {
     const input = event.currentTarget;
-    transfers.upload(currentDir, Array.from(input.files ?? []));
+    if (currentDir) transfers.upload(currentDir, Array.from(input.files ?? []));
     input.value = "";
   }
   async function uploadFolder() {
+    if (!currentDir) return;
     const signal = transfers.selectionSignal();
     if (!signal) return;
     try {
@@ -370,75 +384,85 @@ function DriveBrowser({
       </DropdownMenuContent>
     </DropdownMenuRoot>
   );
-  return (
-    <section className={styles.page}>
-      <header className={styles.header}>
-        <div className={styles.driveHeading}>
-          <h1>{t("driveCloudDrive")}</h1>
-          <span className={styles.capacity} role="status">
-            <HardDrive size={16} strokeWidth={1.75} aria-hidden="true" />
-            <span title={capacityLabel}>{capacityLabel}</span>
-          </span>
-          {drive.mount_status && (
-            <div className={styles.mountControls}>
-              <span
-                className={styles.mountState}
-                data-state={mounting ? "pending" : mountFailed ? "error" : drive.mount_status}
-                role="status"
-                title={drive.mount_status === "mounted" ? drive.mount_point : undefined}
-              >
-                <Cloud size={15} aria-hidden="true" />
-                {t(
-                  mounting
-                    ? "driveMountChecking"
-                    : mountFailed
-                      ? "driveMountFailed"
-                      : drive.mount_status === "mounted"
-                        ? "driveMountReady"
-                        : drive.mount_status === "not_mounted"
-                          ? "driveMountNotMounted"
-                          : "driveMountUnavailable",
+  const hasRootFiles = root.data?.some((entry) => !entry.is_dir && (showHidden || !isHiddenPath(entry.name)));
+  const errorNotice = showError && (
+    <p role="alert" className={styles.notice}>
+      {error || localizeAPIError(current.error ?? root.error ?? accountError, t)}{" "}
+      <Button
+        size="sm"
+        onClick={() => {
+          setError("");
+          if (accountError) retryAccount();
+          void refreshDirectories();
+        }}
+      >
+        {t("driveRetry")}
+      </Button>
+    </p>
+  );
+  const searchResults = searching && (
+    <DriveSearchResults
+      key={JSON.stringify([query, showHidden])}
+      showHidden={showHidden}
+      options={sortMenu}
+      drive={drive}
+      query={query}
+      t={t}
+      onOpen={({ path, is_dir }) => {
+        if (is_dir) {
+          openDir(path);
+          return;
+        }
+        const separator = path.lastIndexOf("/");
+        if (separator < 0) {
+          previewTrigger.current = null;
+          setPreview({ dir: currentDir, path, file: root.data?.find((f) => f.path === path) });
+          return;
+        }
+        const parent = path.slice(0, separator);
+        openDir(parent);
+        revealPath.current = path;
+        previewTrigger.current = null;
+        setPreview({ dir: parent, path });
+        setChecked({ dir: parent, entries: [{ name: path.slice(separator + 1), is_dir }] });
+      }}
+    />
+  );
+  function renderBrowser() {
+    if (!currentDir) {
+      if (searchResults) return searchResults;
+      const onlyHidden = root.data?.some((entry) => entry.is_dir);
+      return (
+        <div className={styles.firstProject}>
+          {errorNotice ||
+            (root.isPending ? (
+              <p role="status">{t("driveRefreshing")}</p>
+            ) : (
+              <>
+                <FolderPlus size={60} strokeWidth={1.25} aria-hidden="true" />
+                {onlyHidden ? (
+                  <>
+                    <h2>{t("driveOnlyHidden")}</h2>
+                    <Button size="sm" variant="linkColor" onClick={() => setShowHidden(true)}>
+                      {t("driveShowHidden")}
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <h2>{t("driveFirstProject")}</h2>
+                    <p>{t("driveFirstProjectHint")}</p>
+                  </>
                 )}
-              </span>
-              {drive.mount_status !== "mounted" && (
-                <Button
-                  size="sm"
-                  variant="secondaryGray"
-                  loading={mounting}
-                  disabled={mounting}
-                  onClick={() => void mountDrive()}
-                >
-                  {t(mountError ? "driveRetryMount" : "driveMountAction")}
+                <Button size="sm" variant="primary" onClick={() => showCreate("project")}>
+                  <Plus size={16} aria-hidden="true" />
+                  {t("driveNewProject")}
                 </Button>
-              )}
-            </div>
-          )}
+              </>
+            ))}
         </div>
-        <div ref={transfers.setAnchor} className={styles.transferAnchor} />
-        <label className={styles.search}>
-          <Search size={15} />
-          <input
-            ref={searchInput}
-            aria-label={t("driveSearchProjects")}
-            placeholder={t("driveSearchProjects")}
-            type="search"
-            onKeyDown={(event) => {
-              if (event.key === "Escape") setSearch("");
-            }}
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setChecked({ dir: "", entries: [] });
-              setError("");
-            }}
-          />
-        </label>
-      </header>
-      {showMountError && (
-        <div className={styles.mountFailure} role="alert">
-          {mountError}
-        </div>
-      )}
+      );
+    }
+    return (
       <div className={styles.layout}>
         <aside className={styles.projects} aria-label={t("driveAllProjects")}>
           <div className={styles.projectTools}>
@@ -461,47 +485,54 @@ function DriveBrowser({
               />
             )}
           </div>
+          <span className={styles.projectCount}>{t("driveProjectCount", { count: projects.length })}</span>
           <nav className={styles.projectList} aria-label={t("driveAllProjects")}>
             {projects.map((p) => (
-              <button
-                key={p.name}
-                data-hidden-item={isHiddenPath(p.name)}
-                disabled={busy}
-                aria-current={parts[0] === p.name ? "page" : undefined}
-                onClick={() => openDir(p.name)}
-              >
-                <Folder size={16} />
-                <span title={p.name}>{p.name}</span>
-              </button>
+              <div key={p.name} className={styles.projectRow} data-hidden-item={isHiddenPath(p.name)}>
+                <button
+                  disabled={busy}
+                  aria-current={parts[0] === p.name ? "page" : undefined}
+                  onClick={() => openDir(p.name)}
+                >
+                  <Folder size={16} />
+                  <span title={p.name}>{p.name}</span>
+                </button>
+                <DropdownMenuRoot>
+                  <DropdownMenuTrigger asChild>
+                    <IconButton
+                      size="sm"
+                      variant="tertiaryGray"
+                      className={styles.projectActions}
+                      label={t("driveProjectActions", { name: p.name })}
+                      title={t("driveProjectActions", { name: p.name })}
+                      icon={<MoreHorizontal size={16} />}
+                      disabled={busy}
+                    />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" sticky="always" collisionPadding={8}>
+                    <DropdownMenuItem disabled={!drive.can_open_locally} onSelect={() => void openLocally(p.name)}>
+                      <FolderOpen size={16} aria-hidden="true" />
+                      {t("driveOpenLocally")}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => transfers.download("", [p])}>
+                      <Download size={16} aria-hidden="true" />
+                      {t("driveDownloadProject")}
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem danger onSelect={() => setDeletion({ directory: "", entries: [p] })}>
+                      <Trash2 size={16} aria-hidden="true" />
+                      {t("driveDeleteProject")}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenuRoot>
+              </div>
             ))}
           </nav>
         </aside>
-        {searching && (
-          <DriveSearchResults
-            key={JSON.stringify([query, showHidden])}
-            showHidden={showHidden}
-            options={sortMenu}
-            drive={drive}
-            query={query}
-            t={t}
-            onOpen={({ path, is_dir }) => {
-              if (is_dir) {
-                openDir(path);
-                return;
-              }
-              const separator = path.lastIndexOf("/");
-              const parent = separator < 0 ? "" : path.slice(0, separator);
-              openDir(parent);
-              revealPath.current = path;
-              previewTrigger.current = null;
-              setPreview({ dir: parent, path });
-              setChecked({ dir: parent, entries: [{ name: path.slice(separator + 1), is_dir }] });
-            }}
-          />
-        )}
+        {searchResults}
         <div className={styles.files} hidden={searching}>
           <div className={styles.actions}>
-            <DriveBreadcrumb parts={parts} onNavigate={openDir} t={t} />
+            <DriveBreadcrumb parts={parts} includeRoot={false} onNavigate={openDir} t={t} />
             <div className={styles.tools}>
               {!searching && sortMenu}
               <Button size="sm" disabled={busy || !current.isSuccess} onClick={() => showCreate("folder")}>
@@ -527,8 +558,16 @@ function DriveBrowser({
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenuRoot>
-              <input hidden multiple type="file" ref={fileInput} onChange={uploadSelection} />
               <input
+                key={"file:" + currentDir}
+                hidden
+                multiple
+                type="file"
+                ref={fileInput}
+                onChange={uploadSelection}
+              />
+              <input
+                key={"folder:" + currentDir}
                 hidden
                 multiple
                 type="file"
@@ -761,23 +800,85 @@ function DriveBrowser({
               </p>
             )}
           </div>
-          {showError && (
-            <p role="alert" className={styles.notice}>
-              {error || localizeAPIError(current.error ?? root.error ?? accountError, t)}{" "}
-              <Button
-                size="sm"
-                onClick={() => {
-                  setError("");
-                  if (accountError) retryAccount();
-                  void refreshDirectories();
-                }}
-              >
-                {t("driveRetry")}
-              </Button>
-            </p>
-          )}
+          {errorNotice}
         </div>
       </div>
+    );
+  }
+
+  return (
+    <section className={styles.page}>
+      <header className={styles.header}>
+        <div className={styles.driveHeading}>
+          <h1>{t("driveCloudDrive")}</h1>
+          <span className={styles.capacity} role="status">
+            <HardDrive size={16} strokeWidth={1.75} aria-hidden="true" />
+            <span title={capacityLabel}>{capacityLabel}</span>
+          </span>
+          {drive.mount_status && (
+            <div className={styles.mountControls}>
+              <span
+                className={styles.mountState}
+                data-state={mounting ? "pending" : mountFailed ? "error" : drive.mount_status}
+                role="status"
+                title={drive.mount_status === "mounted" ? drive.mount_point : undefined}
+              >
+                <Cloud size={15} aria-hidden="true" />
+                {t(
+                  mounting
+                    ? "driveMountChecking"
+                    : mountFailed
+                      ? "driveMountFailed"
+                      : drive.mount_status === "mounted"
+                        ? "driveMountReady"
+                        : drive.mount_status === "not_mounted"
+                          ? "driveMountNotMounted"
+                          : "driveMountUnavailable",
+                )}
+              </span>
+              {drive.mount_status !== "mounted" && (
+                <Button
+                  size="sm"
+                  variant="secondaryGray"
+                  loading={mounting}
+                  disabled={mounting}
+                  onClick={() => void mountDrive()}
+                >
+                  {t(mountError ? "driveRetryMount" : "driveMountAction")}
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+        <div ref={transfers.setAnchor} className={styles.transferAnchor} />
+        {(currentDir || hasRootFiles || searching) && (
+          <label className={styles.search}>
+            <Search size={15} />
+            <input
+              ref={searchInput}
+              aria-label={t("driveSearchProjects")}
+              placeholder={t("driveSearchProjects")}
+              type="search"
+              onKeyDown={(event) => {
+                if (event.key === "Escape") setSearch("");
+              }}
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setChecked({ dir: "", entries: [] });
+                setError("");
+              }}
+            />
+          </label>
+        )}
+      </header>
+      {showMountError && (
+        <div className={styles.mountFailure} role="alert">
+          {mountError}
+        </div>
+      )}
+      {renderBrowser()}
+      {searching && errorNotice}
       {preview && preview.dir === currentDir && (
         <DriveFilePreviewDrawer
           driveID={driveID}
@@ -787,7 +888,9 @@ function DriveBrowser({
           trigger={previewTrigger}
           fallbackFocus={searchInput}
           onClose={() => setPreview(null)}
-          onDownload={(name) => transfers.download(currentDir, [{ name, is_dir: false }])}
+          onDownload={(name) =>
+            transfers.download(preview.path.includes("/") ? currentDir : "", [{ name, is_dir: false }])
+          }
           panelHost={transfers.setPreview}
           t={t}
         />
@@ -796,30 +899,47 @@ function DriveBrowser({
         <DeleteDriveEntriesDialog
           driveID={driveID}
           entries={deletion.entries}
-          entryTypes={deletion.directory === currentDir ? entryTypes : null}
+          entryTypes={
+            deletion.directory === ""
+              ? new Map(projects.map((p) => [p.name, true]))
+              : deletion.directory === currentDir
+                ? entryTypes
+                : null
+          }
           t={t}
           onDeleted={(deleted) => {
             const removed = new Set(deleted);
-            setChecked((previous) =>
-              previous.dir === deletion.directory
-                ? { ...previous, entries: previous.entries.filter((entry) => !removed.has(entry.name)) }
-                : previous,
-            );
+            if (!deletion.directory) {
+              for (const name of deleted) updateProject(name, "deleted");
+              if (removed.has(parts[0])) {
+                setSearch("");
+                setChecked({ dir: "", entries: [] });
+              }
+            } else {
+              setChecked((previous) =>
+                previous.dir === deletion.directory
+                  ? { ...previous, entries: previous.entries.filter((entry) => !removed.has(entry.name)) }
+                  : previous,
+              );
+            }
             void refreshAfterWrite();
           }}
           onClose={() => setDeletion(null)}
         />
       )}
-      {dialog && (
+      {dialog && (!dialog.parent || dialog.parent === currentDir) && (
         <CreateDriveDirectoryDialog
-          kind={dialog}
-          parent={dialog === "project" ? "" : currentDir}
+          kind={dialog.kind}
+          parent={dialog.parent}
           driveID={driveID}
           t={t}
           onClose={() => setDialog(null)}
           onCreated={(path) => {
             setDialog(null);
-            if (dialog === "project") openDir(path);
+            if (dialog.kind === "project") {
+              updateProject(path, "created");
+              if (showHidden || !isHiddenPath(path)) openDir(path);
+            }
             void refreshAfterWrite();
           }}
         />
