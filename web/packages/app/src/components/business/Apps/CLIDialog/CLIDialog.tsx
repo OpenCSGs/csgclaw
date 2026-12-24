@@ -162,7 +162,10 @@ export function CLIDialog({ definition, existing, t, onClose, onChanged, onScion
         await onChanged();
         return;
       }
-      if (scion && action === "disconnect") {
+      // A cleanup retry must operate on this Agent's CLI binding. Logging the
+      // shared Scion account out only revokes the account credential and can
+      // leave cli_apply.pending set on the failed binding.
+      if (scion && action === "disconnect" && !cleanupPending) {
         await disconnectScionAccount(current.installation_id);
         setResource(await fetchAppResource(current.installation_id));
         await onChanged();

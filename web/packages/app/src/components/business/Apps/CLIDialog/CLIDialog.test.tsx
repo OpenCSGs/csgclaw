@@ -6,6 +6,7 @@ import type { AppInstallation, AppDefinition } from "@/api/apps";
 import {
   beginScionLogin,
   createAppResource,
+  disconnectScionAccount,
   fetchAppResource,
   cancelCLIOperation,
   startCLIOperation,
@@ -16,6 +17,7 @@ vi.mock("@/api/apps", () => ({
   fetchAppResource: vi.fn(),
   beginScionLogin: vi.fn(),
   createAppResource: vi.fn(),
+  disconnectScionAccount: vi.fn(),
   startCLIOperation: vi.fn(),
   cancelCLIOperation: vi.fn(),
 }));
@@ -423,6 +425,33 @@ describe("Feishu CLI authorization", () => {
     expect(screen.queryByRole("region", { name: "Authorization progress" })).not.toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole("button", { name: "Retry cleanup" }));
     expect(startCLIOperation).toHaveBeenCalledWith(failed, "disconnect", expect.any(String));
+  });
+  it("retries cleanup on the Scion Agent binding instead of logging out the shared account", async () => {
+    const scionDefinition = { ...definition, app_id: "scion", name: "Scion" } as AppDefinition;
+    const failed: AppInstallation = {
+      ...resource,
+      installation_id: "scion-agent-binding",
+      app_id: "scion",
+      agent_id: "worker",
+      name: "Scion",
+      authorized: true,
+      status: "error",
+      last_error_code: "cleanup_pending",
+      operation: {
+        ...resource.operation!,
+        action: "login",
+        status: "failed",
+        failure_stage: "applying",
+      },
+    };
+    vi.mocked(fetchAppResource).mockResolvedValue(failed);
+    vi.mocked(startCLIOperation).mockResolvedValue({ ...failed.operation!, action: "disconnect" });
+    render(<CLIDialog definition={scionDefinition} existing={failed} t={t} onClose={vi.fn()} onChanged={vi.fn()} />);
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Retry cleanup" }));
+
+    expect(startCLIOperation).toHaveBeenCalledWith(failed, "disconnect", expect.any(String));
+    expect(disconnectScionAccount).not.toHaveBeenCalled();
   });
   it("hides an expired authorization error after a new authorization starts", async () => {
     const expired: AppInstallation = {

@@ -195,8 +195,28 @@ func TestScionCLIConnectAndProjectSkill(t *testing.T) {
 	if err != nil || bytes.Contains(state, []byte(token)) {
 		t.Fatal("could not verify token exclusion from connector state")
 	}
+	// Model the failed applying stage from issue 522. The cleanup retry must
+	// settle the per-Agent binding so startup admission no longer sees pending.
+	s.mu.Lock()
+	failedBinding := s.entries[binding.InstallationID]
+	if failedBinding == nil {
+		s.mu.Unlock()
+		t.Fatal("Scion Agent binding disappeared")
+	}
+	failedState := copyJSON(failedBinding.record)
+	failedState.CLIApply = &cliBinding{Pending: true, ResumeRecorded: true}
+	failedState.LastErrorCode = "cleanup_pending"
+	if err := s.persistLocked(binding.InstallationID, &failedState); err != nil {
+		s.mu.Unlock()
+		t.Fatal(err)
+	}
+	failedBinding.record = failedState
+	s.mu.Unlock()
 	if got := waitCLIOperation(t, s, binding.ResourceID, startCLITest(t, s, binding.ResourceID, "disconnect", "disconnect-scion")); got.Status != "completed" {
 		t.Fatalf("disconnect operation: %+v", got)
+	}
+	if err := s.CheckCLIReady("worker"); err != nil {
+		t.Fatalf("agent remained blocked after Scion cleanup: %v", err)
 	}
 	if _, err := s.CancelCLI(ctx, feishuID, feishuOperation.SessionID); err != nil {
 		t.Fatal(err)
