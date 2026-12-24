@@ -248,6 +248,7 @@ func TestConcurrentAccountRetriesAreStaggered(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var queue gatewayRetryQueue
 		req, _ := http.NewRequest(http.MethodPost, "https://gateway.test/responses", nil)
+		req.Header.Set("X-API-Key", "fixture-account-a")
 		var last time.Duration
 		for range 6 {
 			delay, ok := queue.schedule(req, "user_g_rate_limit_exceeded", 0, time.Minute, gatewayRetryBudget)
@@ -259,12 +260,112 @@ func TestConcurrentAccountRetriesAreStaggered(t *testing.T) {
 		if _, ok := queue.schedule(req, "user_g_rate_limit_exceeded", 0, time.Second, last); ok {
 			t.Fatal("bypassed an existing reservation at the end of the budget")
 		}
-		req.Header.Set("Authorization", "other fixture")
+		req.Header.Set("X-API-Key", "fixture-account-b")
 		if delay, ok := queue.schedule(req, "user_g_rate_limit_exceeded", 0, time.Second, time.Minute); !ok || delay > 2*time.Second {
 			t.Fatal("shared a different account's retry queue")
 		}
+		req.Header.Set("X-API-Key", "fixture-account-a")
+		req.Header.Set("Authorization", "Bearer fixture-account-c")
+		if delay, ok := queue.schedule(req, "user_g_rate_limit_exceeded", 0, time.Second, time.Minute); !ok || delay > 2*time.Second {
+			t.Fatal("shared different Authorization credentials' retry queue")
+		}
 		if _, ok := queue.schedule(req, "user_g_rate_limit_exceeded", 1, 31*time.Second, 30*time.Second); ok {
 			t.Fatal("exceeded remaining wait budget")
+		}
+	})
+}
+
+func TestConcurrentRoomsShareRateLimitAndCancelIndependently(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		service := NewService(config.ModelConfig{}, nil)
+		var sharedCalls, sharedSuccesses, otherCalls atomic.Int32
+		firstAttempts := make(chan struct{}, 3)
+		releaseRateLimits := make(chan struct{})
+		service.gatewayClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if req.Header.Get("Authorization") == "Bearer shared-account" {
+				if sharedCalls.Add(1) <= 3 {
+					firstAttempts <- struct{}{}
+					<-releaseRateLimits
+					return &http.Response{
+						StatusCode: http.StatusTooManyRequests, Request: req,
+						Header: http.Header{"Retry-After": {"2"}},
+						Body:   io.NopCloser(strings.NewReader(`{"error":{"code":"user_g_rate_limit_exceeded"}}`)),
+					}, nil
+				}
+			} else {
+				otherCalls.Add(1)
+			}
+			if req.Header.Get("Authorization") == "Bearer shared-account" {
+				sharedSuccesses.Add(1)
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK, Request: req,
+				Header: http.Header{"Content-Type": {"text/event-stream"}},
+				Body:   io.NopCloser(strings.NewReader("data: {\"type\":\"response.completed\"}\n\n")),
+			}, nil
+		})
+
+		type turnResult struct {
+			name string
+			err  error
+		}
+		startTurn := func(ctx context.Context, room string, record *diagnostics.Record, key string, done chan<- turnResult) {
+			go func() {
+				profile := openCSGTestProfile("https://gateway.fixture.invalid")
+				profile.APIKey = key
+				ctx = WithTaskProfile(diagnostics.WithRecord(ctx, record), profile)
+				response, err := service.Responses(ctx, room, []byte(`{"input":"continue","stream":true}`))
+				if err == nil {
+					_, err = io.ReadAll(response.Body)
+					_ = response.Body.Close()
+				}
+				done <- turnResult{name: room, err: err}
+			}()
+		}
+
+		done := make(chan turnResult, 4)
+		records := make([]*diagnostics.Record, 3)
+		updates := make([]chan diagnostics.ModelRequestStatus, 3)
+		cancels := make([]context.CancelFunc, 3)
+		for i, room := range []string{"room-a", "room-b", "room-c"} {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancels[i] = cancel
+			records[i] = diagnostics.New("").Begin(room, "source", "", room, room+"-turn")
+			updates[i] = make(chan diagnostics.ModelRequestStatus, 4)
+			records[i].ObserveModelRequest(func(status diagnostics.ModelRequestStatus) { updates[i] <- status })
+			startTurn(ctx, room, records[i], "shared-account", done)
+		}
+		for range records {
+			<-firstAttempts
+		}
+		close(releaseRateLimits)
+		for _, update := range updates {
+			for {
+				if status := <-update; status.State == "retrying" {
+					break
+				}
+			}
+		}
+
+		other := diagnostics.New("").Begin("room-other", "source", "", "other", "other-turn")
+		startTurn(t.Context(), "room-other", other, "other-account", done)
+		if result := <-done; result.name != "room-other" || result.err != nil || otherCalls.Load() != 1 {
+			t.Fatalf("independent account was blocked: result=%+v calls=%d", result, otherCalls.Load())
+		}
+
+		cancels[2]()
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		results := map[string]error{}
+		for range 3 {
+			result := <-done
+			results[result.name] = result.err
+		}
+		if results["room-a"] != nil || results["room-b"] != nil || results["room-c"] == nil || !strings.Contains(results["room-c"].Error(), context.Canceled.Error()) {
+			t.Fatalf("unexpected room outcomes: %+v", results)
+		}
+		if got := sharedCalls.Load(); got != 5 || sharedSuccesses.Load() != 2 {
+			t.Fatalf("shared account sent %d requests and recovered %d turns, want 3 initial attempts and 2 successful resumes", got, sharedSuccesses.Load())
 		}
 	})
 }

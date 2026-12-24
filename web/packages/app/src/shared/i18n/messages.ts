@@ -1493,7 +1493,7 @@ export const messages = {
     modelRequestIdleTimeout: "客户端等待模型继续输出超时",
     modelRequestTLSTimeout: "TLS 握手超时，请检查网络和代理设置",
     modelRequestAttempts: "已尝试 {count} 次",
-    modelRequestRetryBudget: "再次重试将超过累计等待上限（{seconds} 秒）",
+    modelRequestRetryBudget: "再次重试将超过累计等待上限（最多 {seconds} 秒）。请稍后手动重试，或切换模型。",
     modelRequestRejected: "推理请求被拒绝",
     modelRequestInterrupted: "响应流中断",
     modelRequestServerError: "推理请求失败",
@@ -1509,7 +1509,8 @@ export const messages = {
     modelRequestRetryFailed: "第 {attempt}/{total} 次尝试失败",
     modelRequestRetryFailedWithReason: "第 {attempt}/{total} 次尝试失败：{reason}",
     modelRequestRetryStopped: "已停止第 {attempt}/{total} 次尝试",
-    modelRequestRetryWaitLimit: "网关要求等待 {seconds} 秒，超过自动重试上限（{limit} 秒）",
+    modelRequestRetryWaitLimit:
+      "网关要求等待 {seconds} 秒，超过自动重试上限（{limit} 秒）。请等待后手动重试，或切换模型。",
     modelRequestWorkWaiting: "重试中",
     modelRequestFailed: "请求失败",
     modelRequestId: "请求 ID：{id}",
@@ -6355,7 +6356,8 @@ export const messages = {
     modelRequestIdleTimeout: "Client timed out waiting for more model output",
     modelRequestTLSTimeout: "TLS handshake timed out. Check your network and proxy settings.",
     modelRequestAttempts: "{count} attempts",
-    modelRequestRetryBudget: "Retrying would exceed the total wait limit of {seconds}s",
+    modelRequestRetryBudget:
+      "Another retry would exceed the total wait limit ({seconds}s). Retry manually later or switch models.",
     modelRequestRejected: "Inference request rejected",
     modelRequestInterrupted: "Response stream interrupted",
     modelRequestServerError: "Inference request failed",
@@ -6371,7 +6373,8 @@ export const messages = {
     modelRequestRetryFailed: "Failed on attempt {attempt}/{total}",
     modelRequestRetryFailedWithReason: "Failed on attempt {attempt}/{total}: {reason}",
     modelRequestRetryStopped: "Stopped on attempt {attempt}/{total}",
-    modelRequestRetryWaitLimit: "The gateway requested a {seconds}s wait, exceeding the {limit}s automatic retry limit",
+    modelRequestRetryWaitLimit:
+      "The gateway requested a {seconds}s wait, exceeding the {limit}s automatic retry limit. Retry manually after waiting or switch models.",
     modelRequestWorkWaiting: "Retrying",
     modelRequestFailed: "Request failed",
     modelRequestId: "Request ID: {id}",

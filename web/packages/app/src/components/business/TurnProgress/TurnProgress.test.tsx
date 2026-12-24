@@ -6,6 +6,7 @@ import { ModelRetryHistory } from "./ModelRequestFeedback";
 import type { TurnProgress as Progress } from "@/models/turnProgress";
 import { createTranslator } from "@/shared/i18n";
 const t = createTranslator("zh");
+const tEnglish = createTranslator("en");
 const progress: Progress = {
   id: "turn",
   revision: 1,
@@ -329,8 +330,59 @@ describe("TurnProgress", () => {
         renderText={renderText}
       />,
     );
-    expect(screen.getByRole("status")).toHaveTextContent("再次重试将超过累计等待上限（90 秒）");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "再次重试将超过累计等待上限（最多 90 秒）。请稍后手动重试，或切换模型。",
+    );
     expect(screen.getByRole("status")).not.toHaveTextContent("网关要求等待");
+  });
+
+  it("gives a next step when the gateway wait exceeds the automatic retry limit", () => {
+    render(
+      <TurnProgress
+        progress={{
+          ...progress,
+          status: "failed",
+          model_request: {
+            state: "failed",
+            category: "rate_limit",
+            source: "gateway",
+            http_status: 429,
+            request_id: "req-global",
+            retry_after_seconds: 67,
+            retry_wait_limit_seconds: 60,
+          },
+        }}
+        t={t}
+        renderText={renderText}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "网关要求等待 67 秒，超过自动重试上限（60 秒）。请等待后手动重试，或切换模型。",
+    );
+  });
+
+  it("localizes the retry budget recovery step in English", () => {
+    render(
+      <TurnProgress
+        progress={{
+          ...progress,
+          status: "failed",
+          model_request: {
+            state: "failed",
+            category: "rate_limit",
+            source: "gateway",
+            http_status: 429,
+            request_id: "req-global-en",
+            retry_budget_seconds: 90,
+          },
+        }}
+        t={tEnglish}
+        renderText={renderText}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Another retry would exceed the total wait limit (90s). Retry manually later or switch models.",
+    );
   });
 
   it("reports a client idle timeout while the runtime reconnects after HTTP 200", () => {
