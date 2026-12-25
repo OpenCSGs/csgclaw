@@ -403,6 +403,13 @@ func (h *Handler) startRepositoryClaim(ctx context.Context, c scionClient, room 
 		// Pin the exact checkpoint or its verified, still-unreviewed successor.
 		held.branch, held.lease.commit = pending.Branch, sourceHead
 		held.createChecked = in.ConfirmNoReview
+		if in.ConfirmNoReview && latestScionProgress(issue).Commit == sourceHead && sourceHead != pending.Head {
+			pending.Head, pending.WorkspaceBase = sourceHead, ""
+			if err := h.im.RecordScionPendingReview(room.ID, issue.Number, 0, target, pending); err != nil {
+				_ = c.Call(ctx, "issue_claim_release", lease.args(), nil)
+				return issue, err
+			}
+		}
 	}
 	h.scionRooms.leases.Store(key, held)
 	if err := h.im.RecordScionTarget(room.ID, issue.Number, target, revision, targetSource, reconciled, ""); err != nil {
@@ -442,7 +449,8 @@ func verifyScionClaimSource(ctx context.Context, c scionClient, room apitypes.Ro
 	pending := link.PendingReview
 	if pending.Head != "" {
 		checkpoint := latestScionProgress(issue)
-		if link.TargetBranch != target || checkpoint.Branch != pending.Branch || checkpoint.Commit != pending.Head ||
+		recoveredCheckpoint := in.ConfirmNoReview && checkpoint.Commit == refs.tip(pending.Branch)
+		if link.TargetBranch != target || checkpoint.Branch != pending.Branch || checkpoint.Commit != pending.Head && !recoveredCheckpoint ||
 			link.Review != 0 && link.Review != review.Number || issue.Submission != nil {
 			return "", errors.New("the pending review no longer matches the issue checkpoint or target")
 		}

@@ -724,3 +724,27 @@ func TestScionExpiredCreateReclaimSuccessor(t *testing.T) {
 		t.Fatalf("unexpected new review: %+v", got)
 	}
 }
+
+func TestScionUnreviewedSuccessorLostCheckpoint(t *testing.T) {
+	f := newExpiredCreateFixture(t)
+	original := f.published.Revision
+	f.mergeBase, f.branches["work"] = f.branches["work"], strings.Repeat("d", 66)
+	next := strings.Repeat("e", 66)
+	f.branches["feature"], f.predecessor, f.mergeBase = next, original, ""
+	f.must("claim", scionWorkInput{ConfirmNoReview: true})
+	f.loseCheckpoint, f.failReadback = true, true
+	input := scionWorkInput{Branch: "feature", Revision: next}
+	if _, err := f.do("deliver", input); err == nil {
+		t.Fatal("expected lost checkpoint response")
+	}
+	f.loseCheckpoint, f.failReadback, f.failBefore = false, false, ""
+	f.must("release", scionWorkInput{})
+	claim := f.must("claim", scionWorkInput{ConfirmNoReview: true})
+	if claim.SourceRevision != next {
+		t.Fatalf("wrong successor: %+v", claim)
+	}
+	got := f.must("deliver", input)
+	if got.WorkspaceCommit != next || f.reviews != 1 {
+		t.Fatalf("failed recovery: %+v", got)
+	}
+}
