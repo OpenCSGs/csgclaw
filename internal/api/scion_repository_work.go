@@ -185,34 +185,9 @@ func (h *Handler) repositoryScionWork(ctx context.Context, c scionClient, room a
 	if held == nil || held.owner != actor || issue.Claim == nil {
 		if in.Operation == "deliver" && issue.Claim == nil && checkpoint.Commit != "" {
 			decorateRepositoryProgress(room, &issue)
-			same := in.Content == "" && in.Revision == checkpoint.Commit && in.Branch == checkpoint.Branch
-			if len(in.WorkspaceFiles) != 0 {
-				if checkpoint.Agent != h.scionRoomAgentID(actor) {
-					return nil, errors.New("only the submitter can retry a workspace_files delivery")
-				}
-				files, err := readScionWorkspaceFiles(room, issue, in)
-				if err != nil {
-					return nil, err
-				}
-				defer files.close()
-				if err := verifyScionPublication(ctx, c, checkpoint.Commit, in.Revision, checkpoint.Branch, scionWorkspaceTrailer(files.digest)); err != nil {
-					return nil, err
-				}
-				if err := verifyScionWorkspaceFiles(ctx, c, checkpoint.Commit, files); err != nil {
-					return nil, err
-				}
-				same = true
-			}
-			if in.Content != "" {
-				path, err := repositoryScionDeliveryPath(issue, in.Path)
-				if err != nil {
-					return nil, err
-				}
-				actual, err := scionRead(ctx, c, checkpoint.Commit, path)
-				if err != nil {
-					return nil, err
-				}
-				same = actual == in.Content
+			same, err := h.matchesScionDelivery(ctx, c, room, actor, issue, checkpoint, in)
+			if err != nil {
+				return nil, err
 			}
 			if same {
 				if issue.Submission != nil && (link.Receipt != scionReceipt(checkpoint) || link.Review != issue.Submission.Review) {
@@ -359,7 +334,8 @@ func (h *Handler) startRepositoryClaim(ctx context.Context, c scionClient, room 
 	}
 	// Resume and reclaim must validate the same live source before consuming
 	// the submission handle or taking ownership of the issue.
-	reviewNumber := room.ScionIssueLinks[issue.Number].Review
+	link := room.ScionIssueLinks[issue.Number]
+	reviewNumber := link.Review
 	if operation == "issue_claim_resume" {
 		reviewNumber = issue.Submission.Review
 	}
@@ -371,18 +347,10 @@ func (h *Handler) startRepositoryClaim(ctx context.Context, c scionClient, room 
 		if reusableReview.Number != reviewNumber || operation == "issue_claim_resume" && reusableReview.State != "open" {
 			return issue, errors.New("the existing review changed. Inspect review_status before claiming")
 		}
-		if reusableReview.State == "open" {
-			refs, err := scionBranches(ctx, c)
-			if err != nil {
-				return issue, err
-			}
-			if !reusableReview.sameRepository(room.ScionRepository) || reusableReview.Target != target || refs.tip(target) != revision ||
-				reusableReview.SourceBranch == "" || reusableReview.SourceBranch == target || refs.tip(reusableReview.SourceBranch) != reusableReview.Head {
-				return issue, errors.New("the existing review repository, branch or head does not match. Inspect review_status before claiming")
-			}
-			if err := verifyScionTargetBase(ctx, c, revision, reusableReview.Head); err != nil {
-				return issue, fmt.Errorf("existing review does not include target %q. Reconcile and retest before claiming: %w", target, err)
-			}
+	}
+	if reusableReview.State == "open" || link.PendingReview.Head != "" {
+		if err := verifyScionClaimSource(ctx, c, room.ScionRepository, issue, link, reusableReview, target, revision); err != nil {
+			return issue, err
 		}
 	}
 	inputs, err := repositoryInputVersions(ctx, c, room, issue)
@@ -400,6 +368,10 @@ func (h *Handler) startRepositoryClaim(ctx context.Context, c scionClient, room 
 	held := &conversationLease{owner: actor, sourceID: sourceID, lease: lease, touched: time.Now(), inputs: inputs, target: target, targetRevision: revision, targetSource: targetSource}
 	if reusableReview.State == "open" {
 		held.review, held.branch, held.base = reusableReview.Number, reusableReview.SourceBranch, reusableReview.Head
+	}
+	if link.PendingReview.Head != "" {
+		// Retry only the checkpointed publication, using this claim's guard.
+		held.branch, held.lease.commit = link.PendingReview.Branch, link.PendingReview.Head
 	}
 	h.scionRooms.leases.Store(key, held)
 	if err := h.im.RecordScionTarget(room.ID, issue.Number, target, revision, targetSource, 0, ""); err != nil {
@@ -420,9 +392,40 @@ func (h *Handler) startRepositoryClaim(ctx context.Context, c scionClient, room 
 func (held *conversationLease) describeRepositoryClaim(issue *scionIssue, repo string) {
 	issue.Repository = repo
 	issue.TargetBranch, issue.TargetRevision, issue.TargetSource = held.target, held.targetRevision, held.targetSource
-	if held.review > 0 {
+	if held.lease.commit != "" {
+		issue.SourceBranch, issue.SourceRevision = held.branch, held.lease.commit
+	} else if held.review > 0 {
 		issue.SourceBranch, issue.SourceRevision = held.branch, held.base
 	}
+}
+
+func verifyScionClaimSource(ctx context.Context, c scionClient, repo string, issue scionIssue, link apitypes.ScionIssueLink, review scionDeliveryReview, target, revision string) error {
+	branch, head := review.SourceBranch, review.Head
+	if link.PendingReview.Head != "" {
+		checkpoint := latestScionProgress(issue)
+		if link.TargetBranch != target || checkpoint.Branch != link.PendingReview.Branch || checkpoint.Commit != link.PendingReview.Head ||
+			link.Review != review.Number || issue.Submission != nil {
+			return errors.New("the pending review no longer matches the issue checkpoint or target")
+		}
+		branch, head = link.PendingReview.Branch, link.PendingReview.Head
+	}
+	expected := link.PendingReview.ExpectedHead
+	awaitingPush := scionRevision.MatchString(expected) && review.Head == expected
+	if review.Number > 0 && (review.State != "open" || !review.sameRepository(repo) || review.Target != target ||
+		review.SourceBranch != branch || review.Head != head && !awaitingPush) {
+		return errors.New("the existing review repository, branch or head does not match. Inspect the review before claiming")
+	}
+	refs, err := scionBranches(ctx, c)
+	if err != nil {
+		return err
+	}
+	if refs.tip(target) != revision || branch == "" || branch == target || refs.tip(branch) != head {
+		return errors.New("the existing review repository, branch or head does not match. Inspect the review before claiming")
+	}
+	if err := verifyScionTargetBase(ctx, c, revision, head); err != nil {
+		return fmt.Errorf("existing review does not include target %q. Reconcile and retest before claiming: %w", target, err)
+	}
+	return nil
 }
 
 func resolveScionClaimTarget(ctx context.Context, c scionClient, room apitypes.Room, issue scionIssue, in scionWorkInput) (string, string, string, error) {
@@ -453,7 +456,7 @@ func resolveScionClaimTarget(ctx context.Context, c scionClient, room apitypes.R
 			existingSource = "existing_review"
 		}
 	}
-	if existing == "" && link.Receipt != "" {
+	if existing == "" && (link.Receipt != "" || link.PendingReview.Head != "") {
 		existing = link.TargetBranch
 	}
 	target, source := in.Target, "explicit"
@@ -497,6 +500,37 @@ func repositoryInputVersions(ctx context.Context, c scionClient, room apitypes.R
 	return inputs, nil
 }
 
+// When retrying a checkpoint, verify local inputs against the published
+// commit. Never create a second commit just to retry a review request.
+func (h *Handler) matchesScionDelivery(ctx context.Context, c scionClient, room apitypes.Room, actor string, issue scionIssue, checkpoint scionProgress, in scionWorkInput) (bool, error) {
+	if len(in.WorkspaceFiles) != 0 {
+		if checkpoint.Agent != h.scionRoomAgentID(actor) {
+			return false, errors.New("only the submitter can retry a workspace_files delivery")
+		}
+		files, err := readScionWorkspaceFiles(room, issue, in)
+		if err != nil {
+			return false, err
+		}
+		defer files.close()
+		if err := verifyScionPublication(ctx, c, checkpoint.Commit, in.Revision, checkpoint.Branch, scionWorkspaceTrailer(files.digest)); err != nil {
+			return false, err
+		}
+		if err := verifyScionWorkspaceFiles(ctx, c, checkpoint.Commit, files); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	if in.Content != "" {
+		path, err := repositoryScionDeliveryPath(issue, in.Path)
+		if err != nil {
+			return false, err
+		}
+		actual, err := scionRead(ctx, c, checkpoint.Commit, path)
+		return actual == in.Content, err
+	}
+	return in.Revision == checkpoint.Commit && in.Branch == checkpoint.Branch, nil
+}
+
 func (h *Handler) deliverRepositoryScionIssue(ctx context.Context, c scionClient, room apitypes.Room, issue scionIssue, held *conversationLease, in scionWorkInput) (string, error) {
 	inputs, err := repositoryInputVersions(ctx, c, room, issue)
 	if err != nil {
@@ -506,6 +540,21 @@ func (h *Handler) deliverRepositoryScionIssue(ctx context.Context, c scionClient
 		return "", errors.New("prerequisite versions changed; release, reclaim and review the latest revisions before delivery")
 	}
 	lease := &held.lease
+	if pending := room.ScionIssueLinks[issue.Number].PendingReview; pending.Head != "" && held.path == "" && held.workspaceDigest == "" {
+		checkpoint := latestScionProgress(issue)
+		if checkpoint.Branch != pending.Branch || checkpoint.Commit != pending.Head || held.branch != pending.Branch || lease.commit != pending.Head {
+			return "", errors.New("the pending review checkpoint changed after reclaim")
+		}
+		same, err := h.matchesScionDelivery(ctx, c, room, held.owner, issue, checkpoint, in)
+		if err != nil {
+			return "", err
+		}
+		if !same {
+			return "", errors.New("retry the pending review with the source_branch and source_revision returned by claim")
+		}
+		in.Content, in.WorkspaceFiles = "", nil
+		in.Branch, in.Revision = checkpoint.Branch, checkpoint.Commit
+	}
 	refs, err := scionBranches(ctx, c)
 	if err != nil {
 		return "", err
@@ -636,6 +685,14 @@ func (h *Handler) deliverRepositoryScionIssue(ctx context.Context, c scionClient
 		return "", err
 	}
 	held.branch, held.base, held.path = item.Branch, item.Base, path
+	if err := c.Call(ctx, "issue_claim_heartbeat", lease.args(), nil); err != nil {
+		return "", err
+	}
+	if lease.commit == "" {
+		if err := verifyScionCommitBase(ctx, c, held); err != nil {
+			return "", err
+		}
+	}
 	if err := writeScionFile(ctx, c, lease, task, key, in.Content, held.base); err != nil {
 		return "", err
 	}
@@ -648,6 +705,18 @@ func (h *Handler) deliverRepositoryScionIssue(ctx context.Context, c scionClient
 		}
 	}
 	return lease.commit, nil
+}
+
+// Re-read both refs after the lease heartbeat, immediately before a local write.
+func verifyScionCommitBase(ctx context.Context, c scionClient, held *conversationLease) error {
+	refs, err := scionBranches(ctx, c)
+	if err != nil {
+		return err
+	}
+	if refs.tip(held.target) != held.targetRevision {
+		return fmt.Errorf("target branch %q advanced before publication. Reconcile its latest revision and retest", held.target)
+	}
+	return verifyResumedScionBranch(refs, held.branch, held.target, held.base, "")
 }
 
 func verifyResumedScionBranch(refs scionRefs, branch, target, base, commit string) error {
@@ -798,7 +867,7 @@ func lookupRepositoryReview(ctx context.Context, c scionClient, room apitypes.Ro
 		number = in.ReviewNumber
 	}
 	if in.Operation == "open_review" && number == 0 {
-		review, err = createRepositoryReview(ctx, c, room.ScionRepository, issue, refs, target, checkpoint, nil, false)
+		review, err = createRepositoryReview(ctx, c, room.ScionRepository, issue, refs, target, checkpoint, nil)
 	} else {
 		if number <= 0 {
 			return review, errors.New("provide review_number for this repository issue")

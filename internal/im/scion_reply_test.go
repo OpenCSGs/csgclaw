@@ -49,11 +49,22 @@ func TestScionRepositoryLinksSurviveRestart(t *testing.T) {
 	if err := s.LinkScionIssue(room.ID, 1, other.ID, 7); err != nil {
 		t.Fatal(err)
 	}
+	push := apitypes.ScionPendingReview{Branch: "feature", Head: "v2", ExpectedHead: "v1"}
+	create := apitypes.ScionPendingReview{Branch: "other", Head: "v3", Owner: "dev", CreatedAt: 100}
+	if err := s.RecordScionPendingReview(room.ID, 1, 7, "work", push); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordScionPendingReview(room.ID, 2, 0, "work", create); err != nil {
+		t.Fatal(err)
+	}
 	restored, err := NewServiceFromPath(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[int]apitypes.ScionIssueLink{1: {ThreadRootID: task.ID, Review: 7}, 2: {ThreadRootID: task.ID}}
+	want := map[int]apitypes.ScionIssueLink{
+		1: {ThreadRootID: task.ID, Review: 7, TargetBranch: "work", PendingReview: push},
+		2: {ThreadRootID: task.ID, TargetBranch: "work", PendingReview: create},
+	}
 	saved, ok := restored.Room(room.ID)
 	if !ok || !reflect.DeepEqual(saved.ScionIssueLinks, want) || len(saved.ScionWork) != 0 {
 		t.Fatalf("restored links = %+v, work = %+v", saved.ScionIssueLinks, saved.ScionWork)
@@ -61,6 +72,13 @@ func TestScionRepositoryLinksSurviveRestart(t *testing.T) {
 	delete(saved.ScionIssueLinks, 1)
 	if again, _ := restored.Room(room.ID); !reflect.DeepEqual(again.ScionIssueLinks, want) {
 		t.Fatal("room snapshot shares issue links with the service")
+	}
+	if err := restored.RecordScionTarget(room.ID, 1, "work", "base", "saved", 7, ""); err != nil {
+		t.Fatal(err)
+	}
+	saved, _ = restored.Room(room.ID)
+	if link := saved.ScionIssueLinks[1]; link.PendingReview != (apitypes.ScionPendingReview{}) || link.Receipt != "" || link.Review != 7 {
+		t.Fatalf("verified review retained pending state or claimed completion: %+v", link)
 	}
 }
 

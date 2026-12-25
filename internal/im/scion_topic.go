@@ -127,6 +127,14 @@ func (s *Service) RecordScionDelivery(roomID string, number int, review int, rec
 	return s.RecordScionTarget(roomID, number, target, "", "", review, receipt)
 }
 
+// RecordScionPendingReview saves only public references before the remote
+// request. A fresh claim must supply its own run ID and fencing token.
+func (s *Service) RecordScionPendingReview(roomID string, number, review int, target string, pending apitypes.ScionPendingReview) error {
+	return s.updateScionLink(roomID, number, "", review, &apitypes.ScionIssueLink{
+		TargetBranch: target, PendingReview: pending,
+	}, nil)
+}
+
 func (s *Service) RecordScionTarget(roomID string, number int, target, revision, source string, review int, receipt string) error {
 	if receipt == "" && review == 0 {
 		return s.updateScionTarget(roomID, number, target, revision, source)
@@ -183,8 +191,9 @@ func (s *Service) updateScionLink(roomID string, number int, source string, revi
 		// A claim can clear its delivery receipt while a previously submitted
 		// review remains live. Keep that review identity so release and reclaim
 		// still resolve to the same target and review.
-		if review > 0 || receipt.Receipt != "" {
+		if review > 0 || receipt.Receipt != "" || receipt.PendingReview.Head != "" {
 			link.Review = review
+			link.PendingReview = receipt.PendingReview
 		}
 		if receipt.TargetBranch != "" {
 			link.TargetBranch = receipt.TargetBranch

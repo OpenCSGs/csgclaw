@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,11 +16,21 @@ import (
 // Advance remote state at an exact operation boundary without timing a goroutine.
 type reviewGuardClient struct {
 	*testScion
-	after func(string, map[string]any)
+	after                 func(string, map[string]any)
+	failBefore, loseReply string
 }
 
 func (c *reviewGuardClient) Call(ctx context.Context, name string, args map[string]any, dest any) error {
+	if name == c.failBefore {
+		return errors.New("request not sent")
+	}
+	if name == c.loseReply {
+		dest = nil
+	}
 	err := c.testScion.Call(ctx, name, args, dest)
+	if err == nil && name == c.loseReply {
+		return errors.New("reply lost")
+	}
 	if err == nil && c.after != nil {
 		c.after(name, args)
 	}
@@ -206,5 +217,160 @@ func TestScionReviewGuardRetrySubmissionAfterTargetAdvance(t *testing.T) {
 	got := f.must("deliver", input)
 	if got.WorkspaceCommit != head || got.WorkspaceReview != 1 || f.commits != 1 || f.reviews != 1 || len(f.issues[516].Progress) != 2 {
 		t.Fatalf("retry failed to reuse the verified publication: %+v", got)
+	}
+}
+
+func TestScionReviewGuardHeartbeat(t *testing.T) {
+	for _, mode := range []string{"text", "branch_only"} {
+		for _, change := range []string{"work", "delete work", "feature", "trunk"} {
+			t.Run(mode+"/"+change, func(t *testing.T) {
+				f := newReviewGuardFixture(t)
+				input := f.published
+				input.Outcome = "branch_only"
+				if mode == "text" {
+					f.must("deliver", f.published)
+					f.must("resume", scionWorkInput{})
+					input = scionWorkInput{Path: "change.txt", Content: "follow-up"}
+				}
+				f.after = func(name string, args map[string]any) {
+					if name != "issue_claim_heartbeat" || (args["commit"] != nil) != (mode == "branch_only") {
+						return
+					}
+					f.after = nil
+					if change == "delete work" {
+						delete(f.branches, "work")
+					} else {
+						f.branches[change] = strings.Repeat("d", 66)
+					}
+				}
+				_, err := f.do("deliver", input)
+				room, _ := f.h.im.Room(f.room.ID)
+				link := room.ScionIssueLinks[516]
+				if change == "trunk" {
+					if err != nil || link.Receipt == "" {
+						t.Fatalf("unrelated default branch blocked delivery: %v", err)
+					}
+					return
+				}
+				if err == nil || f.commitAttempts != 0 || f.issues[516].Claim == nil || link.Receipt != "" {
+					t.Fatalf("stale delivery: attempts=%d link=%+v err=%v", f.commitAttempts, link, err)
+				}
+			})
+		}
+	}
+}
+
+func TestScionReviewGuardReclaimPendingMutation(t *testing.T) {
+	for _, mode := range []string{"lost create", "failed push", "lost push", "workspace push"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newReviewGuardFixture(t)
+			input := f.published
+			if mode == "lost create" {
+				f.loseReply = "review_create"
+			} else {
+				f.must("deliver", input)
+				f.must("resume", scionWorkInput{})
+				input = scionWorkInput{Path: "change.txt", Content: "follow-up"}
+				if mode == "workspace push" {
+					input = scionWorkInput{WorkspaceFiles: []string{"change.txt"}, Revision: f.published.Revision}
+				}
+				if mode == "lost push" {
+					f.loseReply = "review_push"
+				} else {
+					f.failBefore = "review_push"
+				}
+			}
+			if _, err := f.do("deliver", input); err == nil || f.reviews != 1 {
+				t.Fatalf("expected pending mutation: %v", err)
+			}
+			f.loseReply, f.failBefore = "", ""
+			head, key := f.branches["feature"], f.reviewKey
+			retry := scionWorkInput{Branch: "feature", Revision: head}
+			branchOnly := retry
+			branchOnly.Outcome = "branch_only"
+			if _, err := f.do("deliver", branchOnly); err == nil {
+				t.Fatal("bypassed pending review with branch_only")
+			}
+			f.must("release", scionWorkInput{})
+			saved, _ := f.h.im.Room(f.room.ID)
+			if saved.ScionIssueLinks[516].Receipt != "" {
+				t.Fatal("pending review recorded as completed")
+			}
+			reject := func(in scionWorkInput) {
+				t.Helper()
+				if _, err := f.do("claim", in); err == nil || f.issues[516].Claim != nil {
+					t.Fatal("claimed despite conflicting review or checkpoint")
+				}
+			}
+			reject(scionWorkInput{Target: "trunk"})
+			f.branches["feature"] = strings.Repeat("e", 66)
+			reject(scionWorkInput{})
+			f.branches["feature"] = head
+			progress := f.issues[516].Progress
+			progress[len(progress)-1].Commit = strings.Repeat("e", 66)
+			reject(scionWorkInput{})
+			progress[len(progress)-1].Commit = head
+			if mode != "lost create" {
+				previous := f.review.Head
+				f.review.Head = strings.Repeat("f", 66)
+				reject(scionWorkInput{})
+				f.review.Head = previous
+			}
+			for range 2 {
+				claim := f.must("claim", scionWorkInput{})
+				if claim.TargetBranch != "work" || claim.SourceBranch != "feature" || claim.SourceRevision != head {
+					t.Fatalf("wrong retry identity: %+v", claim)
+				}
+			}
+			if _, err := f.do("deliver", branchOnly); err == nil {
+				t.Fatal("dropped pending review on reclaim")
+			}
+			if _, err := f.do("deliver", scionWorkInput{Branch: "trunk", Revision: f.branches["trunk"]}); err == nil {
+				t.Fatal("replaced pending source on reclaim")
+			}
+			if _, err := f.do("deliver", scionWorkInput{Path: "change.txt", Content: "unrelated"}); err == nil {
+				t.Fatal("replaced pending content on reclaim")
+			}
+			if mode == "lost push" || mode == "workspace push" {
+				retry = input
+			}
+			got := f.must("deliver", retry)
+			if got.WorkspaceCommit != head || got.WorkspaceReview != 1 || f.review.Head != head || f.review.Target != "work" || f.reviews != 1 || f.reviewKey != key || f.commits > 1 {
+				t.Fatalf("did not finish the original review: %+v", got)
+			}
+			f.must("resume", scionWorkInput{})
+			f.must("deliver", scionWorkInput{Path: "change.txt", Content: "another change"})
+		})
+	}
+}
+
+func TestScionReviewGuardExpiredCreate(t *testing.T) {
+	f := newReviewGuardFixture(t)
+	f.loseReply = "review_create"
+	if _, err := f.do("deliver", f.published); err == nil {
+		t.Fatal("expected lost response")
+	}
+	f.loseReply = ""
+	f.must("release", scionWorkInput{})
+	saved, _ := f.h.im.Room(f.room.ID)
+	pending := saved.ScionIssueLinks[516].PendingReview
+	pending.CreatedAt = 1
+	if err := f.h.im.RecordScionPendingReview(f.room.ID, 516, 0, "work", pending); err != nil {
+		t.Fatal(err)
+	}
+	f.reviewKey = "" // Scion no longer remembers the idempotency key.
+	f.must("claim", scionWorkInput{})
+	if _, err := f.do("deliver", f.published); err == nil || !strings.Contains(err.Error(), "review_number") || f.reviews != 1 {
+		t.Fatalf("replayed expired create: %v", err)
+	}
+	retry := f.published
+	retry.ReviewNumber = 1
+	f.review.Target = "trunk"
+	if _, err := f.do("deliver", retry); err == nil || f.issues[516].Submission != nil {
+		t.Fatal("accepted a different target")
+	}
+	f.review.Target = "work"
+	if got := f.must("deliver", retry); got.WorkspaceReview != 1 || f.reviews != 1 {
+		t.Fatal("did not recover existing review")
 	}
 }

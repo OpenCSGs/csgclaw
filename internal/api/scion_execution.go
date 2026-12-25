@@ -162,6 +162,9 @@ func publishScionFile(ctx context.Context, c scionClient, l *scionLease, room ap
 	if t.ScionBranch == "" {
 		t.ScionBranch = room.ScionBranch
 	}
+	if err := c.Call(ctx, "issue_claim_heartbeat", l.args(), nil); err != nil {
+		return err
+	}
 	if err := writeScionFile(ctx, c, l, t, key, content, expectedBase); err != nil {
 		return err
 	}
@@ -182,9 +185,6 @@ func writeScionFile(ctx context.Context, c scionClient, l *scionLease, t taskcor
 	}
 	if l.content != "" && content != l.content {
 		return errors.New("retry this publication with the original file content")
-	}
-	if err := c.Call(ctx, "issue_claim_heartbeat", l.args(), nil); err != nil {
-		return err
 	}
 	if l.commit == "" {
 		l.content = content
