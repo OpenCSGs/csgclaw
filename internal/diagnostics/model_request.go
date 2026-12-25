@@ -133,3 +133,16 @@ func (r *Record) FinishStreamRetry(failure *ModelRequestStatus) {
 	}
 	r.Capture(modelRequestEvent, status)
 }
+
+// LatestModelRequest returns a snapshot without replacing the UI observer.
+func (r *Record) LatestModelRequest() ModelRequestStatus {
+	if r == nil {
+		return ModelRequestStatus{}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.modelRequestStatus == nil {
+		return ModelRequestStatus{}
+	}
+	return *r.modelRequestStatus
+}

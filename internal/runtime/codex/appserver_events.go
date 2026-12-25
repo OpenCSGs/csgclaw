@@ -239,7 +239,7 @@ func (m *appServerManager) handleRawTurnCompleted(runtimeID string, live *liveSe
 		if waiter != nil && waiter.hasStructuredOutputBoundary() {
 			result.success, result.stopReason, result.activity = true, StopReasonEndTurn, "turn:structured-output"
 		} else {
-			result.err = &contract.TurnError{Code: contract.ErrorRuntimeInterrupted, Message: "codex turn " + status}
+			result.err = &contract.TurnError{Code: contract.ErrorRuntimeInterrupted, UnexpectedInterrupt: status == "interrupted", Message: "codex turn " + status}
 			cancelInput = true
 		}
 	default:

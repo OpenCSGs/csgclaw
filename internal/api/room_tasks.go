@@ -41,6 +41,13 @@ func (h *Handler) endRoomWorkerTurn(end roomtask.WorkerTurnEnd) error {
 		return nil
 	}
 	actor := h.participantBridgeTargetForRoomMember(end.ParticipantID).bridgeID
+	if end.RecoveryRequired {
+		reason := end.Failure
+		if end.Stopped {
+			reason = "Worker stopped with unverified operations"
+		}
+		return h.roomTaskSvc.WorkerUncertain(end.RoomID, end.TaskID, actor, end.Attempt, reason)
+	}
 	if end.Stopped {
 		return h.roomTaskSvc.WorkerStopped(end.RoomID, end.TaskID, actor, end.Attempt)
 	}

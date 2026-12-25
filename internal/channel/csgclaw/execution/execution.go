@@ -389,20 +389,13 @@ func (a *Adapter) Run(ctx context.Context, binding channel.Binding, event channe
 		memorySource = &contract.MemorySource{UserID: event.MemoryUserID, RoomID: turn.RoomID,
 			MessageID: turn.SourceMessageID, Text: event.MemoryText, ReplyTo: event.ThreadRootID, Locale: event.Locale}
 	}
-	var limits contract.TurnLimits
-	if current.Role == roomtask.TurnRoleWorker && turn.TaskID != "" {
-		limits = contract.TurnLimits{Tools: roomtask.WorkerToolsPerTurn, Tokens: roomtask.WorkerTokensPerTurn, Duration: 30 * time.Minute}
-	}
-	var checkpoint func(contract.WorkerCheckpoint, bool) *contract.TurnError
-	var currentDispatch func() bool
-	if current.Worker != nil {
-		currentDispatch = current.Worker.Current
-		checkpoint = current.Worker.Checkpoint
+	var worker *contract.WorkerDispatch
+	if g := current.Worker; g != nil {
+		worker = &contract.WorkerDispatch{TaskID: turn.TaskID, Attempt: g.Attempt(), Current: g.Current, CanResume: g.CanResume, Checkpoint: g.Checkpoint}
 	}
 	result := conversation.Run(ctx, agentengine.TurnRequest{
-		DirectFiles: event.DirectFiles,
-		Current:     currentDispatch, Checkpoint: checkpoint,
-		Limits:                 limits,
+		DirectFiles:            event.DirectFiles,
+		Worker:                 worker,
 		MemorySource:           memorySource,
 		RoomConfiguration:      session,
 		VideoRetry:             event.VideoRetry,
@@ -424,15 +417,15 @@ func (a *Adapter) Run(ctx context.Context, binding channel.Binding, event channe
 }
 
 func (a *Adapter) reportWorkerTurnEnd(turn channel.TurnContext, result agentengine.TurnResult, stopped bool, startedAt time.Time) {
-	if a.workerTurnEnd == nil || (!stopped && result.Status == agentengine.TurnCanceled && result.Error == nil) {
+	if a.workerTurnEnd == nil || (!stopped && !result.WorkerRecoveryRequired && result.Status == agentengine.TurnCanceled && result.Error == nil) {
 		return
 	}
-	if !stopped && result.Status == agentengine.TurnSucceeded && len(result.Interactions) != 0 {
+	if !stopped && !result.WorkerRecoveryRequired && result.Status == agentengine.TurnSucceeded && len(result.Interactions) != 0 {
 		return
 	}
 	end := roomtask.WorkerTurnEnd{
 		RoomID: turn.RoomID, TaskID: turn.TaskID, ParticipantID: turn.ParticipantID,
-		Attempt: turn.TaskAttempt, StartedAt: startedAt,
+		Attempt: turn.TaskAttempt, StartedAt: startedAt, RecoveryRequired: result.WorkerRecoveryRequired,
 	}
 	switch {
 	case stopped:
@@ -463,6 +456,8 @@ func (a *Adapter) reportWorkerTurnEnd(turn channel.TurnContext, result agentengi
 		// Worker that reported a real failure with a defect report). Keep them
 		// so the Manager can review and accept the work instead of losing it.
 		end.Result = workerTurnResult(result.Output, result.Files)
+	case result.Status == agentengine.TurnSucceeded && result.WorkerRecoveryRequired:
+		end.Failure = "Worker finished with unconfirmed tool effects"
 	case result.Status == agentengine.TurnSucceeded:
 		// A worker can end its turn without calling the task report tool. The
 		// final answer is still the result of that attempt, so submit it for
@@ -626,6 +621,7 @@ func (a *Adapter) complete(ctx context.Context, turn channel.TurnContext, result
 			// and files so the Manager can still review and accept the work.
 			degraded := failed(agentengine.ErrorRuntimeFailed, "deliver turn result: "+err.Error())
 			degraded.Output, degraded.Files = result.Output, result.Files
+			degraded.WorkerRecoveryRequired = result.WorkerRecoveryRequired
 			outcome.Result = degraded
 			if record := diagnostics.From(ctx); record != nil {
 				record.Failure("delivery_failed", "delivery", err.Error())

@@ -201,7 +201,7 @@ func (c *conversations) Run(ctx context.Context, request TurnRequest, sink Event
 			return result
 		}
 	}
-	if request.Current != nil && !request.Current() {
+	if request.Worker != nil && !request.Worker.Current() {
 		result := TurnResult{Status: TurnCanceled}
 		turn.cancel()
 		c.engine.complete(identity, turn, result)
@@ -344,7 +344,7 @@ func (c *conversations) Run(ctx context.Context, request TurnRequest, sink Event
 	diagnostics.From(turn.ctx).Capture("runtime.input", runtimeRequest)
 	captureTurnInputFiles(turn.ctx, runtimeRequest)
 	memoryTicket := c.prepareMemory(&runtimeRequest)
-	result := runWithLimits(turn.ctx, runtimeAdapter, runtimeRequest, orderedSink)
+	result := runTurn(turn.ctx, runtimeAdapter, runtimeRequest, orderedSink)
 	for _, file := range result.RuntimeFiles {
 		captureTurnOutputFile(turn.ctx, file)
 	}
@@ -778,6 +778,13 @@ func controlDone(control *conversationControl, turn *activeTurn) <-chan struct{}
 }
 
 func sameTurnRequest(left, right TurnRequest) bool {
+	// Compare dispatch identity, never the callback closures or mutable counters.
+	if left.Worker != nil && right.Worker != nil {
+		if left.Worker.TaskID != right.Worker.TaskID || left.Worker.Attempt != right.Worker.Attempt {
+			return false
+		}
+		left.Worker, right.Worker = nil, nil
+	}
 	left.Admission = ""
 	right.Admission = ""
 	return reflect.DeepEqual(left, right)

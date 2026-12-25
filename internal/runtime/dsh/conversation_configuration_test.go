@@ -3,6 +3,7 @@ package dsh
 import (
 	"context"
 	"strings"
+	"time"
 
 	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/dshcli"
@@ -181,5 +182,73 @@ func TestStartRejectsResponsesProfileFromConversationState(t *testing.T) {
 	rt.mu.Unlock()
 	if launched {
 		t.Fatal("Start launched a process for an incompatible profile")
+	}
+}
+
+func TestWorkerDSHCrashResumesSavedACPSession(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX helper")
+	}
+	root := t.TempDir()
+	launcher := filepath.Join(root, "dsh-test")
+	if err := os.WriteFile(launcher, []byte("#!/bin/sh\nexec \"$DSH_TEST_BINARY\" -test.run=TestDSHHelperProcess\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GO_WANT_DSH_HELPER_PROCESS", "1")
+	t.Setenv("DSH_TEST_BINARY", os.Args[0])
+	t.Setenv("DSH_TEST_UNIQUE_SESSIONS", "1")
+	t.Setenv("DSH_TEST_HANG_PROMPT", "1")
+	profile := agentruntime.Profile{BaseURL: "https://gateway.example/v1", APIKey: "test-key", ModelID: "test-model", ReasoningEffort: "auto"}
+	ref := AgentRef{ID: "agent-worker", Name: "worker", RuntimeID: "rt-worker", Profile: profile}
+	rt := New(Dependencies{
+		ResolveBinary:      func(context.Context) (dshcli.Info, error) { return dshcli.Info{Path: launcher}, nil },
+		ResolveAgent:       func(agentruntime.Handle) (AgentRef, error) { return ref, nil },
+		AgentHome:          func(string) (string, error) { return filepath.Join(root, "agent"), nil },
+		ResolveRoomProfile: func(string, string, taskconfig.Config) (agentruntime.Profile, error) { return profile, nil },
+	})
+	defer rt.Close()
+	dir := filepath.Join(root, "work")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("done"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var session string
+	req := contract.TurnRequest{ID: "worker", ConversationKey: "room:task:1", Worker: &contract.WorkerDispatch{}, Input: []contract.InputPart{{Kind: contract.InputPartText, Text: "original"}},
+		RoomConfiguration: &contract.RoomConfiguration{RoomID: "room", Configuration: taskconfig.Config{WorkspaceDir: dir}},
+		BeforePrompt: func(id string) *contract.TurnError {
+			if session != "" && session != id {
+				t.Errorf("new session %q replaced %q", id, session)
+			}
+			session = id
+			return nil
+		},
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	adapter := rt.Conversation(ref.RuntimeID)
+	result := adapter.Run(ctx, req, contract.EventSinkFunc(func(_ context.Context, event contract.TurnEvent) error {
+		if event.Kind == contract.TurnEventThoughtDelta {
+			proc, err := rt.process(ref.RuntimeID)
+			if err != nil {
+				return err
+			}
+			return proc.cmd.Process.Kill()
+		}
+		return nil
+	}))
+	if !result.Dispatched || result.Error == nil || result.Error.Code != contract.ErrorRuntimeExited || session == "" {
+		t.Fatalf("exit not recognized: %+v %v", result, result.Error)
+	}
+	t.Setenv("DSH_TEST_HANG_PROMPT", "0")
+	req.Input[0].Text = "continue"
+	req.Continuation = contract.ContinuationRequireExisting
+	result = adapter.Run(ctx, req, nil)
+	for _, file := range result.RuntimeFiles {
+		file.Cleanup()
+	}
+	if result.Status != contract.TurnSucceeded {
+		t.Fatalf("resume: %+v %v", result, result.Error)
 	}
 }

@@ -220,6 +220,11 @@ func (h *Handler) registerScionWorkspaceTools(agentID string) {
 }
 
 type conversationLease struct {
+	// A remote claim can outlive a failed local write. Retain the validated
+	// review number until the claim metadata has been saved.
+	claimPending     bool
+	reconciledReview int
+
 	inputs         map[int]string
 	owner          string
 	sourceID       string

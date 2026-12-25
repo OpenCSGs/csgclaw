@@ -80,7 +80,7 @@ func TestManualCompactionStrictResumeChecksSavedThreadIdentity(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = manager.Stop(context.Background(), SessionHandle{RuntimeID: spec.RuntimeID}) })
 			live := manager.liveSession(spec.RuntimeID)
-			err := manager.resumeCompactionThread(context.Background(), live, "room:test", test.saved)
+			err := manager.resumeBoundThread(context.Background(), live, "room:test", test.saved)
 			if (err != nil) != test.wantError {
 				t.Fatalf("strict resume: %v", err)
 			}

@@ -36,6 +36,7 @@ type WorkerTurnEnd struct {
 	StartedAt                     time.Time
 	Attempt                       int
 	Stopped                       bool
+	RecoveryRequired              bool
 	Succeeded                     bool
 	Result                        string
 	Failure                       string
@@ -47,8 +48,6 @@ type Service struct {
 	roster       func(string) (Roster, bool)
 	send         func(Projection) error
 	closingRooms map[string]bool
-	// pendingUsage is the parent total already observed but not yet checkpointed.
-	pendingUsage map[string]workerUsage
 	// pendingDelivery marks rooms whose durable events have not been fully
 	// projected yet. A no-op mutation must still retry delivery while this is
 	// set (for example, retrying a report whose first delivery failed), but
@@ -426,10 +425,6 @@ func (s *Service) Dispatch(room, id, assignee string) error {
 		if t.Status == taskcore.StatusCompleted || t.Status == taskcore.StatusReview {
 			return fmt.Errorf("review the submitted result before dispatching again")
 		}
-		setBudget(&a.Root, len(a.Children))
-		if s.pendingUsage[a.Root.ID].exhausts(&a.Root) {
-			return ErrWorkerBudget
-		}
 		if !dependenciesReady(a, t) {
 			return fmt.Errorf("waiting for predecessor acceptance by the manager")
 		}
@@ -668,6 +663,12 @@ func (s *Service) WorkerFailed(room, id, actor string, attempt int, result, reas
 	return s.workerTurnEnded(room, id, actor, attempt, taskcore.StatusFailed, result, reason)
 }
 
+// WorkerUncertain records the verification requirement with the task outcome.
+// The previous checkpoint may be absent or stale after a persistence failure.
+func (s *Service) WorkerUncertain(room, id, actor string, attempt int, reason string) error {
+	return s.workerTurnEnded(room, id, actor, attempt, taskcore.StatusBlocked, "", reason)
+}
+
 // WorkerSucceeded closes a worker turn that produced a final answer without
 // calling the task report tool. The result is submitted for Manager review,
 // not accepted: a Worker must never self-accept its own work.
@@ -771,15 +772,35 @@ func (s *Service) workerTurnEnded(room, id, actor string, attempt int, status, r
 		if t == nil || t.AssignedTo != actor || t.Attempt != attempt || attempt < 1 {
 			return fmt.Errorf("stale worker turn outcome")
 		}
-		if !running(*t) || t.RecoveryRequired || Terminal(a.Root.Status) {
+		if t.RecoveryRequired || Terminal(a.Root.Status) {
+			return nil
+		}
+		// A Worker can submit a result through the task API before its
+		// runtime finishes. Hold that submission for verification without
+		// discarding its artifacts or reopening an already accepted attempt.
+		if !running(*t) {
+			if status != taskcore.StatusBlocked || t.Status != taskcore.StatusReview {
+				return nil
+			}
+			t.RecoveryRequired = true
+			t.Error, t.UpdatedAt = reason, time.Now().UTC()
+			feedback(a, r, t, t.ID+": "+reason+". Verify the tool effects before reviewing this result.")
+			return nil
+		}
+		if status == taskcore.StatusBlocked || (t.CheckpointAttempt == attempt && t.CheckpointPending > 0) {
+			// Block automatic Manager reassignment until outstanding effects
+			// have been checked through the existing recovery workflow.
+			status = taskcore.StatusBlocked
+			t.RecoveryRequired = true
+			if reason == "" {
+				reason = "Worker finished with unconfirmed tool effects"
+			}
+			reason += ". Verify outstanding tool effects and saved work before task recovery."
+		} else if status != taskcore.StatusCancelled && (t.WaitingOnManager || len(t.WaitingOnMessageIDs) > 0) {
+			// A delivered question survives a crash unless verification must come first.
 			return nil
 		}
 		if status == taskcore.StatusReview {
-			// A question is not a deliverable. Keep the attempt alive until the
-			// Manager answers; the reply will clear WaitingOnManager.
-			if t.WaitingOnManager || len(t.WaitingOnMessageIDs) > 0 {
-				return nil
-			}
 			if !worker(r, actor) {
 				return fmt.Errorf("worker is no longer a room member")
 			}

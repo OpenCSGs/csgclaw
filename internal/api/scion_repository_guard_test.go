@@ -8,7 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/im"
@@ -913,4 +916,91 @@ func TestScionBranchOnlyReviewAcceptsVerifiedSuccessor(t *testing.T) {
 	if f.review.State != "landed" {
 		t.Fatalf("review did not land: %+v", f.review)
 	}
+}
+
+func TestScionClaimRenewalAfterTargetSaveFailure(t *testing.T) {
+	h, room, remote := repositoryTestRoom(t)
+	dir := filepath.Join(t.TempDir(), "store")
+	path := filepath.Join(dir, "im.json")
+	if err := im.SaveBootstrap(path, h.im.Bootstrap()); err != nil {
+		t.Fatal(err)
+	}
+	messages, err := im.NewServiceFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.im = messages
+	remote.issues[1] = scionIssue{Number: 1, State: "open", Lane: "ready"}
+	client := &reviewGuardClient{testScion: remote}
+	h.scionRooms.connect = func(context.Context, apitypes.Room) (scionClient, error) { return client, nil }
+	synctest.Test(t, func(t *testing.T) {
+		var heartbeats atomic.Int32
+		client.after = func(name string, _ map[string]any) {
+			switch name {
+			case "issue_claim":
+				// Fail the first local write only after the remote claim succeeded.
+				if err := os.Rename(dir, dir+".saved"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(dir, []byte("blocked"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "issue_claim_heartbeat":
+				heartbeats.Add(1)
+			}
+		}
+		shutdown := make(chan struct{})
+		h.eventStreamShutdown = shutdown
+		defer close(shutdown)
+		work := func(op string) error {
+			_, err := h.scionConversation(t.Context(), room.ID, "dev", scionWorkInput{Operation: op, Number: 1}, false)
+			return err
+		}
+		if err := work("claim"); err == nil || remote.claims != 1 {
+			t.Fatalf("missing target save failure: %v (claims=%d)", err, remote.claims)
+		}
+		if err := work("deliver"); err == nil || !strings.Contains(err.Error(), "Retry claim") {
+			t.Fatalf("delivery before target was persisted: %v", err)
+		}
+		synctest.Wait()
+		time.Sleep(time.Minute + time.Second)
+		synctest.Wait()
+		if got := heartbeats.Load(); got != 1 {
+			t.Fatalf("periodic heartbeats before retry=%d, want 1", got)
+		}
+		if err := os.Remove(dir); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(dir+".saved", dir); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := work("claim"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		synctest.Wait()
+		before := heartbeats.Load()
+		time.Sleep(2*time.Minute + time.Second)
+		synctest.Wait()
+		if got := heartbeats.Load() - before; remote.claims != 1 || got != 2 {
+			t.Fatalf("claims=%d periodic heartbeats=%d, want 1 and 2", remote.claims, got)
+		}
+		saved, err := im.NewServiceFromPath(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		restored, ok := saved.Room(room.ID)
+		if !ok || restored.ScionIssueLinks[1].TargetRevision != remote.branches["trunk"] {
+			t.Fatal("retry did not persist the target")
+		}
+		if err := work("release"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute + time.Second)
+		synctest.Wait()
+		if heartbeats.Load() != before+2 {
+			t.Fatal("renewal continued after release")
+		}
+	})
 }

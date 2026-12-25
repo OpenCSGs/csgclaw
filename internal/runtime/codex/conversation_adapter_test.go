@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"csgclaw/internal/activity"
 	"csgclaw/internal/agentengine/contract"
@@ -249,4 +251,62 @@ func TestWorkspaceImagePreviewUsesOpenedFileAfterPathReplacement(t *testing.T) {
 	if err != nil || string(got) != "uploaded" {
 		t.Fatalf("preview=%q error=%v", got, err)
 	}
+}
+
+// Delay the reliable pump until after the RPC returns. The first delivery
+// uses the channel, the tool and terminal marker must come from the queue.
+type backloggedWorkerBackend struct {
+	ConversationBackend
+	sub          *sessionSubscription
+	omitTerminal bool
+}
+
+func (*backloggedWorkerBackend) EnsureEngineSession(context.Context, string, string) (string, error) {
+	return "thread", nil
+}
+func (b *backloggedWorkerBackend) SubscribeSession(string, string) (<-chan SessionEvent, func()) {
+	s := &sessionSubscription{ch: make(chan SessionEvent, 1), done: make(chan struct{}), stopped: make(chan struct{}), reliableWake: make(chan struct{}, 1)}
+	b.sub = s
+	s.deliver(SessionEvent{RuntimeID: "rt", SessionID: "thread", Kind: SessionEventTextDelta, Text: "working"})
+	s.deliver(SessionEvent{RuntimeID: "rt", SessionID: "thread", Kind: SessionEventToolCallStart, ToolCallID: "write", ToolStatus: "started"})
+	go func() {
+		time.Sleep(time.Millisecond)
+		s.pumpReliable()
+	}()
+	return s.ch, func() { close(s.done); <-s.stopped }
+}
+
+func (b *backloggedWorkerBackend) PromptTurn(_ context.Context, _ string, req PromptRequest) error {
+	req.OnAccepted()
+	err := &contract.TurnError{Code: contract.ErrorRuntimeExited, Message: "crash"}
+	if !b.omitTerminal {
+		b.sub.deliver(promptFailedEvent("rt", "thread", err))
+	}
+	return err
+}
+
+func TestWorkerFailureDrainsReliableQueue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		adapter := NewConversationAdapter("rt", &backloggedWorkerBackend{})
+		seen := 0
+		r := adapter.Run(t.Context(), contract.TurnRequest{ID: "turn", ConversationKey: "room", Worker: &contract.WorkerDispatch{}}, contract.EventSinkFunc(func(_ context.Context, e contract.TurnEvent) error {
+			if e.Tool != nil && e.Tool.ID == "write" {
+				seen++
+			}
+			return nil
+		}))
+		if seen != 1 || r.Error == nil || r.Error.Code != contract.ErrorRuntimeExited || !r.Dispatched {
+			t.Fatalf("tool starts = %d, result %+v", seen, r)
+		}
+	})
+}
+
+func TestWorkerFailureMissingTerminalRequiresRecovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		adapter := NewConversationAdapter("rt", &backloggedWorkerBackend{omitTerminal: true})
+		r := adapter.Run(t.Context(), contract.TurnRequest{ID: "turn", ConversationKey: "room", Worker: &contract.WorkerDispatch{}}, nil)
+		if !r.WorkerRecoveryRequired || r.Error == nil || r.Error.Code != contract.ErrorRuntimeExited || !r.Dispatched {
+			t.Fatalf("unconfirmed stream allowed recovery: %+v", r)
+		}
+	})
 }

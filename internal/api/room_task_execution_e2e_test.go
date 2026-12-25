@@ -13,6 +13,7 @@ import (
 
 	"csgclaw/internal/agentengine"
 	agent "csgclaw/internal/agentengine/agents"
+	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/apiclient"
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/channel/csgclaw/binding"
@@ -31,21 +32,32 @@ import (
 // claims and submits the supplied task through the same HTTP client as the CLI.
 type roomTaskExecutionRuntime struct {
 	uiFixtureRuntime
-	run func(context.Context, agentengine.TurnRequest) agentengine.TurnResult
+	run func(context.Context, agentengine.TurnRequest, agentengine.EventSink) agentengine.TurnResult
 }
 
 func (r *roomTaskExecutionRuntime) Conversation(string) agentengine.RuntimeConversation { return r }
-func (r *roomTaskExecutionRuntime) Run(ctx context.Context, request agentengine.TurnRequest, _ agentengine.EventSink) agentengine.TurnResult {
-	return r.run(ctx, request)
+func (r *roomTaskExecutionRuntime) Run(ctx context.Context, request agentengine.TurnRequest, sink agentengine.EventSink) agentengine.TurnResult {
+	result := r.run(ctx, request, sink)
+	if result.Error != nil && result.Error.Code == contract.ErrorRuntimeExited {
+		if err := sink.Emit(ctx, agentengine.TurnEvent{Kind: agentengine.TurnEventTextDelta, Text: "verified existing file"}); err != nil {
+			return agentengine.TurnResult{Status: agentengine.TurnFailed}
+		}
+	}
+	return result
 }
 
 func TestRoomTaskDispatchClaimAndDeliveryEndToEnd(t *testing.T) {
 	for _, tc := range []struct {
 		name                                           string
 		failOldProjection, failWorkerStart, stopWorker bool
-		omitReport                                     bool
+		omitReport, crashAfterClaim, successfulTurn    bool
+		uncertain                                      string
 	}{
 		{name: "worker submits"},
+		{name: "uncertain canceled tool", uncertain: "canceled"},
+		{name: "uncertain canceled tool with successful turn", uncertain: "canceled", successfulTurn: true},
+		{name: "uncertain failed checkpoint", uncertain: "checkpoint"},
+		{name: "resume after claimed worker crash", crashAfterClaim: true},
 		{name: "worker returns deliverable without reporting", omitReport: true},
 		{name: "claim with projection unavailable", failOldProjection: true},
 		{name: "runtime fails before claim", failWorkerStart: true},
@@ -115,7 +127,7 @@ func TestRoomTaskDispatchClaimAndDeliveryEndToEnd(t *testing.T) {
 				reportedError = "stopped by user"
 			}
 			var runs atomic.Int32
-			rt.run = func(ctx context.Context, request agentengine.TurnRequest) agentengine.TurnResult {
+			rt.run = func(ctx context.Context, request agentengine.TurnRequest, sink agentengine.EventSink) agentengine.TurnResult {
 				_, taskID, isWorker := strings.Cut(string(request.ConversationKey), ":task:")
 				if !isWorker {
 					for _, input := range request.Input {
@@ -129,7 +141,14 @@ func TestRoomTaskDispatchClaimAndDeliveryEndToEnd(t *testing.T) {
 					}
 					return agentengine.TurnResult{Status: agentengine.TurnSucceeded}
 				}
-				runs.Add(1)
+				if request.BeforePrompt == nil || request.Worker == nil {
+					t.Error("missing Worker guard")
+					return agentengine.TurnResult{Status: agentengine.TurnFailed}
+				}
+				if failure := request.BeforePrompt("session-" + taskID); failure != nil {
+					return agentengine.TurnResult{Status: agentengine.TurnFailed, Error: failure}
+				}
+				invocation := runs.Add(1)
 				select {
 				case started <- taskID:
 				default:
@@ -144,7 +163,11 @@ func TestRoomTaskDispatchClaimAndDeliveryEndToEnd(t *testing.T) {
 					return agentengine.TurnResult{Status: agentengine.TurnFailed, Error: &agentengine.TurnError{Code: agentengine.ErrorRuntimeFailed, Message: workerFailure}}
 				}
 				task, err := workerClient.GetRoomTask(ctx, room.ID, taskID)
-				if err == nil {
+				if err == nil && tc.crashAfterClaim && invocation > 1 {
+					if request.Continuation != contract.ContinuationRequireExisting || len(request.Input) != 1 || !strings.Contains(request.Input[0].Text, "verified existing file") || task.ClaimedBy != "pt-dev" || task.Attempt != 1 {
+						err = fmt.Errorf("resumed without original claim and saved work")
+					}
+				} else if err == nil {
 					failProjection.Store(tc.failOldProjection)
 					var claimed apitypes.RoomTask
 					claimed, err = workerClient.ClaimRoomTask(ctx, room.ID, taskID, task.Attempt)
@@ -152,6 +175,35 @@ func TestRoomTaskDispatchClaimAndDeliveryEndToEnd(t *testing.T) {
 					if err == nil && (claimed.Status != taskcore.StatusInProgress || claimed.ClaimedBy != "pt-dev") {
 						err = fmt.Errorf("claim not committed: %+v", claimed)
 					}
+				}
+				if err == nil && tc.uncertain != "" {
+					tool := contract.ToolActivity{ID: "write", Kind: "exec_command", Status: "started"}
+					err = sink.Emit(ctx, agentengine.TurnEvent{Kind: agentengine.TurnEventToolCallStart, Tool: &tool})
+					if err != nil {
+						finished <- err
+						return agentengine.TurnResult{Status: agentengine.TurnFailed}
+					}
+					if tc.uncertain == "canceled" {
+						tool.Status = "canceled"
+						err = sink.Emit(ctx, agentengine.TurnEvent{Kind: agentengine.TurnEventToolCallUpdate, Tool: &tool})
+					} else {
+						// The one pending write is still below the batching threshold.
+						// Fail the final checkpoint only. The task store remains writable.
+						request.Worker.Checkpoint = func(p contract.WorkerCheckpoint, final bool) *contract.TurnError {
+							if !final || p.Pending != 1 || p.Tools != 1 {
+								t.Errorf("unexpected checkpoint %+v final=%t", p, final)
+							}
+							return &contract.TurnError{Code: contract.ErrorRuntimeFailed, Message: "checkpoint write failed"}
+						}
+					}
+					finished <- err
+					if tc.successfulTurn {
+						return agentengine.TurnResult{Status: agentengine.TurnSucceeded, Dispatched: true, Output: "Worker reports success"}
+					}
+					return agentengine.TurnResult{Status: agentengine.TurnFailed, Dispatched: true, Error: &agentengine.TurnError{Code: contract.ErrorRuntimeExited, Message: "fixture crash"}}
+				}
+				if err == nil && tc.crashAfterClaim && invocation == 1 {
+					return agentengine.TurnResult{Status: agentengine.TurnFailed, Dispatched: true, Error: &agentengine.TurnError{Code: contract.ErrorRuntimeExited, Message: "fixture crash"}}
 				}
 				if err == nil && !tc.omitReport {
 					_, err = workerClient.UpdateRoomTask(ctx, room.ID, taskID, apitypes.UpdateRoomTaskRequest{Attempt: task.Attempt, Status: taskcore.StatusCompleted, Result: "fixture deliverable verified"})
@@ -299,6 +351,36 @@ func TestRoomTaskDispatchClaimAndDeliveryEndToEnd(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("Worker claim/submit did not finish")
 			}
+			if tc.uncertain != "" {
+				deadline := time.Now().Add(5 * time.Second)
+				for {
+					c, _ := core.Get(child.ID)
+					if c.Status != taskcore.StatusInProgress {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatal("failure did not reach task ledger")
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+				saved, ok := taskcore.NewService(taskcore.WithStore(taskStore)).Get(child.ID)
+				if !ok || saved.Status != taskcore.StatusBlocked || !saved.RecoveryRequired || runs.Load() != 1 {
+					t.Fatalf("unsafe recovery after reopen: status=%s required=%v pending=%d runs=%d", saved.Status, saved.RecoveryRequired, saved.CheckpointPending, runs.Load())
+				}
+				if tc.uncertain == "canceled" && saved.CheckpointPending != 1 {
+					t.Fatal("lost canceled tool outcome")
+				}
+				if _, err := managerClient.ReviewRoomTask(t.Context(), room.ID, child.ID, apitypes.ReviewRoomTaskRequest{Attempt: child.Attempt, Accept: true, Summary: "unverified"}); err == nil {
+					t.Fatal("Manager accepted an unverified result")
+				}
+				if _, err := managerClient.DispatchRoomTask(t.Context(), room.ID, child.ID, ""); err == nil {
+					t.Fatal("unverified redispatch was accepted")
+				}
+				if _, err := managerClient.RecoverRoomTask(t.Context(), room.ID, child.ID, child.Attempt, "checked write receipt"); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
 			if tc.failWorkerStart {
 				select {
 				case <-managerNotified:
@@ -352,7 +434,11 @@ func TestRoomTaskDispatchClaimAndDeliveryEndToEnd(t *testing.T) {
 			}
 			reloaded := taskcore.NewService(taskcore.WithStore(taskStore))
 			saved, ok := reloaded.Get(child.ID)
-			if !ok || saved.Status != taskcore.StatusCompleted || saved.Attempt != 1 || saved.ClaimedBy != "pt-dev" || runs.Load() != 1 {
+			wantRuns := int32(1)
+			if tc.crashAfterClaim {
+				wantRuns++
+			}
+			if !ok || saved.Status != taskcore.StatusCompleted || saved.Attempt != 1 || saved.ClaimedBy != "pt-dev" || runs.Load() != wantRuns {
 				t.Fatalf("lost or duplicate execution: task=%+v runs=%d", saved, runs.Load())
 			}
 		})

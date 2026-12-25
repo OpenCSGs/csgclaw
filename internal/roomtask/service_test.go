@@ -1,8 +1,10 @@
 package roomtask
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -651,6 +653,12 @@ func TestWorkerQuestionKeepsAttemptActiveAndRoutesManagerReply(t *testing.T) {
 	if waiting.Status != taskcore.StatusInProgress || !waiting.WaitingOnManager {
 		t.Fatalf("question closed the attempt: %+v", waiting)
 	}
+	if s.WorkerDispatch(waiting).CanResume() {
+		t.Fatal("automatically answered a pending question")
+	}
+	if err := s.WorkerFailed("room-a", dev.ID, "dev", 1, "", "runtime exited"); err != nil {
+		t.Fatal(err)
+	}
 	if _, ok := s.ResolveMention("room-a", dev.ID, "dev"); !ok {
 		t.Fatal("Manager reply cannot route back to the waiting worker")
 	}
@@ -1193,7 +1201,7 @@ func TestDispatchGuardAndCumulativeCheckpoint(t *testing.T) {
 	}
 	p.TurnID = "turn-b"
 	p.Note = ""
-	if err := s.WorkerDispatch(c).Checkpoint(p, true); err == nil || err.Code != contract.ErrorTaskBudget {
+	if err := s.WorkerDispatch(c).Checkpoint(p, true); err != nil {
 		t.Fatal(err)
 	}
 	if got := childFor(t, s, "dev"); got.CheckpointTurn != "turn-b" || got.CheckpointNote != "" || got.CheckpointAttempt != c.Attempt {
@@ -1206,71 +1214,54 @@ func TestDispatchGuardAndCumulativeCheckpoint(t *testing.T) {
 	if err := s.WorkerFailed(c.RoomID, c.ID, "dev", c.Attempt, "", "failed"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Dispatch(c.RoomID, c.ID, ""); !errors.Is(err, ErrWorkerBudget) {
+	if err := s.Dispatch(c.RoomID, c.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestConcurrentWorkerBudget(t *testing.T) {
-	for _, limit := range []string{"tools", "tokens"} {
-		t.Run(limit, func(t *testing.T) {
-			s, core, _, _ := fixture(t)
-			root := rootTask(t, s)
-			plan := standardPlan()
-			plan[1].DependsOnRefs = nil
-			if err := s.Plan(root.RoomID, root.ID, "build", plan, true); err != nil {
-				t.Fatal(err)
-			}
-			guards := []*DispatchGuard{}
-			for _, actor := range []string{"dev", "qa"} {
-				c := childFor(t, s, actor)
-				if err := s.Dispatch(c.RoomID, c.ID, ""); err != nil {
-					t.Fatal(err)
+func TestConcurrentWorkerUsageDoesNotBlockDispatch(t *testing.T) {
+	s, core, _, _ := fixture(t)
+	root := rootTask(t, s)
+	plan := standardPlan()
+	plan[1].DependsOnRefs = nil
+	if err := s.Plan(root.RoomID, root.ID, "build", plan, true); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for _, actor := range []string{"dev", "qa"} {
+		c := childFor(t, s, actor)
+		if err := s.Dispatch(c.RoomID, c.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+		g := s.WorkerDispatch(childFor(t, s, actor))
+		wg.Go(func() {
+			p := contract.WorkerCheckpoint{TurnID: "one", Tools: 500, Tokens: 90_000_000, Completed: 500}
+			for _, final := range []bool{false, true, true} {
+				if e := g.Checkpoint(p, final); e != nil {
+					t.Error(e)
 				}
-				guards = append(guards, s.WorkerDispatch(childFor(t, s, actor)))
-			}
-			if err := core.Mutate(root.ID, func(a *taskcore.Snapshot, _ func() (string, error)) error {
-				if limit == "tools" {
-					a.Root.WorkerTools = a.Root.WorkerToolLimit - 10
-				} else {
-					a.Root.WorkerTokens = a.Root.WorkerTokenLimit - 10
-				}
-				return nil
-			}); err != nil {
-				t.Fatal(err)
-			}
-			before, _ := core.Get(root.ID)
-			var wg sync.WaitGroup
-			results := make(chan *contract.TurnError, 2)
-			for _, g := range guards {
-				wg.Go(func() { results <- g.Checkpoint(contract.WorkerCheckpoint{TurnID: "one", Tools: 9, Tokens: 9}, false) })
-			}
-			wg.Wait()
-			close(results)
-			blocked := 0
-			for e := range results {
-				if e != nil {
-					if e.Code != contract.ErrorTaskBudget {
-						t.Fatal(e)
-					}
-					blocked++
-				}
-			}
-			if blocked != 1 {
-				t.Fatalf("budget blocked %d workers, want one", blocked)
-			}
-			for _, g := range guards {
-				if e := g.Checkpoint(contract.WorkerCheckpoint{TurnID: "one", Tools: 9, Tokens: 9}, true); e == nil || e.Code != contract.ErrorTaskBudget {
-					t.Fatalf("missing shared budget: %v", e)
-				}
-			}
-			after, _ := core.Get(root.ID)
-			if after.WorkerTools != before.WorkerTools+18 || after.WorkerTokens != before.WorkerTokens+18 {
-				t.Fatal("checkpoint lost or double charged")
 			}
 		})
 	}
+	wg.Wait()
+	after, _ := core.Get(root.ID)
+	if after.WorkerTools != 1000 || after.WorkerTokens != 180_000_000 {
+		t.Fatalf("wrong usage: %+v", after)
+	}
+	for _, actor := range []string{"dev", "qa"} {
+		c := childFor(t, s, actor)
+		if c.CheckpointCompleted != 500 || c.CheckpointPending != 0 {
+			t.Fatal(c)
+		}
+		if err := s.WorkerFailed(c.RoomID, c.ID, actor, c.Attempt, "", "failed"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Dispatch(c.RoomID, c.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
+
 func TestDispatchGuardHonorsPauseOfClaimedTask(t *testing.T) {
 	s, _, _, _ := fixture(t)
 	root := rootTask(t, s)
@@ -1291,5 +1282,131 @@ func TestDispatchGuardHonorsPauseOfClaimedTask(t *testing.T) {
 	}
 	if g.Current() {
 		t.Fatal("claimed worker admitted after pause")
+	}
+}
+
+func TestWorkerMissingReceiptRequiresVerification(t *testing.T) {
+	s, _, _, _ := fixture(t)
+	root := rootTask(t, s)
+	if err := s.Plan(root.RoomID, root.ID, "build", standardPlan()[:1], true); err != nil {
+		t.Fatal(err)
+	}
+	c := childFor(t, s, "dev")
+	if err := s.Dispatch(c.RoomID, c.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	mustUpdate(t, s, c.ID, "dev", taskcore.StatusInProgress, "", "")
+	g := s.WorkerDispatch(childFor(t, s, "dev"))
+	if e := g.Checkpoint(contract.WorkerCheckpoint{TurnID: "one", Tools: 10, Completed: 9, Pending: 1}, true); e != nil {
+		t.Fatal(e)
+	}
+	if err := s.WorkerFailed(c.RoomID, c.ID, "dev", g.Attempt(), "", "crash"); err != nil {
+		t.Fatal(err)
+	}
+	if g.CanResume() || s.Dispatch(c.RoomID, c.ID, "") == nil {
+		t.Fatal("replayed unconfirmed operation")
+	}
+	if err := s.ResolveRecovery(c.RoomID, c.ID, g.Attempt(), "checked existing file and receipt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Dispatch(c.RoomID, c.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if g.CanResume() {
+		t.Fatal("old attempt reactivated")
+	}
+}
+
+func TestWorkerLegacyExhaustedBudgetStillDispatches(t *testing.T) {
+	store, err := taskcore.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func() *Service {
+		return NewService(taskcore.NewService(taskcore.WithStore(store)), func(room string) (Roster, bool) {
+			return Roster{RoomID: room, ManagerID: "manager", WorkerIDs: []string{"dev"}}, true
+		}, func(Projection) error { return nil })
+	}
+	s := open()
+	root := rootTask(t, s)
+	if err := s.Plan(root.RoomID, root.ID, "build", standardPlan()[:1], true); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(store.Root(), root.ID, "tasks.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record struct {
+		Tasks []map[string]any `json:"tasks"`
+	}
+	if err := json.Unmarshal(raw, &record); err != nil {
+		t.Fatal(err)
+	}
+	var envelope map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range record.Tasks {
+		if task["id"] == root.ID {
+			task["worker_tools"], task["worker_tool_limit"] = 160, 160
+			task["worker_tokens"], task["worker_token_limit"] = 16_000_000, 16_000_000
+		} else {
+			task["checkpoint_note"] = "verified file"
+		}
+	}
+	envelope["tasks"], err = json.Marshal(record.Tasks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err = json.Marshal(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	s = open()
+	c := childFor(t, s, "dev")
+	if err := s.Dispatch(c.RoomID, c.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	s = open()
+	parent, ok := s.Get(root.RoomID, root.ID)
+	if !ok || parent.WorkerTokens != 16_000_000 || parent.WorkerTools != 160 || childFor(t, s, "dev").CheckpointNote != "verified file" {
+		t.Fatal("lost legacy progress")
+	}
+}
+
+func TestWorkerRecoveryHoldsExplicitSubmission(t *testing.T) {
+	s, _, _, _ := fixture(t)
+	root := rootTask(t, s)
+	if err := s.Plan(root.RoomID, root.ID, "build", standardPlan()[:1], true); err != nil {
+		t.Fatal(err)
+	}
+	c := childFor(t, s, "dev")
+	if err := s.Dispatch(c.RoomID, c.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	mustUpdate(t, s, c.ID, "dev", taskcore.StatusInProgress, "", "")
+	mustUpdate(t, s, c.ID, "dev", taskcore.StatusCompleted, "report.txt", "")
+	c = childFor(t, s, "dev")
+	if err := s.WorkerUncertain(c.RoomID, c.ID, "dev", c.Attempt, "unconfirmed write"); err != nil {
+		t.Fatal(err)
+	}
+	if s.Review(c.RoomID, c.ID, c.Attempt, true, "accept") == nil {
+		t.Fatal("accepted an unverified submission")
+	}
+	if err := s.ResolveRecovery(c.RoomID, c.ID, c.Attempt, "checked receipt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Review(c.RoomID, c.ID, c.Attempt, true, "accept"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WorkerUncertain(c.RoomID, c.ID, "dev", c.Attempt, "late outcome"); err != nil {
+		t.Fatal(err)
+	}
+	if got := childFor(t, s, "dev"); got.RecoveryRequired || got.Status != taskcore.StatusCompleted || got.Result != "report.txt" {
+		t.Fatalf("lost submission: %+v", got)
 	}
 }

@@ -771,3 +771,20 @@ func TestTurnUpdatesAnswersLaterSteersUnsupportedAfterMethodNotFound(t *testing.
 		}
 	})
 }
+
+func TestTurnUpdatesNudgesStalledWorkerWithoutUserSteer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		stalled := make(chan struct{}, 1)
+		ctx := contract.WithTurnInputUpdates(context.Background(), contract.TurnInputUpdates{WorkerStalled: stalled})
+		f := startQuietTurnWithContext(t, ctx)
+		defer func() { close(f.live.done); <-f.done }()
+		stalled <- struct{}{}
+		time.Sleep(turnUpdateBatchDelay)
+		req := f.receive(t, "turn/steer")
+		if !strings.Contains(string(req.Params), "change strategy") || strings.Contains(string(req.Params), "clientUserMessageId") {
+			t.Fatalf("bad nudge: %s", req.Params)
+		}
+		f.live.appClient.handleMessage(appServerWireMessage{ID: req.ID, Result: json.RawMessage(`{"turnId":"turn"}`)})
+		f.requireWaiting(t)
+	})
+}

@@ -177,3 +177,32 @@ func TestReportWorkerTurnEndKeepsFailureAndStopSemantics(t *testing.T) {
 		})
 	}
 }
+
+func TestUnverifiedWorkerSuccessPreservesRecovery(t *testing.T) {
+	for _, mode := range []string{"answer", "question", "delivery failure"} {
+		t.Run(mode, func(t *testing.T) {
+			var reports []roomtask.WorkerTurnEnd
+			a := &Adapter{workerTurnEnd: func(end roomtask.WorkerTurnEnd) error {
+				reports = append(reports, end)
+				return nil
+			}}
+			turn := channel.TurnContext{RoomID: "room", TaskID: "task", ParticipantID: "dev", TaskAttempt: 1}
+			result := agentengine.TurnResult{Status: agentengine.TurnSucceeded, WorkerRecoveryRequired: true, Output: "done"}
+			if mode == "question" {
+				result.Interactions = []contract.InteractionRequest{{ID: "ask"}}
+			}
+			if mode == "delivery failure" {
+				a.renderer = &completeErrorRenderer{err: errors.New("offline")}
+				outcome, err := a.complete(t.Context(), turn, result)
+				if err != nil {
+					t.Fatal(err)
+				}
+				result = outcome.Result
+			}
+			a.reportWorkerTurnEnd(turn, result, false, time.Time{})
+			if len(reports) != 1 || !reports[0].RecoveryRequired || reports[0].Succeeded || reports[0].Failure == "" {
+				t.Fatalf("unsafe report: %+v", reports)
+			}
+		})
+	}
+}

@@ -18,6 +18,7 @@ const (
 )
 
 type appServerTurnUpdates struct {
+	stalled        bool
 	inputs         contract.TurnInputUpdates
 	timer          *time.Timer
 	due            <-chan time.Time
@@ -32,7 +33,7 @@ type appServerTurnUpdates struct {
 }
 
 func (u *appServerTurnUpdates) schedule() {
-	if u.inputs.Ready == nil || u.due != nil {
+	if (u.inputs.Ready == nil && !u.stalled) || u.due != nil {
 		return
 	}
 	if u.timer == nil {
@@ -108,6 +109,15 @@ func (u *appServerTurnUpdates) flush(ctx context.Context, live *liveSession, wai
 	steerThrough, steerText := uint64(0), ""
 	if u.inputs.LatestSteer != nil {
 		steerThrough, steerText = u.inputs.LatestSteer(u.steerThrough)
+	}
+	if u.stalled {
+		if text == "" && steerText == "" {
+			text = "The same tool returned the same result repeatedly. Check progress and change strategy or report the blocker. Do not repeat side effects."
+			through = u.through
+			u.stalled = false
+		} else {
+			u.schedule()
+		}
 	}
 	if text == "" && steerText == "" {
 		return

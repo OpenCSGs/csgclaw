@@ -170,6 +170,9 @@ func (h *Handler) repositoryScionWork(ctx context.Context, c scionClient, room a
 				if err := c.Call(ctx, "issue_claim_heartbeat", held.lease.args(), nil); err != nil {
 					return nil, err
 				}
+				if err := h.recordRepositoryClaim(room, issue, held); err != nil {
+					return nil, err
+				}
 				held.touched = time.Now()
 				held.sourceID = in.SourceID
 				held.describeRepositoryClaim(&issue, room.ScionRepository)
@@ -211,6 +214,9 @@ func (h *Handler) repositoryScionWork(ctx context.Context, c scionClient, room a
 		return nil, errors.New("claim the repository issue before working on it")
 	}
 
+	if held.claimPending && in.Operation != "release" {
+		return nil, errors.New("Scion claim metadata was not saved. Retry claim before working on this issue")
+	}
 	held.touched = time.Now()
 	held.sourceID = in.SourceID
 	args := held.lease.args()
@@ -413,13 +419,12 @@ func (h *Handler) startRepositoryClaim(ctx context.Context, c scionClient, room 
 			}
 		}
 	}
+	// The room lock serializes claim creation and retries. Start renewal
+	// exactly once with the new handle, before persisting the target.
+	held.claimPending, held.reconciledReview = true, reconciled
 	h.scionRooms.leases.Store(key, held)
-	if err := h.im.RecordScionTarget(room.ID, issue.Number, target, revision, targetSource, reconciled, ""); err != nil {
-		return issue, err
-	}
-	h.scionIssueEvent(room, actor, issue.Number, "claimed", lease.Run, issue.Title, "")
 	go h.renewConversationLease(room, key, held)
-	if err := h.im.RecordScionReceipt(room.ID, issue.Number, 0, ""); err != nil {
+	if err := h.recordRepositoryClaim(room, issue, held); err != nil {
 		return issue, err
 	}
 	claimed, err := scionGet(ctx, c, issue.Number)
@@ -427,6 +432,23 @@ func (h *Handler) startRepositoryClaim(ctx context.Context, c scionClient, room 
 		held.describeRepositoryClaim(&claimed, room.ScionRepository)
 	}
 	return claimed, err
+}
+
+// Only replay unfinished writes. A later claim retry must not clear a
+// receipt or pending review created during delivery.
+func (h *Handler) recordRepositoryClaim(room apitypes.Room, issue scionIssue, held *conversationLease) error {
+	if !held.claimPending {
+		return nil
+	}
+	if err := h.im.RecordScionTarget(room.ID, issue.Number, held.target, held.targetRevision, held.targetSource, held.reconciledReview, ""); err != nil {
+		return fmt.Errorf("Scion claim is active. Retry claim to save its target: %w", err)
+	}
+	if err := h.im.RecordScionReceipt(room.ID, issue.Number, 0, ""); err != nil {
+		return fmt.Errorf("Scion claim is active. Retry claim to reset its receipt: %w", err)
+	}
+	held.claimPending = false
+	h.scionIssueEvent(room, held.owner, issue.Number, "claimed", held.lease.Run, issue.Title, "")
+	return nil
 }
 
 func (held *conversationLease) describeRepositoryClaim(issue *scionIssue, repo string) {

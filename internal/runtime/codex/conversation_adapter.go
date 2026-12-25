@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // Conversation exposes the Runtime-neutral execution contract for this Runtime.
@@ -80,6 +81,11 @@ func (a *ConversationAdapter) Run(ctx context.Context, request contract.TurnRequ
 	if sessionErr != nil {
 		return contract.TurnResult{Status: contract.TurnFailed, Error: sessionErr}
 	}
+	if request.BeforePrompt != nil {
+		if err := request.BeforePrompt(sessionID); err != nil {
+			return contract.TurnResult{Status: contract.TurnFailed, Error: err}
+		}
+	}
 	events, unsubscribe := a.runtime.SubscribeSession(a.runtimeID, sessionID)
 	defer unsubscribe()
 
@@ -128,6 +134,7 @@ func (a *ConversationAdapter) Run(ctx context.Context, request contract.TurnRequ
 		if runtimeDone && promptReturned {
 			if eventStreamClosed {
 				result := failedResult(contract.ErrorRuntimeInterrupted, "Runtime event stream closed before prompt completion")
+				result.WorkerRecoveryRequired = request.Worker != nil && dispatched
 				result.Dispatched = dispatched
 				return result
 			}
@@ -144,10 +151,15 @@ func (a *ConversationAdapter) Run(ctx context.Context, request contract.TurnRequ
 			promptReturned = true
 			dispatched = dispatchedState.Load()
 			if err != nil {
+				// PromptFailed is published in order behind all reliable
+				// receipts. RPC return alone says nothing about queue depth.
+				uncertain := request.Worker != nil && dispatched &&
+					(runtimeDone || !a.drainWorkerFailure(runCtx, request, sessionID, events, sink, &output, &files))
 				if restoreErr := output.restoreFailure(runCtx, sink, err); restoreErr != nil {
 					err = restoreErr
 				}
 				result := resultFromContext(runCtx, err)
+				result.WorkerRecoveryRequired = uncertain
 				result.Dispatched = dispatched
 				return result
 			}
@@ -166,6 +178,39 @@ func (a *ConversationAdapter) Run(ctx context.Context, request contract.TurnRequ
 			}
 			if event.Kind == activity.RuntimeEventPromptCompleted {
 				runtimeDone = true
+			}
+		}
+	}
+}
+
+// A transport that cannot deliver its terminal marker must not strand the
+// turn or allow a retry. This bounds only the wait after a failed RPC.
+func (a *ConversationAdapter) drainWorkerFailure(ctx context.Context, request contract.TurnRequest, sessionID string, events <-chan activity.RuntimeEvent, sink contract.EventSink, output *conversationOutput, files *[]*contract.OutputFile) bool {
+	timeout := time.NewTimer(2 * time.Second)
+	defer timeout.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-timeout.C:
+			return false
+		case event, ok := <-events:
+			if !ok {
+				return false
+			}
+			if strings.TrimSpace(event.RuntimeID) != strings.TrimSpace(a.runtimeID) || strings.TrimSpace(event.SessionID) != sessionID {
+				continue
+			}
+			switch event.Kind {
+			case activity.RuntimeEventPromptFailed:
+				return true
+			case activity.RuntimeEventPromptCompleted, activity.RuntimeEventActionRequest, activity.RuntimeEventUserInputRequest, activity.RuntimeEventFileOutput, activity.RuntimeEventStructuredOutput:
+				// Do not resolve interactions or publish files on a dead prompt.
+				return false
+			case activity.RuntimeEventToolCallStart, activity.RuntimeEventToolCallUpdate, activity.RuntimeEventTokenUsage, activity.RuntimeEventTextDelta:
+				if a.handleEvent(ctx, request, sink, event, output, files) != nil {
+					return false
+				}
 			}
 		}
 	}
