@@ -269,6 +269,14 @@
   color: var(--danger);
   font-size: 12px;
 }
+.modelStatus {
+  color: var(--muted);
+  font-size: 12px;
+}
+.modelStatusError {
+  color: var(--danger);
+  font-size: 12px;
+}
 .directoryLabel,
 .lockedDirectory {
   display: inline-flex;

@@ -15,12 +15,14 @@ export function useWorkspaceModelProviderCatalog() {
   }, [refetch]);
 
   const checkWorkspaceModelProvider = useCallback(
-    async (providerID: string, payload: ModelProviderPayload) => {
+    async (providerID: string, payload: ModelProviderPayload, options?: { signal?: AbortSignal }) => {
       const queryKey = workspaceQueryKeys.modelProviders();
       const providerForCheck = (catalog?: ModelProviderCatalog) =>
         catalog?.providers.find(({ id }) => id === providerID);
       const before = providerForCheck(queryClient.getQueryData(queryKey));
-      const check = await checkModelProvider(providerID, payload);
+      const check = options?.signal
+        ? await checkModelProvider(providerID, payload, options.signal)
+        : await checkModelProvider(providerID, payload);
       const checkedProvider = check.provider;
       if (!checkedProvider) return { check };
 

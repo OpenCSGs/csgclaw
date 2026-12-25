@@ -16,6 +16,8 @@ export type ModelProviderPayload = {
   region?: string;
   api_protocol?: string;
   connect?: boolean;
+  preserve_on_failure?: boolean;
+  discovery_only?: boolean;
   base_url?: string;
   api_key?: string;
   headers?: Record<string, unknown>;
@@ -53,10 +55,12 @@ export function deleteModelProvider(providerID: string): Promise<void> {
 export async function checkModelProvider(
   providerID: string,
   payload: ModelProviderPayload = {},
+  signal?: AbortSignal,
 ): Promise<ModelProviderCheckResult> {
   const result = await post<Omit<ModelProviderCheckResult, "provider"> & { provider?: unknown }>(
     `api/v1/model-providers/${encodeURIComponent(providerID)}/check`,
     payload,
+    signal ? { signal } : undefined,
   );
   return { ...result, provider: result.provider ? normalizeModelProvider(result.provider) : undefined };
 }

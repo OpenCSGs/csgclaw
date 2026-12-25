@@ -115,6 +115,7 @@ export type ModelProviderSelectOption = ModelCapacity & {
   disabled?: boolean;
   displayName: string;
   id: string;
+  lastCheckedAt?: string;
   models: string[];
   openCSGGateway?: boolean;
   imageModels?: string[];
@@ -567,6 +568,7 @@ export function modelProviderSelectOptionsFromCatalog(
       avatar: modelProviderAvatarPath(provider),
       ...(provider.api_protocol ? { apiProtocol: provider.api_protocol } : {}),
       ...(provider.base_url ? { base_url: provider.base_url } : {}),
+      ...(provider.last_checked_at ? { lastCheckedAt: provider.last_checked_at } : {}),
       brandName: provider.brand_name,
       model_defaults: provider.model_defaults,
       model_metadata: provider.model_metadata,
