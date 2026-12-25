@@ -295,3 +295,204 @@
 .markdown :is(li, blockquote) > :last-child {
   margin-bottom: 0;
 }
+
+/* Hosted and roundtable agent replies share typography. Cards keep their own skin. */
+:global(.message-row) :global(.message-card):has(.report) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+:root :global(.message-row:not(.own)) :global(.message-card) :global(.message-bubble):has(.report) {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+}
+
+:root
+  :global(.message-row:not(.own))
+  :global(.message-bubble):has(.report :global(.long-message-collapse.is-collapsed))::after {
+  background: linear-gradient(180deg, transparent, var(--chat-transcript-bg, var(--bg)) 94%);
+}
+
+.report,
+.report :global(.long-message-collapse),
+.report .markdown {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.report {
+  container-type: inline-size;
+}
+
+.report .markdown:global(.message-content) {
+  font:
+    400 14px/1.7 system-ui,
+    var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+
+.report .markdown:global(.message-content) :is(.paragraph, p, ol, ul, blockquote, pre, .tableScroll) {
+  margin: 12px 0;
+}
+
+.report .blankLines {
+  white-space: pre;
+  line-height: 12px;
+  margin-block: -6px;
+}
+
+.report .line {
+  white-space: pre-wrap;
+}
+
+.report .item {
+  padding-left: 1.6em;
+  text-indent: -1.6em;
+  margin-top: 9px;
+}
+
+.report .marker {
+  display: inline-block;
+  width: 1.6em;
+  text-indent: 0;
+  white-space: pre;
+}
+
+.report .section {
+  margin-top: 14px;
+}
+
+.report .label,
+.report strong {
+  font-weight: 600;
+}
+
+.report .identifier {
+  white-space: nowrap;
+}
+
+@container (max-width: 120px) {
+  .report .identifier {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+.report .arrow {
+  margin-inline: 2px;
+}
+
+.report .path,
+.report .markdown code,
+.report .markdown pre {
+  font-family: var(--font-mono), var(--font-sans);
+  font-variant-ligatures: none;
+}
+
+.report .path {
+  overflow-wrap: anywhere;
+}
+
+.report .markdown :is(h1, h2, h3, h4) {
+  font-weight: 600;
+  line-height: 1.4;
+  margin: 18px 0 8px;
+}
+
+.report .markdown h1 {
+  font-size: 21px;
+}
+
+.report .markdown h2 {
+  font-size: 18px;
+}
+
+.report .markdown h3 {
+  font-size: 16px;
+}
+
+.report .markdown h4 {
+  font-size: 15px;
+}
+
+.report .markdown:global(.message-content) :is(ul, ol) {
+  padding-left: 1.65em;
+  list-style-position: outside;
+}
+
+.report .markdown:global(.message-content) li + li {
+  margin-top: 6px;
+}
+
+.report .markdown:global(.message-content) blockquote {
+  border-left: 3px solid var(--line);
+  padding-left: 12px;
+  color: color-mix(in srgb, var(--text) 80%, var(--muted));
+}
+
+:root .report .markdown:global(.message-content) :not(pre) > code {
+  border: 1px solid var(--line);
+  background: var(--panel-soft);
+  color: inherit;
+  padding: 1px 4px;
+  border-radius: 5px;
+}
+
+.report .markdown:global(.message-content) pre {
+  background: var(--panel-soft);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  overflow-x: auto;
+}
+
+.report .markdown pre,
+.report .markdown pre code {
+  white-space: pre;
+  overflow-wrap: normal;
+  line-height: 1.5;
+}
+
+.report .tableScroll {
+  overflow-x: auto;
+  max-width: 100%;
+  overscroll-behavior-x: contain;
+}
+
+.report .markdown .tableScroll table {
+  display: table;
+  margin: 0;
+  width: 100%;
+  font: inherit;
+}
+
+.report .tableScroll table :is(th, td) {
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  padding: 9px 12px;
+  min-width: 7em;
+}
+
+.report .tableScroll [align="right"] {
+  text-align: right;
+}
+
+.report .tableScroll [align="center"] {
+  text-align: center;
+}
+
+.report
+  .markdown:global(.message-content)
+  :is(.line, .paragraph, ul, ol, pre, blockquote, .tableScroll, h1, h2, h3, h4):first-child {
+  margin-top: 0;
+}
+
+.report .markdown:global(.message-content) :is(.line, .paragraph, ul, ol, pre, blockquote, .tableScroll):last-child {
+  margin-bottom: 0;
+}

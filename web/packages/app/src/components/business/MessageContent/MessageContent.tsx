@@ -1,4 +1,5 @@
 import messageContentStyles from "./MessageContent.module.css";
+import { bindMessageSource } from "@/models/messageSelection";
 import { ResourceTag } from "@/components/business/ResourceTag";
 import { messageResources, resourceKey } from "@/models/conversationResources";
 import { ModelRetryStatus, StandaloneToolStep, TurnFailure, TurnProgress } from "@/components/business/TurnProgress";
@@ -26,6 +27,7 @@ import {
 import { AgentActivityMsgTypes } from "@/shared/constants/messages";
 import { prepareMermaidBlocks, renderMermaidBlocks } from "./mermaid";
 import { useStreamingText } from "./useStreamingText";
+import { messageDisplayContent } from "./messageDisplayContent";
 import "./MessageContent.css";
 
 export const MessageContent = memo(function MessageContent(props: MessageContentProps) {
@@ -75,6 +77,8 @@ export const MessageContent = memo(function MessageContent(props: MessageContent
 });
 
 function MessageBody({
+  agentReport = false,
+  copyContent,
   allowLegacyToolFormat = false,
   content,
   diagnosticText = false,
@@ -107,13 +111,7 @@ function MessageBody({
     () => (activity || slashCommandText ? null : parseStructuredMessage(content)),
     [activity, content, slashCommandText],
   );
-  const delivery = message?.metadata?.csgclaw;
-  const interrupted =
-    delivery &&
-    typeof delivery === "object" &&
-    "delivery_kind" in delivery &&
-    delivery.delivery_kind === "turn_stopped";
-  const fullContent = interrupted && t ? t("conversationInterrupted") : String(content ?? "");
+  const fullContent = messageDisplayContent(content, message?.metadata, t);
   const displayContent = useStreamingText(fullContent, streaming);
   const collapseLongMessage = enableLongMessageCollapse && !streaming;
   const rendered = useMemo(
@@ -126,8 +124,9 @@ function MessageBody({
         },
         message?.attachments,
         message?.mentions,
+        agentReport,
       ),
-    [displayContent, message?.attachments, message?.mentions, t],
+    [agentReport, displayContent, message?.attachments, message?.mentions, t],
   );
   const markup = useMemo(
     () => ((activity && !resolvedQuestion) || slashCommandText || structured ? "" : rendered.html),
@@ -213,7 +212,7 @@ function MessageBody({
     return <StructuredMessageCard data={structured} />;
   }
 
-  const markdownContent =
+  const body =
     collapseLongMessage && t ? (
       <LongMessageCollapse
         expanded={longMessageExpanded}
@@ -230,6 +229,18 @@ function MessageBody({
         dangerouslySetInnerHTML={markdownHTML}
       />
     );
+
+  const markdownContent = agentReport ? (
+    <div
+      data-agent-report
+      className={messageContentStyles.report}
+      ref={(element) => bindMessageSource(element, copyContent ?? content ?? "")}
+    >
+      {body}
+    </div>
+  ) : (
+    body
+  );
 
   if (!rendered.cited.length) return markdownContent;
 

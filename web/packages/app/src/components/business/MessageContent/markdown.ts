@@ -5,12 +5,14 @@ import type { MessageAttachment } from "@/models/attachments";
 import type { MessageMention } from "@/models/conversations";
 import { resolveImageAttachmentURL } from "./imageAttachments";
 import { decorateMentionMarkup, decorateResolvedMentionText } from "./messageMentionMarkup";
+import { decorateReport, reportRenderer, scionReference } from "./report";
 import { escapeHTML } from "./mentions";
 
 marked.setOptions({
   breaks: true,
   gfm: true,
 });
+marked.use({ extensions: [scionReference] });
 
 export function renderMarkdown(content: unknown): string {
   return renderMarkdownWithCitations(content).html;
@@ -29,12 +31,16 @@ export function renderMarkdownWithCitations(
   citationLabel: (title: string) => string = (title) => `查看引用：${title}`,
   attachments: readonly MessageAttachment[] | null = null,
   mentions?: readonly MessageMention[] | null,
+  agentReport = false,
 ): RenderedMarkdown {
   const citationDocument = parseCitationDocument(String(content ?? ""));
   const cited: RenderedCitation[] = [];
   const byID = new Map<string, RenderedCitation>();
-  const parser = citationDocument.sources.size ? new Marked({ breaks: true, gfm: true }) : null;
-  parser?.use({
+  const parser = agentReport || citationDocument.sources.size ? new Marked({ breaks: true, gfm: true }) : null;
+  parser?.use({ extensions: [scionReference] });
+  if (agentReport) parser?.use({ renderer: reportRenderer });
+  const citationParser = citationDocument.sources.size ? parser : null;
+  citationParser?.use({
     extensions: [
       {
         name: "csgclawCitation",
@@ -67,9 +73,8 @@ export function renderMarkdownWithCitations(
       },
     ],
   });
-  const raw = parser
-    ? (parser.parse(decorateMentionMarkup(citationDocument.body)) as string)
-    : (marked.parse(decorateMentionMarkup(citationDocument.body)) as string);
+  const source = agentReport && !citationDocument.sources.size ? String(content ?? "") : citationDocument.body;
+  const raw = (parser ?? marked).parse(decorateMentionMarkup(source)) as string;
   const template = document.createElement("template");
   template.innerHTML = raw;
   if (attachments?.length) {
@@ -95,5 +100,6 @@ export function renderMarkdownWithCitations(
     link.setAttribute("target", "_blank");
     link.setAttribute("rel", "noopener noreferrer");
   });
+  if (agentReport) decorateReport(template.content);
   return { html: template.innerHTML, cited, byID };
 }

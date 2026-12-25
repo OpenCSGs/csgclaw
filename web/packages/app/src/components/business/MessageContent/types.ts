@@ -57,6 +57,8 @@ export type ParsedStructuredMessage = StructuredMessagePayload | ActionCardPaylo
 export type ProgressControlSlots = { header?: ReactNode; footer?: ReactNode; messageMeta?: ReactNode };
 
 export type MessageContentProps = {
+  agentReport?: boolean;
+  copyContent?: string;
   allowLegacyToolFormat?: boolean;
   videoMessages?: IMMessage[];
   progressControls?: ProgressControlSlots | null;

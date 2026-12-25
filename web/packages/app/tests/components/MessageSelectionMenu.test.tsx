@@ -18,10 +18,12 @@ function Harness({
   onQuote,
   repeated,
   longMessage,
+  report,
 }: {
   onQuote?: (selection: MessageSelection) => void;
   repeated?: boolean;
   longMessage?: boolean;
+  report?: string;
 }) {
   const listRef = useRef<HTMLElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -29,9 +31,10 @@ function Harness({
   return (
     <section ref={listRef} data-testid="list">
       <div data-message-id="m1" data-message-author="Manager" data-message-time="22:02">
-        {longMessage ? (
+        {longMessage || report ? (
           <MessageContent
-            content={"alpha beta\n\ndelta epsilon"}
+            agentReport={Boolean(report)}
+            content={report ?? "alpha beta\n\ndelta epsilon"}
             enableLongMessageCollapse
             longMessageExpanded
             onLongMessageExpandedChange={() => undefined}
@@ -376,6 +379,36 @@ describe("MessageSelectionMenu", () => {
       expect.objectContaining({ text: "alpha beta", messageID: "m1", author: "Manager", time: "22:02" }),
     );
     expect(screen.queryByRole("group", { name: /selection actions/i })).toBeNull();
+  });
+
+  it("copies hosted Markdown verbatim but quotes only visible text and the original line breaks", async () => {
+    const onQuote = vi.fn();
+    const report = '① **计划**：[文档](https://example.org/internal)\n② <at user_id="u1">Alice</at>：task-5  \n\n';
+    const { container } = render(<Harness onQuote={onQuote} report={report} />);
+    const range = document.createRange();
+    range.selectNodeContents(container.querySelector("[data-agent-report] .message-content")!);
+    window.getSelection()!.addRange(range);
+    fireEvent.pointerUp(document);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^copy$/i }));
+    });
+    expect(writeTextToClipboard).toHaveBeenCalledWith(report);
+    fireEvent.click(screen.getByRole("button", { name: /^quote$/i }));
+    expect(onQuote).toHaveBeenCalledWith({
+      text: "① 计划：文档\n② @Alice：task-5",
+      messageID: "m1",
+      author: "Manager",
+      time: "22:02",
+    });
+  });
+
+  it("leaves native copy alone outside the hosted answer", () => {
+    render(<Harness report="① A-Developer：task-5" />);
+    selectText(screen.getByText("gamma"));
+    const setData = vi.fn();
+    expect(fireEvent.copy(document.body, { clipboardData: { setData } })).toBe(true);
+    expect(setData).not.toHaveBeenCalled();
   });
 
   it("does not open when the selection spans two messages", () => {

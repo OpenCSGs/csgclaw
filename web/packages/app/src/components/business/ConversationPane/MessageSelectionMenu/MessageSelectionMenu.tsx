@@ -35,7 +35,7 @@ const copyFeedbackMs = 900;
 export function MessageSelectionMenu({ menu, menuRef, onQuote, onDismiss, t }: MessageSelectionMenuProps) {
   const [copyState, setCopyState] = useState<CopyState>("idle");
   const timerRef = useRef<number | null>(null);
-  const selectionText = menu?.selection.text ?? "";
+  const selectionText = menu?.copyText ?? menu?.selection.text ?? "";
   // Identity of the selection, not of its text: the same words picked elsewhere
   // are a new selection, and the previous confirmation (with its timer) must not
   // follow it over and close the menu the user is now looking at.

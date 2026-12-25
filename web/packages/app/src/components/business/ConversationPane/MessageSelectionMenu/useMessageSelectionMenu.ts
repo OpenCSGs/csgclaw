@@ -6,6 +6,7 @@ import {
   selectionMessageBody,
   selectionRangeText,
   selectionVisibleInContainer,
+  sourceSelection,
   type SelectionMenuAnchor,
 } from "@/models/messageSelection";
 
@@ -20,6 +21,8 @@ export type MessageSelection = {
 
 export type MessageSelectionMenuState = {
   selection: MessageSelection;
+  /** Keep Markdown source out of the quote sent to the composer. */
+  copyText?: string;
   /**
    * Identity of this selection, not of its text: re-selecting the same words in
    * another message or at another spot gets a new key. Consumers that hold
@@ -149,10 +152,13 @@ export function useMessageSelectionMenu(
       author: row.dataset.messageAuthor ?? "",
       time: row.dataset.messageTime ?? "",
     };
+    const copyText = sourceSelection(range);
     const key = selectionKeyRef.current + 1;
     selectionKeyRef.current = key;
     setMenuState((current) =>
-      current && boundsUnchanged && sameSelection(current.selection, next) ? current : { selection: next, key },
+      current && boundsUnchanged && current.copyText === copyText && sameSelection(current.selection, next)
+        ? current
+        : { selection: next, copyText, key },
     );
     // A re-read of an unchanged selection leaves the state alone, so the layout
     // effect will not fire: move the open menu here instead.
@@ -233,6 +239,18 @@ export function useMessageSelectionMenu(
       if (pointerRef.current) return;
       scheduleRead();
     };
+    // Chromium can dispatch copy on the document body for a mouse selection.
+    const onCopy = (event: ClipboardEvent) => {
+      if (event.defaultPrevented || !event.clipboardData) return;
+      const live = window.getSelection();
+      if (!live?.rangeCount || live.isCollapsed) return;
+      const range = live.getRangeAt(0);
+      if (!container.contains(range.commonAncestorContainer)) return;
+      const source = sourceSelection(range);
+      if (source === undefined) return;
+      event.clipboardData.setData("text/plain", source);
+      event.preventDefault();
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       // Dismissing must stick: no keyup handler re-reads the live selection.
       if (event.key === "Escape") close();
@@ -246,6 +264,7 @@ export function useMessageSelectionMenu(
     document.addEventListener("pointerup", onPointerUp, true);
     document.addEventListener("pointercancel", onPointerCancel, true);
     document.addEventListener("selectionchange", onSelectionChange);
+    document.addEventListener("copy", onCopy);
     document.addEventListener("keydown", onKeyDown);
     document.addEventListener("compositionend", onSelectionChange);
     window.addEventListener("blur", onBlur);
@@ -255,6 +274,7 @@ export function useMessageSelectionMenu(
       document.removeEventListener("pointerup", onPointerUp, true);
       document.removeEventListener("pointercancel", onPointerCancel, true);
       document.removeEventListener("selectionchange", onSelectionChange);
+      document.removeEventListener("copy", onCopy);
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("compositionend", onSelectionChange);
       window.removeEventListener("blur", onBlur);

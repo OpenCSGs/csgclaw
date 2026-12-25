@@ -66,4 +66,24 @@ describe("message markdown helpers", () => {
     expect(html).toContain('data-user-id="u-1"');
     expect(html).toContain("@Alice");
   });
+
+  it("renders Scion references in prose without changing code spans or code blocks", () => {
+    const tag =
+      '<scion_ref>{"repository":"OpenCSG/agentichub","type":"issue","id":"32","label":"issue · #32","url":"https://scion.opencsg.com/OpenCSG/agentichub/requirements/issues/32"}</scion_ref>';
+    const { container } = render(
+      createElement("div", {
+        dangerouslySetInnerHTML: {
+          __html: renderMarkdown(`前面 ${tag} 后面\n\n\`${tag}\`\n\n\`\`\`text\n${tag}\n\`\`\``),
+        },
+      }),
+    );
+
+    expect(container.querySelectorAll("a.message-scion-reference")).toHaveLength(1);
+    expect(container.querySelector("a.message-scion-reference")).toHaveAttribute(
+      "title",
+      "OpenCSG/agentichub · issue · 32",
+    );
+    expect(container.querySelector("code")?.textContent).toBe(tag);
+    expect(container.querySelector("pre code")?.textContent).toBe(tag + "\n");
+  });
 });

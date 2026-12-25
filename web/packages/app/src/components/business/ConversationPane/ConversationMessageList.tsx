@@ -41,8 +41,10 @@ import {
   formatMessageTimestampParts,
   formatThreadReplyCount,
   indexVideoMessagesByTurn,
+  isOnDemandConversation,
   localIdentitiesMatch,
   resolveUserByLocalIdentity,
+  RoomTypes,
   threadHasReplies,
   userDisplayName,
   type IMConversation,
@@ -173,6 +175,8 @@ const MessageListContent = memo(function MessageListContent({
   const [memoryEnableState, setMemoryEnableState] = useState<"idle" | "busy" | "error">("idle");
   const [expandedLongMessages, setExpandedLongMessages] = useState<Record<string, boolean>>({});
   const collaboration = usesCollaborationTranscript(conversation);
+  const roundtable = conversation.type === RoomTypes.autonomous && !conversation.scion_repository;
+  const reportLayout = collaboration && (isOnDemandConversation(conversation) || roundtable);
   const transcript = useMemo(
     () => (collaboration ? collaborationTranscript(visibleMessages) : { messages: visibleMessages, activities: [] }),
     [collaboration, visibleMessages],
@@ -321,6 +325,18 @@ const MessageListContent = memo(function MessageListContent({
           const collapsible = own || collaboration;
           const isAdmin = !relay && user?.role === "admin";
           const messageAgent = relay ? undefined : resolveMessageAgent(agents, user, message.sender_id);
+          const agentReport =
+            reportLayout &&
+            !own &&
+            !relay &&
+            Boolean(
+              messageAgent ||
+              ["agent", "manager", "worker"].includes(user.role || "") ||
+              user.participants?.some((participant) => participant.type === "agent" || participant.agent_id),
+            );
+          const messageContent =
+            conversation.scion_repository && messageAgent ? scionSummaryText(message.content) : message.content;
+          const copyContent = agentReport && message.content ? message.content : undefined;
           const messageAgentRunning = isAgentAvailable(messageAgent);
           const messageAvatar = user.avatar || messageAgent?.avatar;
           const messageAvatarFallback = messageAgent
@@ -409,13 +425,11 @@ const MessageListContent = memo(function MessageListContent({
                       <div className={`message-bubble ${messageLayoutStyles["message-bubble"]}`}>
                         <MessageContent
                           key={`${message.id}:${theme}`}
-                          content={
-                            conversation.scion_repository && messageAgent
-                              ? scionSummaryText(message.content)
-                              : message.content
-                          }
+                          content={messageContent}
                           message={message}
                           allowLegacyToolFormat={Boolean(messageAgent)}
+                          agentReport={agentReport}
+                          copyContent={copyContent}
                           showTurnProgress={!collaboration}
                           progressControls={progressControls}
                           videoMessages={turnVideos}
@@ -495,6 +509,7 @@ const MessageListContent = memo(function MessageListContent({
                   <ConversationMessageActions
                     roomID={conversation.id}
                     attachments={isVideoGeneration ? undefined : message.attachments}
+                    copyContent={copyContent}
                     showTokenUsage={!collaboration}
                     metadata={message.metadata}
                     className="message-hover-actions"

@@ -19,6 +19,7 @@ import type { VoidOrPromise } from "./types";
 
 export type ConversationMessageActionsProps = {
   showTokenUsage?: boolean;
+  copyContent?: string | null;
   metadata?: Record<string, unknown> | null;
   className?: string;
   leading?: ReactNode;
@@ -33,6 +34,7 @@ export type ConversationMessageActionsProps = {
 
 export function ConversationMessageActions({
   showTokenUsage = true,
+  copyContent,
   metadata,
   className = "",
   content,
@@ -51,7 +53,8 @@ export function ConversationMessageActions({
   const copiedTimerRef = useRef<number | null>(null);
   const hasMemory = Boolean(onForgetMemory);
   const previousMemory = useRef(hasMemory);
-  const copyText = flattenMentionText(resourceMessageText(renderSlashCommandPreviewText(content), metadata));
+  const copyText =
+    copyContent ?? flattenMentionText(resourceMessageText(renderSlashCommandPreviewText(content), metadata));
   const imageURL = image?.download_url || image?.preview_url || "";
   const canCopy = Boolean(imageURL || copyText.replace(/\u200b/g, ""));
   const files = attachments?.filter(isFileCard);

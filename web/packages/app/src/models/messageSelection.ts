@@ -7,6 +7,8 @@
  *   without using fixed positioning, so the menu scrolls with the text.
  */
 
+import { mentionMarkupPattern } from "@/components/business/MessageContent/mentions";
+
 export const messageContentSelector = ".message-content";
 
 /**
@@ -17,6 +19,8 @@ export const messageRowSelector = "[data-message-id]";
 
 /** Upper bound for a single quote so one selection cannot flood the draft. */
 export const messageQuoteLimit = 2000;
+
+const scionReferencePattern = /<scion_ref>([^<]*)<\/scion_ref>/g;
 
 const paragraphTags = new Set([
   "ADDRESS",
@@ -50,6 +54,92 @@ type TextToken =
   | { kind: "whitespace"; value: string }
   | { kind: "break"; count: 1 | 2 }
   | { kind: "tab" };
+
+// Keep the original outside the selectable DOM. The wrapper survives the
+// transition between a streaming body and the measured collapse component.
+const messageSources = new WeakMap<HTMLElement, string>();
+
+export function bindMessageSource(element: HTMLElement | null, source: string) {
+  if (element) messageSources.set(element, source);
+}
+
+export function sourceSelection(range: Range): string | undefined {
+  const node = range.commonAncestorContainer;
+  const body = (node instanceof Element ? node : node.parentElement)?.closest(messageContentSelector);
+  const wrapper = body?.closest<HTMLElement>("[data-agent-report]");
+  if (!body || !wrapper) return;
+  const source = messageSources.get(wrapper);
+  if (source === undefined) return;
+
+  const before = document.createRange();
+  before.selectNodeContents(body);
+  before.setEnd(range.startContainer, range.startOffset);
+  const after = document.createRange();
+  after.selectNodeContents(body);
+  after.setStart(range.endContainer, range.endOffset);
+  const selected = range.toString();
+  // Only an exact full range owns the whole source. Outside spaces can be
+  // deliberately unselected, even when the selection contains every word.
+  const prefix = before.toString();
+  const suffix = after.toString();
+  if (!prefix && !suffix) return source;
+  if (body.textContent === source) return selected;
+  // Marked emits separator newlines around block elements.
+  if (/^\n*$/.test(prefix) && /^\n*$/.test(suffix) && !source.startsWith("\n") && !source.endsWith("\n")) return source;
+
+  // Markdown may omit list markers, table separators or emphasis between
+  // the endpoints. Locate the visible text runs in reading order.
+  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  const mentions = Array.from(source.matchAll(mentionMarkupPattern));
+  const scionReferences = Array.from(source.matchAll(scionReferencePattern), (match) => {
+    let label = "";
+    try {
+      const reference = JSON.parse(match[1]) as { label?: unknown } | null;
+      label = String(reference?.label ?? "");
+    } catch {
+      // An unrenderable reference stays in the source; it has no anchor to map.
+    }
+    const index = match.index ?? 0;
+    return { index, end: index + match[0].length, label };
+  });
+  let cursor = 0;
+  let start: number | undefined;
+  let end: number | undefined;
+  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+    const value = text.textContent ?? "";
+    if (!value.trim() && text.parentElement?.closest("pre") == null) continue;
+    const scionAnchor = text.parentElement?.closest<HTMLElement>(".message-scion-reference");
+    const scion = scionAnchor && scionReferences.find((ref) => ref.index >= cursor && `#${ref.label}` === value);
+    if (scion && scionAnchor) {
+      // A reference is one atomic visible label. Even a selection that starts or
+      // ends inside the link must copy the complete original tag.
+      cursor = scion.end;
+      if (!range.intersectsNode(scionAnchor)) continue;
+      start ??= scion.index;
+      end = scion.end;
+      continue;
+    }
+    const userID = text.parentElement?.closest<HTMLElement>(".message-mention")?.dataset.userId;
+    const mention = userID && mentions.find((m) => m.index >= cursor && m[1] === userID && "@" + m[2] === value);
+    const offset = source.indexOf(value, cursor);
+    // A displayed @name can be a literal or a rendered <at> tag.
+    if (mention && (offset < 0 || mention.index < offset)) {
+      const from = mention.index;
+      cursor = from + mention[0].length;
+      if (!range.intersectsNode(text)) continue;
+      const name = from + mention[0].indexOf(">") + 1;
+      start ??= text === range.startContainer && range.startOffset > 0 ? name + range.startOffset - 1 : from;
+      end = text === range.endContainer && range.endOffset < value.length ? name + range.endOffset - 1 : cursor;
+      continue;
+    }
+    if (offset < 0) continue;
+    cursor = offset + value.length;
+    if (!range.intersectsNode(text)) continue;
+    start ??= offset + (text === range.startContainer ? range.startOffset : 0);
+    end = offset + (text === range.endContainer ? range.endOffset : value.length);
+  }
+  return start !== undefined && end !== undefined ? source.slice(start, end) : selected;
+}
 
 /**
  * Plain text of a rendered Range. Block elements become line breaks, table
@@ -213,7 +303,9 @@ function appendNodeText(node: Node, tokens: TextToken[], preserveWhitespace: boo
     return;
   }
 
-  const paragraph = paragraphTags.has(tag);
+  // Report line wrappers already have literal separators. Treating them as
+  // paragraphs would double single line breaks in quoted excerpts.
+  const paragraph = paragraphTags.has(tag) && !element?.hasAttribute("data-report-line");
   const line = lineTags.has(tag);
   const preserve = preserveWhitespace || tag === "PRE" || tag === "CODE";
   if (paragraph) tokens.push({ kind: "break", count: 2 });

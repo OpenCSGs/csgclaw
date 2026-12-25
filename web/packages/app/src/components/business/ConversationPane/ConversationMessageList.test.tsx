@@ -89,6 +89,240 @@ it("labels Relay messages with the remote account or computer while keeping loca
   expect(props.onPreviewUser).not.toHaveBeenCalled();
 });
 
+it.each(["on_demand", "autonomous"] as const)("formats and copies only agent replies in %s rooms", async (type) => {
+  const props = messageListProps();
+  const content = "① A-Developer：task-5  \n工作区现状：**完成**\n\n";
+  const messages = [
+    { id: "reply", sender_id: "manager", content },
+    { id: "own", sender_id: "me", content },
+    { id: "other", sender_id: "visitor", content },
+  ];
+  props.usersById.set("manager", { id: "manager", name: "Manager", role: "manager" });
+  props.usersById.set("me", { id: "me", name: "Me" });
+  props.usersById.set("visitor", { id: "visitor", name: "Visitor" });
+  props.currentUserID = "me";
+  props.visibleMessages = messages;
+  const conversation = { ...props.conversation, messages, type, is_direct: false };
+  const user = userEvent.setup();
+  const { container, rerender } = render(<ConversationMessageList {...props} conversation={conversation} />);
+  expect(container.querySelectorAll("[data-agent-report]")).toHaveLength(1);
+  const row = container.querySelector<HTMLElement>('[data-message-id="reply"]')!;
+  const body = row.querySelector("[data-agent-report] .long-message-content")!;
+  expect(body.querySelectorAll("[data-report-line]")).toHaveLength(2);
+  expect(body.querySelector("strong")?.textContent).toBe("完成");
+  const range = document.createRange();
+  range.selectNodeContents(body);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  const setData = vi.fn();
+  fireEvent.copy(document.body, { clipboardData: { setData } });
+  expect(setData).toHaveBeenCalledWith("text/plain", content);
+  selection.removeAllRanges();
+  await user.click(within(row).getByRole("button", { name: "copyToClipboard" }));
+  expect(await navigator.clipboard.readText()).toBe(content);
+  rerender(<ConversationMessageList {...props} conversation={{ ...conversation, is_direct: true }} />);
+  expect(container.querySelector("[data-agent-report]")).toBeNull();
+});
+
+it("keeps the same report markup when switching from hosted to roundtable", () => {
+  const props = messageListProps();
+  props.usersById.set("worker", { id: "worker", name: "Worker", role: "worker" });
+  const messages = [{ id: "answer", sender_id: "worker", content: "① B-Planner：task-16\n工作区现状：**完成**" }];
+  const room = { ...props.conversation, messages, is_direct: false };
+  const view = (type: "on_demand" | "autonomous" | "free" | "scion", scion_repository?: string) => (
+    <ConversationMessageList {...props} visibleMessages={messages} conversation={{ ...room, type, scion_repository }} />
+  );
+  const { container, rerender } = render(view("on_demand"));
+  const report = () => container.querySelector("[data-agent-report]");
+  const hosted = report()!.outerHTML;
+  rerender(view("autonomous"));
+  expect(report()?.outerHTML).toBe(hosted);
+  rerender(view("free"));
+  expect(report()).toBeNull();
+  rerender(view("scion"));
+  expect(report()).toBeNull();
+  rerender(view("autonomous", "OpenCSG/agentichub"));
+  expect(report()).toBeNull();
+});
+
+it("preserves raw mentions for hosted agents and keeps resource previews on the old copy path", async () => {
+  const props = messageListProps();
+  const content = '<at user_id="u1">Alice</at> task-5';
+  const refs = [{ id: "plan", source: "skill", type: "skill", name: "Plan" }];
+  const metadata = { csgclaw: { resource_selection: { version: 1, refs } } };
+  const messages = [{ id: "m1", sender_id: "manager", content, metadata }];
+  const conversation = { ...props.conversation, is_direct: false, messages, type: "on_demand" as const };
+  props.usersById.set("manager", { id: "manager", name: "Manager", role: "manager" });
+  const user = userEvent.setup();
+  const { rerender } = render(
+    <ConversationMessageList {...props} conversation={conversation} visibleMessages={messages} />,
+  );
+  await user.click(screen.getByRole("button", { name: "copyToClipboard" }));
+  expect(await navigator.clipboard.readText()).toBe(content);
+  rerender(
+    <ConversationMessageList
+      key="free"
+      {...props}
+      conversation={{ ...conversation, type: "free" }}
+      visibleMessages={messages}
+    />,
+  );
+  await user.click(screen.getByRole("button", { name: "copyToClipboard" }));
+  expect(await navigator.clipboard.readText()).toBe("[plan] @Alice task-5");
+});
+
+it.each(["on_demand", "autonomous"] as const)("copies Scion links and keeps resource-only copy in %s", async (type) => {
+  const props = messageListProps();
+  props.usersById.set("manager", { id: "manager", name: "Manager", role: "manager" });
+  const tag =
+    '<scion_ref>{"repository":"OpenCSG/agentichub","type":"issue","id":"545","label":"issue #545","url":"https://scion.opencsg.com/OpenCSG/agentichub/requirements/issues/545"}</scion_ref>';
+  const refs = [{ id: "plan", source: "skill", type: "skill", name: "Plan" }];
+  const messages = [
+    { id: "link", sender_id: "manager", content: "查看 " + tag + " 进展" },
+    {
+      id: "resource",
+      sender_id: "manager",
+      content: "",
+      metadata: { csgclaw: { resource_selection: { version: 1, refs } } },
+    },
+  ];
+  const user = userEvent.setup();
+  const { container } = render(
+    <ConversationMessageList
+      {...props}
+      conversation={{ ...props.conversation, is_direct: false, type, messages }}
+      visibleMessages={messages}
+    />,
+  );
+  const link = screen.getByRole("link", { name: "#issue #545" });
+  const range = document.createRange();
+  range.setStart(link.firstChild!, 2);
+  range.setEnd(link.firstChild!, 5);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  const setData = vi.fn();
+  fireEvent.copy(document.body, { clipboardData: { setData } });
+  selection.removeAllRanges();
+  expect(setData).toHaveBeenCalledWith("text/plain", tag);
+  const resource = container.querySelector<HTMLElement>('[data-message-id="resource"]')!;
+  await user.click(within(resource).getByRole("button", { name: "copyToClipboard" }));
+  expect(await navigator.clipboard.readText()).toBe("[plan]");
+});
+
+it("displays repaired Scion text but copies the original source", async () => {
+  const props = messageListProps();
+  const content = "结果：\\n- 查看 https://scion.opencsg.com/OpenCSG/agentichub/requirements/issues/545";
+  const messages = [{ id: "reply", sender_id: "manager", content }];
+  props.agents = [{ id: "manager", name: "Manager" }];
+  props.usersById.set("manager", { id: "manager", name: "Manager", role: "manager" });
+  props.currentUserID = "me";
+  props.visibleMessages = messages;
+  const conversation = {
+    ...props.conversation,
+    messages,
+    type: "on_demand" as const,
+    is_direct: false,
+    scion_repository: "OpenCSG/agentichub",
+  };
+  const user = userEvent.setup();
+  const { container } = render(<ConversationMessageList {...props} conversation={conversation} />);
+  const row = container.querySelector<HTMLElement>('[data-message-id="reply"]')!;
+  const body = row.querySelector("[data-agent-report] .long-message-content")!;
+  expect(body.textContent).toContain("查看 https://scion.opencsg.com/OpenCSG/agentichub/requirements/issues/545");
+  const range = document.createRange();
+  range.selectNodeContents(body);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  const setData = vi.fn();
+  fireEvent.copy(document.body, { clipboardData: { setData } });
+  expect(setData).toHaveBeenCalledWith("text/plain", content);
+  selection.removeAllRanges();
+  await user.click(within(row).getByRole("button", { name: "copyToClipboard" }));
+  expect(await navigator.clipboard.readText()).toBe(content);
+});
+
+it("displays the localized interruption but copies the original source", async () => {
+  const props = messageListProps();
+  const messages = [
+    {
+      id: "reply",
+      sender_id: "manager",
+      content: "原始占位内容",
+      metadata: { csgclaw: { delivery_kind: "turn_stopped" } },
+    },
+  ];
+  props.usersById.set("manager", { id: "manager", name: "Manager", role: "manager" });
+  props.currentUserID = "me";
+  props.visibleMessages = messages;
+  const conversation = { ...props.conversation, messages, type: "on_demand" as const, is_direct: false };
+  const user = userEvent.setup();
+  const { container } = render(<ConversationMessageList {...props} conversation={conversation} />);
+  const row = container.querySelector<HTMLElement>('[data-message-id="reply"]')!;
+  const body = row.querySelector("[data-agent-report] .long-message-content")!;
+  expect(body.textContent).toBe("conversationInterrupted");
+  const range = document.createRange();
+  range.selectNodeContents(body);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  const setData = vi.fn();
+  fireEvent.copy(document.body, { clipboardData: { setData } });
+  expect(setData).toHaveBeenCalledWith("text/plain", messages[0].content);
+  selection.removeAllRanges();
+  await user.click(within(row).getByRole("button", { name: "copyToClipboard" }));
+  expect(await navigator.clipboard.readText()).toBe(messages[0].content);
+});
+
+it.each(["on_demand", "autonomous"] as const)(
+  "keeps active replies private and copies the completed source in %s",
+  async (type) => {
+    const props = messageListProps();
+    props.usersById.set("manager", { id: "manager", name: "Manager", role: "manager" });
+    const view = (content: string, status: string) => {
+      const messages = [
+        {
+          id: "reply",
+          sender_id: "manager",
+          content,
+          metadata: {
+            csgclaw: {
+              turn_progress: { id: "turn", status, started_at: "2026-12-25T10:58:00Z", revision: 1, items: [] },
+            },
+          },
+        },
+      ];
+      return (
+        <ConversationMessageList
+          {...props}
+          conversation={{ ...props.conversation, messages, type, is_direct: false }}
+          visibleMessages={messages}
+        />
+      );
+    };
+    const user = userEvent.setup();
+    const { container, rerender } = render(view("开头", "running"));
+    const source = "开头 **新增内容**  \n";
+    expect(container.querySelector("[data-agent-report]")).toBeNull();
+    rerender(view(source, "succeeded"));
+    const body = container.querySelector("[data-agent-report] .message-content")!;
+    expect(body.textContent).toContain("新增内容");
+    const range = document.createRange();
+    range.selectNodeContents(body);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const setData = vi.fn();
+    fireEvent.copy(document.body, { clipboardData: { setData } });
+    selection.removeAllRanges();
+    expect(setData).toHaveBeenCalledWith("text/plain", source);
+    await user.click(screen.getByRole("button", { name: "copyToClipboard" }));
+    expect(await navigator.clipboard.readText()).toBe(source);
+  },
+);
+
 describe("ConversationMessageList render isolation", () => {
   it("offers a back-to-bottom action while reading older messages and prioritizes the new message notice", () => {
     const props = messageListProps();

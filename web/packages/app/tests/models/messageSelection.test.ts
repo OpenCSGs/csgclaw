@@ -1,5 +1,7 @@
+import { renderMarkdownWithCitations } from "@/components/business/MessageContent/markdown";
 import { describe, expect, it } from "vitest";
 import {
+  bindMessageSource,
   normalizeSelectionText,
   plainTextFromFragment,
   quotePreviewText,
@@ -7,6 +9,7 @@ import {
   selectionMessageBody,
   selectionRangeText,
   selectionVisibleInContainer,
+  sourceSelection,
   truncateSelectionText,
 } from "@/models/messageSelection";
 
@@ -154,6 +157,82 @@ describe("selectionVisibleInContainer", () => {
 
   it("keeps a partially visible selection", () => {
     expect(selectionVisibleInContainer({ top: 110, left: 0, width: 10, height: 10 }, container)).toBe(true);
+  });
+});
+
+describe("sourceSelection scion references", () => {
+  const reference = {
+    repository: "OpenCSG/agentichub",
+    type: "issue",
+    id: "32",
+    label: "issue · #32 · export | fix",
+    url: "https://scion.opencsg.com/OpenCSG/agentichub/requirements/issues/32",
+  };
+  const tag = `<scion_ref>${JSON.stringify(reference)}</scion_ref>`;
+  function hostedReport(source: string) {
+    const wrapper = document.createElement("div");
+    wrapper.dataset.agentReport = "";
+    wrapper.innerHTML = `<div class="message-content">${renderMarkdownWithCitations(source, undefined, null, null, true).html}</div>`;
+    document.body.append(wrapper);
+    bindMessageSource(wrapper, source);
+    const body = wrapper.querySelector<HTMLElement>("[data-report-line]")!;
+    return { wrapper, body };
+  }
+
+  function range(startNode: Node, startOffset: number, endNode: Node, endOffset: number) {
+    const result = document.createRange();
+    result.setStart(startNode, startOffset);
+    result.setEnd(endNode, endOffset);
+    return result;
+  }
+
+  it("keeps the whole tag when a partial selection starts inside a scion link", () => {
+    const source = `开头 ${tag} 结尾 alpha beta`;
+    const { wrapper, body } = hostedReport(source);
+    try {
+      const link = body.querySelector(".message-scion-reference")!;
+      expect(sourceSelection(range(link.firstChild!, 1, body.lastChild!, 3))).toBe(`${tag} 结尾`);
+    } finally {
+      wrapper.remove();
+    }
+  });
+
+  it("keeps the whole tag when a partial selection ends inside a scion link", () => {
+    const source = `开头 ${tag} 结尾 alpha beta`;
+    const { wrapper, body } = hostedReport(source);
+    try {
+      const link = body.querySelector(".message-scion-reference")!;
+      expect(sourceSelection(range(body.firstChild!, 1, link.firstChild!, 4))).toBe(
+        source.slice(1, source.indexOf(tag) + tag.length),
+      );
+    } finally {
+      wrapper.remove();
+    }
+  });
+
+  it("keeps the whole tag when the selection is entirely inside a scion link", () => {
+    const source = `开头 ${tag} 结尾 alpha beta`;
+    const { wrapper, body } = hostedReport(source);
+    try {
+      const link = body.querySelector(".message-scion-reference")!;
+      expect(sourceSelection(range(link.firstChild!, 2, link.firstChild!, 5))).toBe(tag);
+    } finally {
+      wrapper.remove();
+    }
+  });
+
+  it("keeps the tag intact when a selection spans it and a mention", () => {
+    const mention = '<at user_id="u1">Alice</at>';
+    const source = `开头 ${mention} ${tag} 结尾`;
+    const { wrapper, body } = hostedReport(source);
+    try {
+      const mentionText = body.querySelector(".message-mention")!.firstChild!;
+      expect(sourceSelection(range(mentionText, 0, body.lastChild!, 2))).toBe(
+        source.slice(source.indexOf(mention), source.indexOf(" 结尾") + 2),
+      );
+    } finally {
+      wrapper.remove();
+    }
   });
 });
 
