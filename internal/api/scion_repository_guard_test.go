@@ -828,3 +828,89 @@ func TestScionUncertainCheckpointRejectsUnrelatedProgress(t *testing.T) {
 		t.Fatal("accepted a checkpoint from another agent")
 	}
 }
+
+func TestScionTextCheckpointRetainsStageOnBranchRetry(t *testing.T) {
+	for _, persisted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("persisted=%t", persisted), func(t *testing.T) {
+			f := newReviewGuardFixture(t)
+			f.must("deliver", f.published)
+			f.must("resume", scionWorkInput{})
+			f.loseCheckpoint, f.failCheckpointBefore, f.failReadback = persisted, !persisted, true
+			if _, err := f.do("deliver", scionWorkInput{Path: "change.txt", Content: "follow-up"}); err == nil {
+				t.Fatal("expected an uncertain text checkpoint")
+			}
+			f.loseCheckpoint, f.failCheckpointBefore, f.failReadback, f.failBefore = false, false, false, ""
+			f.must("release", scionWorkInput{})
+			claim := f.must("claim", scionWorkInput{ReviewNumber: 1})
+			input := scionWorkInput{Branch: claim.SourceBranch, Revision: claim.SourceRevision}
+			f.failBefore = "review_push"
+			for range 2 {
+				if _, err := f.do("deliver", input); err == nil {
+					t.Fatal("expected review push failure")
+				}
+				progress := f.issues[516].Progress
+				if len(progress) != 2 || progress[1].Stage != "impl" {
+					t.Fatalf("text checkpoint was replaced: %+v", progress)
+				}
+				f.must("release", scionWorkInput{})
+				claim = f.must("claim", scionWorkInput{ReviewNumber: 1})
+				input = scionWorkInput{Branch: claim.SourceBranch, Revision: claim.SourceRevision}
+			}
+			f.failBefore = ""
+			got := f.must("deliver", input)
+			if got.WorkspaceReview != 1 || f.commits != 1 || len(f.issues[516].Progress) != 2 {
+				t.Fatalf("unexpected recovery: %+v", got)
+			}
+		})
+	}
+}
+
+func TestScionBranchOnlyReviewAcceptsVerifiedSuccessor(t *testing.T) {
+	f := newReviewGuardFixture(t)
+	input := f.published
+	input.Outcome = "branch_only"
+	f.must("deliver", input)
+	call := func(op, revision string) (any, error) {
+		return f.h.scionConversation(t.Context(), f.room.ID, "manager", scionWorkInput{Operation: op, Number: 516, Revision: revision}, false)
+	}
+	if _, err := call("open_review", ""); err != nil {
+		t.Fatal(err)
+	}
+	original := f.published.Revision
+	f.review.Revisions = []scionReviewRevision{{Revision: 1, Head: original}}
+	f.branches["work"] = strings.Repeat("d", 66)
+	f.mergeBase = original
+	if _, err := call("merge_review", ""); err == nil {
+		t.Fatal("merged a stale target baseline")
+	}
+	f.mergeBase = f.branches["work"]
+	next := strings.Repeat("e", 66)
+	f.branches["feature"] = next
+	if err := f.Call(t.Context(), "review_push", map[string]any{"number": 1, "expected_head": original, "head": next}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call("review_status", ""); err == nil {
+		t.Fatal("accepted an unverified successor ancestry")
+	}
+	f.predecessor = original
+	f.branches["feature"] = strings.Repeat("f", 66)
+	if _, err := call("review_status", ""); err == nil {
+		t.Fatal("accepted a moved source branch")
+	}
+	f.branches["feature"] = next
+	if _, err := call("review_status", ""); err != nil {
+		t.Fatal("could not inspect verified successor:", err)
+	}
+	if _, err := call("merge_review", ""); err == nil {
+		t.Fatal("merged without explicit successor revision")
+	}
+	if _, err := call("merge_review", original); err == nil {
+		t.Fatal("merged with the old revision")
+	}
+	if _, err := call("merge_review", next); err != nil {
+		t.Fatal("could not merge verified successor:", err)
+	}
+	if f.review.State != "landed" {
+		t.Fatalf("review did not land: %+v", f.review)
+	}
+}

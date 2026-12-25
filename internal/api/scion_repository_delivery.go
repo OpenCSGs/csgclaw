@@ -91,7 +91,12 @@ func verifyScionReviewUpdate(ctx context.Context, c scionClient, room apitypes.R
 	}
 	switch review.State {
 	case "open":
-		if issue.Submission == nil || issue.Submission.Review != review.Number || latest != original || refs.tip(original.Branch) != review.Head {
+		// A branch-only delivery can acquire a review later, without a
+		// Scion submission. Its saved receipt and linked review provide
+		// the same binding to the original checkpoint.
+		submitted := issue.Submission != nil && issue.Submission.Review == review.Number
+		branchOnly := issue.Submission == nil && issue.State == "open" && issue.Lane == "ready" && issue.Claim == nil
+		if (!submitted && !branchOnly) || latest != original || refs.tip(original.Branch) != review.Head {
 			return mismatch
 		}
 	case "landed":
@@ -320,7 +325,11 @@ func (h *Handler) checkpointRepositoryDelivery(ctx context.Context, c scionClien
 		if pending.CheckpointCandidate != lease.commit || !matchesScionPendingCheckpoint(checkpoint, pending) {
 			return errors.New("the pending checkpoint changed. Inspect the issue before retrying")
 		}
-		if checkpoint.Commit == lease.commit && checkpoint.Stage == stage {
+		// The candidate may have been published as text (impl) and
+		// retried as a branch delivery (review). Keep its original stage.
+		stage = pending.CheckpointStage
+		if checkpoint.Commit == lease.commit && checkpoint.Stage == stage &&
+			checkpoint.Agent == pending.CheckpointAgent && checkpoint.Created > pending.PreviousCheckpointAt {
 			if held.createChecked && pending.Head != lease.commit {
 				pending.Head, pending.WorkspaceBase = lease.commit, ""
 				pending.PreviousCheckpoint, pending.CheckpointCandidate, pending.CheckpointAgent = "", "", ""
