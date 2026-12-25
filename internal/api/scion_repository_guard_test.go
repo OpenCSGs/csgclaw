@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,12 +21,19 @@ type reviewGuardClient struct {
 	after                 func(string, map[string]any)
 	failBefore, loseReply string
 	loseCheckpoint        bool
+	failCheckpointBefore  bool
 	failReadback          bool
 	truncated             bool
 	predecessor           string
 }
 
 func (c *reviewGuardClient) Call(ctx context.Context, name string, args map[string]any, dest any) error {
+	if c.failCheckpointBefore && name == "issue_claim_heartbeat" && args["commit"] != nil {
+		if c.failReadback {
+			c.failBefore = "issue_get"
+		}
+		return errors.New("checkpoint request not sent")
+	}
 	if name == c.failBefore {
 		return errors.New("request not sent")
 	}
@@ -144,6 +152,15 @@ func TestScionReviewGuardTargetAdvances(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestScionMergeReviewRejectsStaleTargetBase(t *testing.T) {
+	f := newReviewGuardFixture(t)
+	f.must("deliver", f.published)
+	f.mergeBase, f.branches["work"] = f.branches["work"], strings.Repeat("d", 66)
+	if _, err := f.h.scionConversation(t.Context(), f.room.ID, "manager", scionWorkInput{Operation: "merge_review", Number: 516}, false); err == nil || f.review.State != "open" {
+		t.Fatalf("merged a review without the latest target base: %v, %+v", err, f.review)
 	}
 }
 
@@ -746,5 +763,68 @@ func TestScionUnreviewedSuccessorLostCheckpoint(t *testing.T) {
 	got := f.must("deliver", input)
 	if got.WorkspaceCommit != next || f.reviews != 1 {
 		t.Fatalf("failed recovery: %+v", got)
+	}
+}
+
+func TestScionUncertainCheckpointBothOutcomes(t *testing.T) {
+	for _, kind := range []string{"push", "create"} {
+		for _, persisted := range []bool{false, true} {
+			for _, reclaim := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/persisted=%t/reclaim=%t", kind, persisted, reclaim), func(t *testing.T) {
+					var f *reviewGuardFixture
+					if kind == "create" {
+						f = newExpiredCreateFixture(t)
+						f.branches["work"] = strings.Repeat("d", 66)
+					} else {
+						f = newReviewGuardFixture(t)
+						f.must("deliver", f.published)
+						f.must("resume", scionWorkInput{})
+					}
+					next := strings.Repeat("e", 66)
+					f.branches["feature"], f.predecessor = next, f.published.Revision
+					if kind == "create" {
+						f.must("claim", scionWorkInput{ConfirmNoReview: true})
+					}
+					f.loseCheckpoint, f.failCheckpointBefore, f.failReadback = persisted, !persisted, true
+					input := scionWorkInput{Branch: "feature", Revision: next}
+					if _, err := f.do("deliver", input); err == nil {
+						t.Fatal("expected an uncertain checkpoint")
+					}
+					f.loseCheckpoint, f.failCheckpointBefore, f.failReadback, f.failBefore = false, false, false, ""
+					if reclaim {
+						f.must("release", scionWorkInput{})
+						claim := scionWorkInput{ReviewNumber: 1}
+						if kind == "create" {
+							claim = scionWorkInput{ConfirmNoReview: true}
+						}
+						f.must("claim", claim)
+					}
+					got := f.must("deliver", input)
+					if got.WorkspaceCommit != next || got.WorkspaceReview != 1 || f.reviews != 1 || f.review.Head != next {
+						t.Fatalf("failed to recover exact candidate: %+v", got)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestScionUncertainCheckpointRejectsUnrelatedProgress(t *testing.T) {
+	f := newReviewGuardFixture(t)
+	f.must("deliver", f.published)
+	f.must("resume", scionWorkInput{})
+	next := strings.Repeat("e", 66)
+	f.branches["feature"] = next
+	f.failCheckpointBefore, f.failReadback = true, true
+	if _, err := f.do("deliver", scionWorkInput{Branch: "feature", Revision: next}); err == nil {
+		t.Fatal("expected an uncertain checkpoint")
+	}
+	f.failCheckpointBefore, f.failReadback, f.failBefore = false, false, ""
+	f.must("release", scionWorkInput{})
+	issue := f.issues[516]
+	issue.Progress = append(issue.Progress, scionProgress{Branch: "feature", Commit: next, Stage: "review", Agent: "another-agent", Created: 99})
+	f.issues[516] = issue
+	if _, err := f.do("claim", scionWorkInput{ReviewNumber: 1}); err == nil || f.issues[516].Claim != nil {
+		t.Fatal("accepted a checkpoint from another agent")
 	}
 }

@@ -405,6 +405,8 @@ func (h *Handler) startRepositoryClaim(ctx context.Context, c scionClient, room 
 		held.createChecked = in.ConfirmNoReview
 		if in.ConfirmNoReview && latestScionProgress(issue).Commit == sourceHead && sourceHead != pending.Head {
 			pending.Head, pending.WorkspaceBase = sourceHead, ""
+			pending.PreviousCheckpoint, pending.CheckpointCandidate, pending.CheckpointAgent = "", "", ""
+			pending.PreviousCheckpointAt, pending.CheckpointStage = 0, ""
 			if err := h.im.RecordScionPendingReview(room.ID, issue.Number, 0, target, pending); err != nil {
 				_ = c.Call(ctx, "issue_claim_release", lease.args(), nil)
 				return issue, err
@@ -449,8 +451,13 @@ func verifyScionClaimSource(ctx context.Context, c scionClient, room apitypes.Ro
 	pending := link.PendingReview
 	if pending.Head != "" {
 		checkpoint := latestScionProgress(issue)
-		recoveredCheckpoint := in.ConfirmNoReview && checkpoint.Commit == refs.tip(pending.Branch)
-		if link.TargetBranch != target || checkpoint.Branch != pending.Branch || checkpoint.Commit != pending.Head && !recoveredCheckpoint ||
+		checkpointMatches := checkpoint.Commit == pending.Head
+		if pending.CheckpointCandidate != "" {
+			checkpointMatches = matchesScionPendingCheckpoint(checkpoint, pending)
+		} else if in.ConfirmNoReview && checkpoint.Commit == refs.tip(pending.Branch) {
+			checkpointMatches = true
+		}
+		if link.TargetBranch != target || checkpoint.Branch != pending.Branch || !checkpointMatches ||
 			link.Review != 0 && link.Review != review.Number || issue.Submission != nil {
 			return "", errors.New("the pending review no longer matches the issue checkpoint or target")
 		}
@@ -614,6 +621,10 @@ func (h *Handler) deliverRepositoryScionIssue(ctx context.Context, c scionClient
 	lease := &held.lease
 	if pending := room.ScionIssueLinks[issue.Number].PendingReview; pending.Head != "" && held.path == "" && held.workspaceDigest == "" {
 		checkpoint := latestScionProgress(issue)
+		if pending.CheckpointCandidate != "" && matchesScionPendingCheckpoint(checkpoint, pending) && checkpoint.Commit != pending.Head {
+			// The previous checkpoint is still live. Retry only the pinned candidate.
+			checkpoint.Commit = pending.Head
+		}
 		if checkpoint.Branch != pending.Branch || checkpoint.Commit != pending.Head || held.branch != pending.Branch {
 			return "", errors.New("the pending review checkpoint changed after reclaim")
 		}
@@ -1009,6 +1020,13 @@ func (h *Handler) repositoryScionReview(ctx context.Context, c scionClient, room
 	}
 	if h.im.ScionFlowApprovalPending(room.ScionRepository, issue.Number, review.Head) {
 		return review, errors.New("the flow stage is awaiting human approval")
+	}
+	refs, err := scionBranches(ctx, c)
+	if err != nil {
+		return review, err
+	}
+	if err := verifyScionTargetBase(ctx, c, refs.tip(review.Target), review.Head); err != nil {
+		return review, err
 	}
 	if _, delegated := c.(scionAgentSession); delegated {
 		if err := h.upgradeLegacyScionGrant(ctx, room, actor); err != nil {

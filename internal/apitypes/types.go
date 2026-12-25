@@ -330,6 +330,12 @@ type ScionPendingReview struct {
 	WorkspaceBase string `json:"workspace_base,omitempty"`
 	Owner         string `json:"owner,omitempty"`
 	CreatedAt     int64  `json:"created_at_ms,omitempty"`
+	// Preserve both outcomes of an uncertain checkpoint write.
+	PreviousCheckpoint   string `json:"previous_checkpoint,omitempty"`
+	PreviousCheckpointAt int64  `json:"previous_checkpoint_at_ms,omitempty"`
+	CheckpointCandidate  string `json:"checkpoint_candidate,omitempty"`
+	CheckpointAgent      string `json:"checkpoint_agent,omitempty"`
+	CheckpointStage      string `json:"checkpoint_stage,omitempty"`
 }
 
 // ScionIssueLink retains references only. Never persist private claim handles.

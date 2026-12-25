@@ -297,13 +297,61 @@ func (h *Handler) createOrRecoverScionReview(ctx context.Context, c scionClient,
 	return readScionDeliveryReview(ctx, c, room.ScionRepository, current, commit)
 }
 
-// A lost heartbeat reply does not tell us whether Scion stored the
-// checkpoint. Preserve the expected review head for an exact retry, but
-// leave the decision to push or submit to a subsequent deliver call.
+// An uncertain heartbeat may have persisted either checkpoint. Save both
+// possibilities before the write so a later claim can verify the outcome.
+func matchesScionPendingCheckpoint(checkpoint scionProgress, pending apitypes.ScionPendingReview) bool {
+	if checkpoint.Branch != pending.Branch || checkpoint.Created <= 0 {
+		return false
+	}
+	return scionReceipt(checkpoint) == pending.PreviousCheckpoint ||
+		pending.CheckpointCandidate != "" && checkpoint.Commit == pending.CheckpointCandidate && checkpoint.Agent == pending.CheckpointAgent &&
+			checkpoint.Stage == pending.CheckpointStage && checkpoint.Created > pending.PreviousCheckpointAt
+}
+
 func (h *Handler) checkpointRepositoryDelivery(ctx context.Context, c scionClient, room apitypes.Room, issue scionIssue, held *conversationLease, stage, progress string) error {
 	lease := &held.lease
 	if lease.checkpointed {
 		return nil
+	}
+	link := room.ScionIssueLinks[issue.Number]
+	pending := link.PendingReview
+	checkpoint := latestScionProgress(issue)
+	if pending.CheckpointCandidate != "" {
+		if pending.CheckpointCandidate != lease.commit || !matchesScionPendingCheckpoint(checkpoint, pending) {
+			return errors.New("the pending checkpoint changed. Inspect the issue before retrying")
+		}
+		if checkpoint.Commit == lease.commit && checkpoint.Stage == stage {
+			if held.createChecked && pending.Head != lease.commit {
+				pending.Head, pending.WorkspaceBase = lease.commit, ""
+				pending.PreviousCheckpoint, pending.CheckpointCandidate, pending.CheckpointAgent = "", "", ""
+				pending.PreviousCheckpointAt, pending.CheckpointStage = 0, ""
+				if err := h.im.RecordScionPendingReview(room.ID, issue.Number, held.review, held.target, pending); err != nil {
+					return err
+				}
+				link.PendingReview = pending
+				room.ScionIssueLinks[issue.Number] = link
+			}
+			lease.checkpointed = true
+			return nil
+		}
+	}
+	if pending.CheckpointCandidate == "" && (held.review > 0 && held.base != lease.commit || held.createChecked && pending.Head != lease.commit) {
+		if checkpoint.Branch != held.branch || checkpoint.Created <= 0 || checkpoint.Commit == "" {
+			return errors.New("the previous checkpoint is unavailable. Inspect the issue before retrying")
+		}
+		if held.review > 0 && pending.Head == "" {
+			pending = held.pendingScionReview()
+		}
+		pending.PreviousCheckpoint = scionReceipt(checkpoint)
+		pending.PreviousCheckpointAt = checkpoint.Created
+		pending.CheckpointCandidate = lease.commit
+		pending.CheckpointAgent = h.scionRoomAgentID(held.owner)
+		pending.CheckpointStage = stage
+		if err := h.im.RecordScionPendingReview(room.ID, issue.Number, held.review, held.target, pending); err != nil {
+			return err
+		}
+		link.PendingReview = pending
+		room.ScionIssueLinks[issue.Number] = link
 	}
 	args := lease.args()
 	args["stage"], args["progress"], args["branch"], args["commit"] = stage, progress, held.branch, lease.commit
@@ -320,18 +368,11 @@ func (h *Handler) checkpointRepositoryDelivery(ctx context.Context, c scionClien
 			confirmed = true
 		}
 	}
-	link := room.ScionIssueLinks[issue.Number]
-	pending := link.PendingReview
-	switch {
-	case held.review > 0 && held.base != lease.commit && pending.Head == "":
-		// If readback is unavailable too, save only the attempted push.
-		// Reclaim still requires a matching remote checkpoint and live refs.
-		pending = held.pendingScionReview()
-	case confirmed && held.createChecked && pending.Head != lease.commit:
+	if confirmed && held.createChecked && pending.Head != lease.commit {
 		// Keep the create expired until the final absence check passes.
 		pending.Head, pending.WorkspaceBase = lease.commit, ""
-	}
-	if pending != link.PendingReview {
+		pending.PreviousCheckpoint, pending.CheckpointCandidate, pending.CheckpointAgent = "", "", ""
+		pending.PreviousCheckpointAt, pending.CheckpointStage = 0, ""
 		if err := h.im.RecordScionPendingReview(room.ID, issue.Number, held.review, held.target, pending); err != nil {
 			return err
 		}
