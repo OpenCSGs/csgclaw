@@ -210,8 +210,15 @@ func (h *Handler) publishScionWorkspaceFiles(ctx context.Context, c scionClient,
 		} else if in.Revision != held.targetRevision {
 			return fmt.Errorf("workspace_files base does not match target_revision %s returned by claim", held.targetRevision)
 		}
-	} else if held.workspaceDigest != digest || held.base != in.Revision {
-		return errors.New("retry this publication with the original workspace_files contents and base revision")
+	} else {
+		// A repeated claim reports the published tip. Keep using the original
+		// parent for the immutable workspace snapshot on this lease.
+		if lease.commit != "" && in.Revision == lease.commit && refs.tip(branch) == lease.commit {
+			in.Revision = held.base
+		}
+		if held.workspaceDigest != digest || held.base != in.Revision {
+			return errors.New("retry this publication with the original workspace_files contents and base revision")
+		}
 	}
 	if err := c.Call(ctx, "issue_claim_heartbeat", lease.args(), nil); err != nil {
 		return err

@@ -19,6 +19,8 @@ type reviewGuardClient struct {
 	*testScion
 	after                 func(string, map[string]any)
 	failBefore, loseReply string
+	loseCheckpoint        bool
+	failReadback          bool
 	truncated             bool
 	predecessor           string
 }
@@ -37,13 +39,19 @@ func (c *reviewGuardClient) Call(ctx context.Context, name string, args map[stri
 		}
 		return reviewGuardReply(dest, map[string]any{"reviews": reviews, "truncated": c.truncated})
 	}
-	if name == "merge_base" && c.predecessor != "" && args["a"] == c.predecessor && args["b"] == c.review.Head {
+	if name == "merge_base" && c.predecessor != "" && args["a"] == c.predecessor && (args["b"] == c.review.Head || args["b"] == c.branches["feature"]) {
 		return reviewGuardReply(dest, map[string]any{"bases": []string{c.predecessor}})
 	}
 	if name == c.loseReply {
 		dest = nil
 	}
 	err := c.testScion.Call(ctx, name, args, dest)
+	if err == nil && c.loseCheckpoint && name == "issue_claim_heartbeat" && args["commit"] != nil {
+		if c.failReadback {
+			c.failBefore = "issue_get"
+		}
+		return errors.New("checkpoint reply lost")
+	}
 	if err == nil && name == c.loseReply {
 		return errors.New("reply lost")
 	}
@@ -528,7 +536,8 @@ func TestScionReconcilePendingReview(t *testing.T) {
 	}
 }
 
-func TestScionExpiredCreateWithoutReview(t *testing.T) {
+func newExpiredCreateFixture(t *testing.T) *reviewGuardFixture {
+	t.Helper()
 	f := newReviewGuardFixture(t)
 	f.failBefore = "review_create"
 	if _, err := f.do("deliver", f.published); err == nil || f.reviews != 0 {
@@ -542,6 +551,11 @@ func TestScionExpiredCreateWithoutReview(t *testing.T) {
 	if err := f.h.im.RecordScionPendingReview(f.room.ID, 516, 0, "work", pending); err != nil {
 		t.Fatal(err)
 	}
+	return f
+}
+
+func TestScionExpiredCreateWithoutReview(t *testing.T) {
+	f := newExpiredCreateFixture(t)
 	f.must("claim", scionWorkInput{})
 	retry := f.published
 	reject := func() {
@@ -560,11 +574,153 @@ func TestScionExpiredCreateWithoutReview(t *testing.T) {
 	f.truncated = false
 	f.review = scionDeliveryReview{Number: 7, State: "open", Target: "work", SourceBranch: "feature", Head: strings.Repeat("d", 66)}
 	reject()
-	f.review = scionDeliveryReview{Number: 8, State: "closed", Target: "trunk", SourceBranch: "other", Head: pending.Head}
+	f.review = scionDeliveryReview{Number: 8, State: "closed", Target: "trunk", SourceBranch: "other", Head: f.published.Revision}
 	reject()
 	f.review = scionDeliveryReview{}
 	got := f.must("deliver", retry)
 	if got.WorkspaceReview != 1 || f.reviews != 1 || f.review.Target != "work" {
 		t.Fatalf("failed to recover: %+v", got)
+	}
+}
+
+func TestScionActiveWorkspaceRetryWithPublishedTip(t *testing.T) {
+	for _, step := range []string{"review_create", "review_push", "issue_claim_submit"} {
+		t.Run(step, func(t *testing.T) {
+			f := newReviewGuardFixture(t)
+			files := scionWorkInput{WorkspaceFiles: []string{"change.txt"}, Revision: f.branches["work"]}
+			if step == "review_push" {
+				f.must("deliver", f.published)
+				files.Revision = f.must("resume", scionWorkInput{}).SourceRevision
+			}
+			if step == "review_create" {
+				f.loseReply = step
+			} else {
+				f.failBefore = step
+			}
+			if _, err := f.do("deliver", files); err == nil || f.commits != 1 {
+				t.Fatalf("expected interrupted delivery: %v", err)
+			}
+			f.loseReply, f.failBefore = "", ""
+			claim := f.must("claim", scionWorkInput{})
+			files.Revision = claim.SourceRevision
+			if files.Revision == "" || files.Revision != f.branches[claim.SourceBranch] {
+				t.Fatal("missing published tip")
+			}
+			path := filepath.Join(roomWorkspaceDir(f.room), "change.txt")
+			if err := os.WriteFile(path, []byte("different"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.do("deliver", files); err == nil {
+				t.Fatal("accepted a different digest")
+			}
+			if err := os.WriteFile(path, []byte("follow-up"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			got := f.must("deliver", files)
+			if got.WorkspaceCommit != files.Revision || got.WorkspaceReview != 1 || f.commits != 1 || f.reviews != 1 {
+				t.Fatalf("duplicated delivery: %+v", got)
+			}
+		})
+	}
+}
+
+func TestScionLostCheckpointReply(t *testing.T) {
+	for _, mode := range []string{"text", "workspace", "branch", "readback unavailable"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newReviewGuardFixture(t)
+			f.must("deliver", f.published)
+			f.must("resume", scionWorkInput{})
+			input := scionWorkInput{Path: "change.txt", Content: "follow-up"}
+			switch mode {
+			case "workspace":
+				input = scionWorkInput{WorkspaceFiles: []string{"change.txt"}, Revision: f.published.Revision}
+			case "branch":
+				f.branches["feature"] = strings.Repeat("d", 66)
+				input = scionWorkInput{Branch: "feature", Revision: f.branches["feature"]}
+			}
+			f.failReadback = mode == "readback unavailable"
+			f.loseCheckpoint = true
+			if _, err := f.do("deliver", input); err == nil || f.review.Head != f.published.Revision {
+				t.Fatalf("expected uncertain checkpoint before push: %v", err)
+			}
+			f.loseCheckpoint, f.failBefore = false, ""
+			f.must("release", scionWorkInput{})
+			tip := f.branches["feature"]
+			reclaim := scionWorkInput{ReviewNumber: 1}
+			reject := func() {
+				t.Helper()
+				if _, err := f.do("claim", reclaim); err == nil || f.issues[516].Claim != nil {
+					t.Fatal("accepted mismatched checkpoint, review or branch")
+				}
+			}
+			f.branches["feature"] = strings.Repeat("e", 66)
+			reject()
+			f.branches["feature"] = tip
+			progress := f.issues[516].Progress
+			progress[len(progress)-1].Commit = f.published.Revision
+			reject()
+			progress[len(progress)-1].Commit = tip
+			f.review.Head = strings.Repeat("f", 66)
+			reject()
+			f.review.Head = f.published.Revision
+			claim := f.must("claim", reclaim)
+			got := f.must("deliver", scionWorkInput{Branch: claim.SourceBranch, Revision: claim.SourceRevision})
+			if got.WorkspaceCommit != tip || got.WorkspaceReview != 1 || f.reviews != 1 || f.commits > 1 || f.review.Head != tip {
+				t.Fatalf("unexpected recovery: %+v", got)
+			}
+		})
+	}
+}
+
+func TestScionExpiredCreateReclaimSuccessor(t *testing.T) {
+	f := newExpiredCreateFixture(t)
+	original := f.published.Revision
+	f.mergeBase, f.branches["work"] = f.branches["work"], strings.Repeat("d", 66)
+	input := scionWorkInput{ConfirmNoReview: true}
+	reject := func() {
+		t.Helper()
+		if _, err := f.do("claim", input); err == nil || f.issues[516].Claim != nil {
+			t.Fatal("reclaimed an unverified successor")
+		}
+	}
+	reject() // stale checkpoint
+	next := strings.Repeat("e", 66)
+	f.branches["feature"] = next
+	f.mergeBase = ""
+	reject() // missing original checkpoint ancestry
+	f.predecessor = original
+	f.mergeBase = original
+	reject() // missing target ancestry
+	f.mergeBase = ""
+	input.ConfirmNoReview = false
+	reject()
+	input.ConfirmNoReview = true
+	f.truncated = true
+	reject()
+	f.truncated = false
+	f.review = scionDeliveryReview{Number: 9, State: "open", Head: original, SourceBranch: "feature", Target: "work"}
+	reject()
+	f.review = scionDeliveryReview{}
+	claim := f.must("claim", input)
+	if claim.SourceBranch != "feature" || claim.SourceRevision != next || claim.TargetBranch != "work" || claim.TargetRevision != f.branches["work"] {
+		t.Fatalf("wrong reconciled claim: %+v", claim)
+	}
+	if _, err := f.do("deliver", f.published); err == nil {
+		t.Fatal("accepted stale delivery")
+	}
+	f.branches["feature"] = strings.Repeat("f", 66)
+	if _, err := f.do("deliver", scionWorkInput{Branch: "feature", Revision: f.branches["feature"]}); err == nil {
+		t.Fatal("accepted an unverified successor")
+	}
+	f.branches["feature"] = next
+	retry := scionWorkInput{Branch: "feature", Revision: next}
+	f.review = scionDeliveryReview{Number: 10, State: "open", Head: next, SourceBranch: "feature", Target: "work"}
+	if _, err := f.do("deliver", retry); err == nil || f.reviews != 0 {
+		t.Fatal("created a duplicate after reclaim")
+	}
+	f.review = scionDeliveryReview{}
+	got := f.must("deliver", retry)
+	if got.WorkspaceCommit != next || got.WorkspaceReview != 1 || f.reviews != 1 || f.review.Target != "work" {
+		t.Fatalf("unexpected new review: %+v", got)
 	}
 }

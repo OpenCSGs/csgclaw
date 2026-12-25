@@ -205,6 +205,10 @@ func (held *conversationLease) pendingScionReview() apitypes.ScionPendingReview 
 	return pending
 }
 
+func expiredScionCreate(pending apitypes.ScionPendingReview) bool {
+	return time.Since(time.UnixMilli(pending.CreatedAt)) >= 24*time.Hour
+}
+
 // Never infer absence from a missing or partial response. Check all states
 // and targets: a review may have advanced, been closed or been retargeted.
 func verifyScionReviewAbsent(ctx context.Context, c scionClient, pending apitypes.ScionPendingReview) error {
@@ -255,12 +259,12 @@ func (h *Handler) createOrRecoverScionReview(ctx context.Context, c scionClient,
 		if link.TargetBranch != held.target || pending.Branch != held.branch || pending.Head != commit || link.Review != 0 {
 			return review, errors.New("the pending review request changed. Inspect the original delivery")
 		}
-		expired := time.Since(time.UnixMilli(pending.CreatedAt)) >= 24*time.Hour
+		expired := expiredScionCreate(pending)
 		if number == 0 && !expired && pending.Owner != held.owner {
 			return review, errors.New("only the original caller can replay review creation. Inspect Scion and supply the existing review_number")
 		}
 		if number == 0 && expired {
-			if !in.ConfirmNoReview {
+			if !in.ConfirmNoReview && !held.createChecked {
 				return review, errors.New("cannot safely replay review creation. Inspect Scion and retry deliver with the existing review_number, or confirm_no_review=true if none exists")
 			}
 			if err := verifyScionReviewAbsent(ctx, c, pending); err != nil {
@@ -293,6 +297,51 @@ func (h *Handler) createOrRecoverScionReview(ctx context.Context, c scionClient,
 	return readScionDeliveryReview(ctx, c, room.ScionRepository, current, commit)
 }
 
+// A lost heartbeat reply does not tell us whether Scion stored the
+// checkpoint. Preserve the expected review head for an exact retry, but
+// leave the decision to push or submit to a subsequent deliver call.
+func (h *Handler) checkpointRepositoryDelivery(ctx context.Context, c scionClient, room apitypes.Room, issue scionIssue, held *conversationLease, stage, progress string) error {
+	lease := &held.lease
+	if lease.checkpointed {
+		return nil
+	}
+	args := lease.args()
+	args["stage"], args["progress"], args["branch"], args["commit"] = stage, progress, held.branch, lease.commit
+	heartbeatErr := c.Call(ctx, "issue_claim_heartbeat", args, nil)
+	confirmed := heartbeatErr == nil
+	if !confirmed {
+		current, err := scionGet(ctx, c, issue.Number)
+		if err == nil {
+			checkpoint := latestScionProgress(current)
+			if checkpoint.Created <= latestScionProgress(issue).Created || checkpoint.Branch != held.branch ||
+				checkpoint.Commit != lease.commit || checkpoint.Stage != stage || checkpoint.Agent != h.scionRoomAgentID(held.owner) {
+				return heartbeatErr
+			}
+			confirmed = true
+		}
+	}
+	link := room.ScionIssueLinks[issue.Number]
+	pending := link.PendingReview
+	switch {
+	case held.review > 0 && held.base != lease.commit && pending.Head == "":
+		// If readback is unavailable too, save only the attempted push.
+		// Reclaim still requires a matching remote checkpoint and live refs.
+		pending = held.pendingScionReview()
+	case confirmed && held.createChecked && pending.Head != lease.commit:
+		// Keep the create expired until the final absence check passes.
+		pending.Head, pending.WorkspaceBase = lease.commit, ""
+	}
+	if pending != link.PendingReview {
+		if err := h.im.RecordScionPendingReview(room.ID, issue.Number, held.review, held.target, pending); err != nil {
+			return err
+		}
+		link.PendingReview = pending
+		room.ScionIssueLinks[issue.Number] = link
+	}
+	lease.checkpointed = confirmed
+	return heartbeatErr
+}
+
 // Submit while the claim is active. Reuse an existing review if the first
 // submission failed between review_create and issue_claim_submit.
 func (h *Handler) submitRepositoryReview(ctx context.Context, c scionClient, room apitypes.Room, issue scionIssue, held *conversationLease, in scionWorkInput) (scionReviewHandle, error) {
@@ -306,13 +355,6 @@ func (h *Handler) submitRepositoryReview(ctx context.Context, c scionClient, roo
 	if held.review == 0 {
 		review, err = h.createOrRecoverScionReview(ctx, c, room, issue, held, in)
 	} else {
-		// The successful checkpoint is already durable in Scion. Preserve
-		// the pinned review head before either live read can fail.
-		if !held.submitting && held.base != commit && room.ScionIssueLinks[issue.Number].PendingReview.Head == "" {
-			if err := h.im.RecordScionPendingReview(room.ID, issue.Number, held.review, held.target, held.pendingScionReview()); err != nil {
-				return response.Submission, err
-			}
-		}
 		review, err = readScionDeliveryReview(ctx, c, repo, held, commit)
 		if err == nil && review.Head != commit {
 			if err := verifyScionPublicationRefs(ctx, c, held); err != nil {
