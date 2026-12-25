@@ -66,18 +66,20 @@ var (
 )
 
 type executor struct {
-	gateway     *llm.WorkerGateway
-	bindings    *agentsession.Store
-	history     func(context.Context, string, string, string) (contract.NativeHistory, error)
-	engine      contract.Interface
-	start       func(context.Context, string) error
-	state       string
-	files       *attachmentTransport
-	mcp         map[string]contract.MCPServerConfig
-	model       contract.ModelSpec
-	ready       atomic.Bool
-	mu          sync.Mutex
-	active      *runningTurn
+	gateway  *llm.WorkerGateway
+	bindings *agentsession.Store
+	history  func(context.Context, string, string, string) (contract.NativeHistory, error)
+	engine   contract.Interface
+	start    func(context.Context, string) error
+	state    string
+	files    *attachmentTransport
+	mcp      map[string]contract.MCPServerConfig
+	model    contract.ModelSpec
+	ready    atomic.Bool
+	mu       sync.Mutex
+	// The connection loop alone owns admission, ACKs and interaction replies.
+	maxRuns     int
+	active      map[string]*runningTurn
 	releaseEnv  map[string]string // immutable after publication under mu
 	assigned    string
 	needsApply  bool
@@ -167,44 +169,41 @@ func (s *executor) apply(ctx context.Context, spec agentSpec) error {
 // remain pending until the control plane acknowledges them.
 type runningTurn struct {
 	request      frame
-	ctx          context.Context
 	cancel       context.CancelFunc
+	mu           sync.Mutex // protects pending against the producing goroutine
 	pending      []frame
-	sent         uint64
+	resumed      bool
+	sent         int
 	terminalSent bool
 }
 
-func (s *executor) lastRun() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.active == nil {
-		return ""
-	}
-	return s.active.request.Run
-}
-
 func (s *executor) startTurn(ctx context.Context, request frame) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.active != nil {
-		if s.active.request.Run != request.Run || s.active.request.Session != request.Session {
-			return errors.New("different task is still active")
+	if t := s.active[request.Run]; t != nil {
+		if t.request.Session != request.Session || t.request.Agent != request.Agent {
+			return errors.New("Worker run does not match its session")
 		}
-		s.active.sent = 0
-		s.active.terminalSent = false
+		t.resumed = true
 		return nil
 	}
+	if len(s.active) >= s.maxRuns {
+		return errors.New("Worker concurrent run limit reached")
+	}
+	for _, t := range s.active {
+		if t.request.Session == request.Session {
+			return errors.New("Worker session already has an active run")
+		}
+	}
+	if s.active == nil {
+		s.active = make(map[string]*runningTurn)
+	}
 	runCtx, cancel := context.WithDeadline(ctx, *request.Deadline)
-	turn := &runningTurn{request: request, ctx: runCtx, cancel: cancel}
-	s.active = turn
+	turn := &runningTurn{request: request, cancel: cancel, resumed: true}
+	s.active[request.Run] = turn
 	go func() {
 		defer cancel()
 		s.run(runCtx, request, func(out frame) error {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			if s.active != turn {
-				return context.Canceled
-			}
+			turn.mu.Lock()
+			defer turn.mu.Unlock()
 			if len(turn.pending) >= 4096 && out.Type != "completed" {
 				return errors.New("unacknowledged Worker event limit")
 			}
@@ -216,38 +215,36 @@ func (s *executor) startTurn(ctx context.Context, request frame) error {
 }
 
 func (s *executor) sendPending(send func(frame) error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	t := s.active
-	if t == nil || t.terminalSent {
-		return nil
-	}
-	for _, f := range t.pending {
-		if f.Type == "completed" {
-			// ACKing progress before terminal commit lets the next replica
-			// replay an unacknowledged suffix instead of skipping events.
-			if len(t.pending) > 1 {
-				return nil
+	for _, t := range s.active {
+		if !t.resumed || t.terminalSent {
+			continue
+		}
+		// The producer only appends. Bound each batch so a noisy run cannot
+		// monopolize the socket, and never hold a lock during network I/O.
+		t.mu.Lock()
+		batch := t.pending[t.sent:min(len(t.pending), t.sent+32)]
+		t.mu.Unlock()
+		for _, f := range batch {
+			// Commit only after this run's progress has been acknowledged.
+			if f.Type == "completed" && t.sent > 0 {
+				break
 			}
 			if err := send(f); err != nil {
 				return err
 			}
-			t.terminalSent = true
-		} else if f.Sequence > t.sent {
-			if err := send(f); err != nil {
-				return err
+			if f.Type == "completed" {
+				t.terminalSent = true
+				break
 			}
-			t.sent = f.Sequence
+			t.sent++
 		}
 	}
 	return nil
 }
 
 func (s *executor) acknowledge(f frame) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	t := s.active
-	if t == nil || t.request.Run != f.Run {
+	t := s.active[f.Run]
+	if t == nil || f.Session != "" && t.request.Session != f.Session {
 		return
 	}
 	switch f.Type {
@@ -255,11 +252,14 @@ func (s *executor) acknowledge(f frame) {
 		t.cancel()
 	case "run.ack":
 		t.cancel()
-		s.active = nil
+		delete(s.active, f.Run)
 	case "event.ack":
-		for len(t.pending) > 0 && t.pending[0].Type == "event" && t.pending[0].Sequence <= f.Sequence {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		for t.sent > 0 && t.pending[0].Sequence <= f.Sequence {
 			t.pending[0] = frame{}
 			t.pending = t.pending[1:]
+			t.sent--
 		}
 	}
 }
@@ -362,7 +362,11 @@ func (s *executor) connect(ctx context.Context, conn *websocket.Conn, readTimeou
 	}
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
-	var resumed bool
+	// A new owner must confirm each run independently. Some may already
+	// have committed and receive only a terminal ACK on this connection.
+	for _, t := range s.active {
+		t.resumed, t.sent, t.terminalSent = false, 0, false
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -375,10 +379,8 @@ func (s *executor) connect(ctx context.Context, conn *websocket.Conn, readTimeou
 				return err
 			}
 		case <-ticker.C:
-			if resumed {
-				if err := s.sendPending(send); err != nil {
-					return err
-				}
+			if err := s.sendPending(send); err != nil {
+				return err
 			}
 		case f := <-incoming:
 			if s.assigned != "" && f.Agent != s.assigned {
@@ -389,7 +391,7 @@ func (s *executor) connect(ctx context.Context, conn *websocket.Conn, readTimeou
 			}
 			switch f.Type {
 			case "agent.apply":
-				if f.Spec == nil || f.Spec.ID != f.Agent || s.lastRun() != "" {
+				if f.Spec == nil || f.Spec.ID != f.Agent || len(s.active) != 0 {
 					return errors.New("invalid Agent configuration")
 				}
 				if err := s.applyAssignment(ctx, *f.Spec); err != nil {
@@ -406,7 +408,6 @@ func (s *executor) connect(ctx context.Context, conn *websocket.Conn, readTimeou
 				if err := s.startTurn(ctx, f); err != nil {
 					return err
 				}
-				resumed = true
 				s.ready.Store(true)
 			case "run.cancel", "run.ack", "event.ack":
 				s.acknowledge(f)

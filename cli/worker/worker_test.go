@@ -35,6 +35,9 @@ models = ["fixture-model"]
 	}
 	var refreshed atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("max_concurrent_runs") != "32" || r.URL.Query().Has("last_run") {
+			t.Error("incorrect initial Worker capacity or run list")
+		}
 		if r.Header.Get("Authorization") == "Bearer expired-test-credential" {
 			if err := os.WriteFile(tokenFile, []byte("refreshed-test-credential"), 0600); err != nil {
 				t.Error(err)
@@ -54,6 +57,15 @@ models = ["fixture-model"]
 	}, command.GlobalOptions{Config: configPath})
 	if err == nil || !strings.Contains(err.Error(), "HTTP 403") || !refreshed.Load() {
 		t.Fatalf("worker did not retry with the rotated credential, or retried a permanent rejection: %v", err)
+	}
+}
+
+func TestWorkerRejectsInvalidCapacity(t *testing.T) {
+	for _, value := range []string{"0", "-1", "33"} {
+		err := NewCmd().Run(t.Context(), &command.Context{Stderr: io.Discard}, []string{"--max-concurrent-runs", value}, command.GlobalOptions{})
+		if err == nil || !strings.Contains(err.Error(), "--max-concurrent-runs") {
+			t.Errorf("limit %s: %v", value, err)
+		}
 	}
 }
 

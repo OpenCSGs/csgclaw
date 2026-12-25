@@ -89,6 +89,7 @@ Global flags:
 Top-level commands:
 
 - `serve`
+- `worker`
 - `stop`
 - `upgrade`
 - `agent`
@@ -157,6 +158,18 @@ csgclaw --endpoint http://127.0.0.1:18080 serve
 ```
 
 In CSGHub cloud deployments, `serve` can sign in at startup with `CSGHUB_USER_TOKEN` and a Hub or model gateway URL. It reads the Hub API from `CSGHUB_API_BASE_URL`, the public site from `CSGHUB_BASE_URL`, and the gateway from `CSGCLAW_LLM_BASE_URL` or `CSGHUB_AIGATEWAY_URL`. A single recognizable endpoint is enough to derive the others using the site mappings. The first login retrieves the username and UUID from the Hub and refreshes the model catalog. Restarts reuse the saved session and catalog. Startup skips login when the token or a resolvable Hub is missing and continues if verification fails.
+
+### `csgclaw worker`
+
+```bash
+csgclaw worker --url wss://example.com/v1/worker/connect --computer ID --token-file FILE [--max-concurrent-runs N]
+```
+
+`--max-concurrent-runs` sets the local ceiling for concurrent runs across sessions (1 to 32, default 32).
+Restart the Worker to change this ceiling.
+The control plane schedules up to the lower of its configured limit (default 8) and the Worker ceiling, with at most one active run per session.
+Use `1` for serial execution.
+Each run keeps its own deadline supplied by the control plane.
 
 ### `csgclaw stop`
 

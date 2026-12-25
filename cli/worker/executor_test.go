@@ -8,8 +8,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -209,7 +211,7 @@ func TestWorkerHistoryDoesNotDelayCancellation(t *testing.T) {
 	reading, release := make(chan struct{}), make(chan struct{})
 	exec := executor{
 		state: t.TempDir(), assigned: "agent_1",
-		active: &runningTurn{request: frame{Run: "run_1"}, ctx: turnCtx, cancel: cancelTurn},
+		active: map[string]*runningTurn{"run_1": {request: frame{Run: "run_1"}, cancel: cancelTurn}},
 		history: func(ctx context.Context, _, _, native string) (contract.NativeHistory, error) {
 			close(reading)
 			select {
@@ -292,6 +294,193 @@ type workerTestConversation struct {
 
 func (workerTestConversation) Files() contract.FileInterface { return nil }
 
+type blockingConversation struct {
+	workerTestConversation
+	started  chan contract.TurnRequest
+	resolved chan contract.InteractionResolution
+}
+
+func (c blockingConversation) Resolve(_ context.Context, resolution contract.InteractionResolution) error {
+	c.resolved <- resolution
+	return nil
+}
+
+func (c blockingConversation) Run(ctx context.Context, req contract.TurnRequest, sink contract.EventSink) contract.TurnResult {
+	c.started <- req
+	_ = sink.Emit(ctx, contract.TurnEvent{Kind: contract.TurnEventTextDelta, Text: string(req.ID)})
+	<-ctx.Done()
+	return contract.TurnResult{Status: contract.TurnCanceled}
+}
+
+func TestWorkerParallelSessions(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	bindings, err := agentsession.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan contract.TurnRequest, 4)
+	resolved := make(chan contract.InteractionResolution, 4)
+	exec := executor{
+		state: t.TempDir(), bindings: bindings, maxRuns: 2,
+		engine: workerTestEngine{conversation: blockingConversation{started: started, resolved: resolved}},
+		history: func(context.Context, string, string, string) (contract.NativeHistory, error) {
+			return contract.NativeHistory{}, nil
+		},
+	}
+	a := frame{Type: "run.start", Agent: "agent", Session: "one", Run: "a", Input: "first", Deadline: &deadline}
+	b := frame{Type: "run.start", Agent: "agent", Session: "two", Run: "b", Input: "second", Deadline: &deadline}
+	for _, req := range []frame{a, b} {
+		if err := exec.startTurn(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case turn := <-started:
+			binding, ok := bindings.Lookup("agent-agent", req.Session)
+			if !ok || string(turn.ConversationKey) != binding.ConversationKey || string(turn.ID) != req.Run {
+				t.Fatalf("wrong binding: %+v, %v", binding, turn.ID)
+			}
+		case <-ctx.Done():
+			t.Fatal("a different session blocked dispatch")
+		}
+		if err := exec.startTurn(ctx, req); err != nil {
+			t.Fatal("replay:", err)
+		}
+		sameSession := req
+		sameSession.Run = "conflict"
+		if err := exec.startTurn(ctx, sameSession); err == nil {
+			t.Fatal("accepted a second run in one session")
+		}
+		answer := frame{Type: "interaction.resolve", Agent: req.Agent, Session: req.Session, Run: req.Run, Interaction: "common", Body: json.RawMessage(`{"option_id":"yes"}`)}
+		for range 2 {
+			if got := exec.interaction(ctx, answer); string(got.Body) != "{}" {
+				t.Fatalf("resolve: %s", got.Body)
+			}
+		}
+		binding, _ := bindings.Lookup("agent-agent", req.Session)
+		if len(resolved) != 1 || string((<-resolved).ConversationKey) != binding.ConversationKey {
+			t.Fatal("interaction resolved twice or in the wrong session")
+		}
+	}
+	if err := exec.startTurn(ctx, frame{Run: "c", Session: "three", Deadline: &deadline}); err == nil {
+		t.Fatal("exceeded local capacity")
+	}
+	if err := exec.startTurn(ctx, frame{Run: "a", Session: "two", Deadline: &deadline}); err == nil {
+		t.Fatal("replayed a run against another session")
+	}
+	u, err := url.Parse(exec.connectionURL("wss://worker.test/connect?computer_id=pc", "instance"))
+	if err != nil || u.Query().Get("max_concurrent_runs") != "2" || !slices.Equal(u.Query()["last_run"], []string{"a", "b"}) {
+		t.Fatalf("reconnect: %v, %v", u, err)
+	}
+	// Keep the second run's progress unacknowledged while the first finishes.
+	events := map[string]bool{}
+	completed := map[string]bool{}
+	flush := func() {
+		t.Helper()
+		if err := exec.sendPending(func(f frame) error {
+			switch f.Type {
+			case "event":
+				if events[f.Run] || f.Sequence != 1 || !strings.Contains(string(f.Body), `"text":"`+f.Run+`"`) {
+					t.Fatalf("unexpected progress: %+v", f)
+				}
+				events[f.Run] = true
+			case "completed":
+				if f.Status != "cancelled" || completed[f.Run] {
+					t.Fatalf("unexpected terminal: %+v", f)
+				}
+				completed[f.Run] = true
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if ctx.Err() != nil {
+			t.Fatal(ctx.Err())
+		}
+		time.Sleep(time.Millisecond)
+	}
+	for len(events) < 2 {
+		flush()
+	}
+	for _, id := range []string{"a", "b"} {
+		exec.acknowledge(frame{Type: "run.cancel", Run: id})
+		exec.acknowledge(frame{Type: "event.ack", Run: id, Sequence: 1})
+		for !completed[id] {
+			flush()
+		}
+		if id == "a" && (completed["b"] || exec.active["b"].sent != 1) {
+			t.Fatal("acknowledging a affected b")
+		}
+		exec.acknowledge(frame{Type: "run.ack", Run: id})
+	}
+	if len(started) != 0 || len(exec.active) != 0 {
+		t.Fatal("repeated execution or retained terminal run")
+	}
+}
+
+func TestWorkerReconnectResumesOnlyConfirmedRuns(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	exec := executor{assigned: "agent", maxRuns: 1, active: make(map[string]*runningTurn)}
+	for _, id := range []string{"a", "b", "committed"} {
+		req := frame{Type: "run.start", Run: id, Session: id, Agent: exec.assigned, Deadline: &deadline}
+		exec.active[id] = &runningTurn{request: req, cancel: func() {}, resumed: true, sent: 1,
+			pending: []frame{{Type: "event", Run: id, Sequence: 2}, {Type: "completed", Run: id}}}
+	}
+	last := exec.active["committed"]
+	last.sent, last.terminalSent, last.pending = 0, true, last.pending[1:]
+	peers := make(chan *websocket.Conn, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upgrade := websocket.Upgrader{}
+		if peer, err := upgrade.Upgrade(w, r, nil); err == nil {
+			peers <- peer
+		}
+	}))
+	defer server.Close()
+	conn, _, err := websocket.DefaultDialer.DialContext(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := <-peers
+	defer peer.Close()
+	if err := peer.SetReadDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- exec.connect(ctx, conn, 5*time.Second) }()
+	write := func(f frame) {
+		t.Helper()
+		f.Agent = "agent"
+		if err := peer.WriteJSON(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(kind, run string, seq uint64) {
+		t.Helper()
+		var got frame
+		if err := peer.ReadJSON(&got); err != nil || got.Type != kind || got.Run != run || got.Sequence != seq {
+			t.Fatalf("want %s for %s sequence %d, got %+v, %v", kind, run, seq, got, err)
+		}
+	}
+	for _, id := range []string{"b", "a"} {
+		write(frame{Type: "run.start", Session: id, Run: id, Deadline: &deadline})
+		read("event", id, 2)
+		write(frame{Type: "event.ack", Run: id, Sequence: 2})
+		read("completed", id, 0)
+		write(frame{Type: "run.ack", Run: id})
+	}
+	write(frame{Type: "run.ack", Run: "committed"})
+	write(frame{Type: "interaction.list", Run: "committed", Session: "committed"})
+	read("interaction.result", "", 0)
+	peer.Close()
+	<-done
+	if len(exec.active) != 0 {
+		t.Fatal("terminal ACKs did not reclaim all slots")
+	}
+}
+
 func TestWorkerPersistsFailureBeforeDispatch(t *testing.T) {
 	request := frame{Agent: "agent_1", Session: "session_1", Run: "run_1"}
 	bindings, err := agentsession.NewStore(t.TempDir())
@@ -350,8 +539,8 @@ func TestWorkerHeartbeatsExpireHalfOpenSocketWithoutCancellingRun(t *testing.T) 
 	defer cancelTurn()
 	deadline, _ := ctx.Deadline()
 	request := frame{Type: "run.start", Agent: "agent_1", Session: "session_1", Run: "run_1", Deadline: &deadline}
-	active := &runningTurn{request: request, ctx: turnCtx, cancel: cancelTurn}
-	exec := executor{assigned: request.Agent, active: active}
+	active := &runningTurn{request: request, cancel: cancelTurn}
+	exec := executor{assigned: request.Agent, active: map[string]*runningTurn{request.Run: active}}
 	pongs := make(chan string, 5)
 	peerErr := make(chan error, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -419,7 +608,7 @@ func TestWorkerHeartbeatsExpireHalfOpenSocketWithoutCancellingRun(t *testing.T) 
 	case <-ctx.Done():
 		t.Fatal("missing heartbeats did not close the connection")
 	}
-	if exec.ready.Load() || exec.lastRun() != request.Run || turnCtx.Err() != nil {
+	if exec.ready.Load() || exec.active[request.Run] != active || turnCtx.Err() != nil {
 		t.Fatal("expired socket should clear readiness and leave the run available for reconnection")
 	}
 }

@@ -12,13 +12,16 @@ import (
 )
 
 func WithDSHRuntime() agent.ControllerOption {
+	return withDSHRuntime(true)
+}
+
+func withDSHRuntime(roomProfiles bool) agent.ControllerOption {
 	return func(s *agent.Controller) error {
 		if s == nil {
 			return fmt.Errorf("agent service is required")
 		}
 		host := s.RuntimeHost()
-		rt := runtimedsh.New(runtimedsh.Dependencies{
-			ResolveRoomProfile:  s.TaskRuntimeProfile,
+		deps := runtimedsh.Dependencies{
 			DisableNativeMemory: true,
 			ResolveBinary: func(ctx context.Context) (dshcli.Info, error) {
 				return (dshcli.Provider{}).Resolve(ctx)
@@ -47,7 +50,10 @@ func WithDSHRuntime() agent.ControllerOption {
 				}, nil
 			},
 			AgentHome: host.AgentHome,
-		})
-		return agent.WithRuntime(rt)(s)
+		}
+		if roomProfiles {
+			deps.ResolveRoomProfile = s.TaskRuntimeProfile
+		}
+		return agent.WithRuntime(runtimedsh.New(deps))(s)
 	}
 }

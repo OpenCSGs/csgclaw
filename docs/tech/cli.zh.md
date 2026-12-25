@@ -89,6 +89,7 @@ csgclaw [global-flags] <command> [args]
 顶层命令：
 
 - `serve`
+- `worker`
 - `stop`
 - `upgrade`
 - `agent`
@@ -157,6 +158,17 @@ csgclaw --endpoint http://127.0.0.1:18080 serve
 ```
 
 仅在 CSGHub 云端部署中，`serve` 启动时会使用 `CSGHUB_USER_TOKEN` 和 Hub 或模型网关地址自动登录。Hub API 地址取自 `CSGHUB_API_BASE_URL`，公开站点取自 `CSGHUB_BASE_URL`，网关取自 `CSGCLAW_LLM_BASE_URL` 或 `CSGHUB_AIGATEWAY_URL`。只提供一个可识别的地址时，后端按站点映射补齐其余地址。首次登录从 Hub 获取用户名和 UUID 并刷新模型列表。重启时复用有效登录态和模型缓存。缺少 Token 或无法确定 Hub 时跳过登录，验证失败时继续启动。
+
+### `csgclaw worker`
+
+```bash
+csgclaw worker --url wss://example.com/v1/worker/connect --computer ID --token-file FILE [--max-concurrent-runs N]
+```
+
+`--max-concurrent-runs` 设置 Worker 跨会话并发上限，范围为 1 到 32，默认 32，修改后重启 Worker 生效。
+控制平面取服务端配置（默认 8）和 Worker 上限中的较小值进行调度，同一会话最多运行一个任务。
+设为 `1` 可恢复串行执行。
+每个任务独立使用控制平面下发的截止时间。
 
 ### `csgclaw stop`
 
