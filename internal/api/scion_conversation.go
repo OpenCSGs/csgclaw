@@ -123,6 +123,7 @@ type scionWorkInput struct {
 	Scope                                                                        string
 	Target                                                                       string   `json:"target"`
 	ConfirmTarget                                                                bool     `json:"confirm_target"`
+	ConfirmNoReview                                                              bool     `json:"confirm_no_review"`
 	FlowStage                                                                    string   `json:"flow_stage"`
 	MentionIDs                                                                   []string `json:"mention_ids"`
 	Number                                                                       int
@@ -159,7 +160,8 @@ func (h *Handler) registerScionWorkspaceTools(agentID string) {
 			fields["all"] = map[string]any{"type": "boolean", "description": "Only with close and close_reason=not_planned. Omit number. The server derives the set from the human request, limited to the current discussion or room unless the user explicitly names the repository scope."}
 			fields["outcome"] = map[string]any{"type": "string", "enum": []string{"merged", "needs_attention", "branch_only"}, "description": "Repository deliver opens a review by default. Only set branch_only for a requested unreviewed branch. For report, merged verifies all deliveries and needs_attention requests human action."}
 			fields["comment_kind"] = map[string]any{"type": "string", "enum": []string{"delivery", "accepted", "changes_requested"}, "description": "For a repository delivery or verdict, include this and the exact revision. Record once without mentions. Omit for discussion and new questions."}
-			fields["review_number"] = map[string]any{"type": "integer", "minimum": 1}
+			fields["review_number"] = map[string]any{"type": "integer", "minimum": 1, "description": "For recovery, pass the original review number to claim after reconciling and retesting its source, or to deliver after an unconfirmed review creation."}
+			fields["confirm_no_review"] = map[string]any{"type": "boolean", "description": "For an expired, unconfirmed review creation only. After checking no review was created, retry deliver with this flag. The room checks the review list before creating."}
 			fields["source_message_id"] = map[string]any{"type": "string", "description": "Supplied by the active turn."}
 			fields["kind"] = map[string]any{"type": "string", "enum": scionIssueKinds}
 			fields["owner_id"] = map[string]any{"type": "string", "description": "Active room Agent to assign, never a human Scion username. Required for assign, optional when creating a repository task without a flow. For human assignees use room_scion_people and native issue_update via room_scion_call. Omit for epics."}

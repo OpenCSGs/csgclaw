@@ -192,9 +192,46 @@ type scionReviewHandle struct {
 	owner  string
 }
 
-// Reuse the same request ID with a fresh claim guard. Outside Scion's
-// 24-hour replay window, only a verified existing review can be submitted.
-func (h *Handler) createOrRecoverScionReview(ctx context.Context, c scionClient, room apitypes.Room, issue scionIssue, held *conversationLease, number int) (scionDeliveryReview, error) {
+func (held *conversationLease) pendingScionReview() apitypes.ScionPendingReview {
+	pending := apitypes.ScionPendingReview{Branch: held.branch, Head: held.lease.commit}
+	if held.workspaceDigest != "" {
+		pending.WorkspaceBase = held.base
+	}
+	if held.review > 0 {
+		pending.ExpectedHead = held.base
+	} else {
+		pending.Owner, pending.CreatedAt = held.owner, time.Now().UnixMilli()
+	}
+	return pending
+}
+
+// Never infer absence from a missing or partial response. Check all states
+// and targets: a review may have advanced, been closed or been retargeted.
+func verifyScionReviewAbsent(ctx context.Context, c scionClient, pending apitypes.ScionPendingReview) error {
+	var list struct {
+		Reviews   []scionDeliveryReview `json:"reviews"`
+		Truncated *bool                 `json:"truncated"`
+	}
+	if err := c.Call(ctx, "review_list", map[string]any{"state": "all", "limit": 2000}, &list); err != nil {
+		return err
+	}
+	if list.Reviews == nil || list.Truncated == nil || *list.Truncated {
+		return errors.New("cannot rule out an existing review from an incomplete review list")
+	}
+	for _, review := range list.Reviews {
+		if review.Number <= 0 || !scionRevision.MatchString(review.Head) {
+			return errors.New("cannot verify a malformed review list")
+		}
+		if review.SourceBranch == pending.Branch || review.Head == pending.Head {
+			return fmt.Errorf("inspect possible existing review #%d and retry with its review_number", review.Number)
+		}
+	}
+	return nil
+}
+
+// Reuse the same request ID with a fresh claim guard. Once it expires,
+// require an existing review number or explicit, verified non-creation.
+func (h *Handler) createOrRecoverScionReview(ctx context.Context, c scionClient, room apitypes.Room, issue scionIssue, held *conversationLease, in scionWorkInput) (scionDeliveryReview, error) {
 	var review scionDeliveryReview
 	commit := held.lease.commit
 	refs, err := scionBranches(ctx, c)
@@ -212,19 +249,39 @@ func (h *Handler) createOrRecoverScionReview(ctx context.Context, c scionClient,
 	}
 	link := room.ScionIssueLinks[issue.Number]
 	pending := link.PendingReview
+	number := in.ReviewNumber
 	replay := pending.Head != ""
+	if replay {
+		if link.TargetBranch != held.target || pending.Branch != held.branch || pending.Head != commit || link.Review != 0 {
+			return review, errors.New("the pending review request changed. Inspect the original delivery")
+		}
+		expired := time.Since(time.UnixMilli(pending.CreatedAt)) >= 24*time.Hour
+		if number == 0 && !expired && pending.Owner != held.owner {
+			return review, errors.New("only the original caller can replay review creation. Inspect Scion and supply the existing review_number")
+		}
+		if number == 0 && expired {
+			if !in.ConfirmNoReview {
+				return review, errors.New("cannot safely replay review creation. Inspect Scion and retry deliver with the existing review_number, or confirm_no_review=true if none exists")
+			}
+			if err := verifyScionReviewAbsent(ctx, c, pending); err != nil {
+				return review, err
+			}
+			if err := verifyScionPublicationRefs(ctx, c, held); err != nil {
+				return review, err
+			}
+			replay = false
+		}
+	}
 	if !replay {
-		pending = apitypes.ScionPendingReview{Branch: held.branch, Head: commit, Owner: held.owner, CreatedAt: time.Now().UnixMilli()}
-		if err := h.im.RecordScionPendingReview(room.ID, issue.Number, 0, held.target, pending); err != nil {
+		next := held.pendingScionReview()
+		if pending.WorkspaceBase != "" {
+			next.WorkspaceBase = pending.WorkspaceBase
+		}
+		if err := h.im.RecordScionPendingReview(room.ID, issue.Number, 0, held.target, next); err != nil {
 			return review, err
 		}
-	} else if link.TargetBranch != held.target || pending.Branch != held.branch || pending.Head != commit || link.Review != 0 {
-		return review, errors.New("the pending review request changed. Inspect the original delivery")
 	}
 	if !replay || number == 0 {
-		if pending.Owner != held.owner || time.Since(time.UnixMilli(pending.CreatedAt)) >= 24*time.Hour {
-			return review, errors.New("cannot safely replay review creation. Inspect Scion and retry deliver with the existing review_number")
-		}
 		review, err = createRepositoryReview(ctx, c, room.ScionRepository, issue, refs, held.target, scionProgress{Branch: held.branch, Commit: commit}, &held.lease)
 		if err != nil || !replay {
 			return review, err
@@ -238,7 +295,7 @@ func (h *Handler) createOrRecoverScionReview(ctx context.Context, c scionClient,
 
 // Submit while the claim is active. Reuse an existing review if the first
 // submission failed between review_create and issue_claim_submit.
-func (h *Handler) submitRepositoryReview(ctx context.Context, c scionClient, room apitypes.Room, issue scionIssue, held *conversationLease, recoveryNumber int) (scionReviewHandle, error) {
+func (h *Handler) submitRepositoryReview(ctx context.Context, c scionClient, room apitypes.Room, issue scionIssue, held *conversationLease, in scionWorkInput) (scionReviewHandle, error) {
 	repo := room.ScionRepository
 	var response struct {
 		Submission scionReviewHandle `json:"submission"`
@@ -247,15 +304,18 @@ func (h *Handler) submitRepositoryReview(ctx context.Context, c scionClient, roo
 	var review scionDeliveryReview
 	var err error
 	if held.review == 0 {
-		review, err = h.createOrRecoverScionReview(ctx, c, room, issue, held, recoveryNumber)
+		review, err = h.createOrRecoverScionReview(ctx, c, room, issue, held, in)
 	} else {
+		// The successful checkpoint is already durable in Scion. Preserve
+		// the pinned review head before either live read can fail.
+		if !held.submitting && held.base != commit && room.ScionIssueLinks[issue.Number].PendingReview.Head == "" {
+			if err := h.im.RecordScionPendingReview(room.ID, issue.Number, held.review, held.target, held.pendingScionReview()); err != nil {
+				return response.Submission, err
+			}
+		}
 		review, err = readScionDeliveryReview(ctx, c, repo, held, commit)
 		if err == nil && review.Head != commit {
 			if err := verifyScionPublicationRefs(ctx, c, held); err != nil {
-				return response.Submission, err
-			}
-			pending := apitypes.ScionPendingReview{Branch: held.branch, Head: commit, ExpectedHead: review.Head}
-			if err := h.im.RecordScionPendingReview(room.ID, issue.Number, held.review, held.target, pending); err != nil {
 				return response.Submission, err
 			}
 			args := map[string]any{
@@ -321,7 +381,7 @@ func (h *Handler) finishRepositoryDelivery(ctx context.Context, c scionClient, r
 		}
 		err = c.Call(ctx, "issue_claim_complete", held.lease.args(), nil)
 	} else {
-		s, err = h.submitRepositoryReview(ctx, c, room, issue, held, in.ReviewNumber)
+		s, err = h.submitRepositoryReview(ctx, c, room, issue, held, in)
 	}
 	if err != nil {
 		return issue, err

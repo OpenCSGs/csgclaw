@@ -324,11 +324,12 @@ type CloudAgentReference struct {
 // ScionPendingReview identifies an unconfirmed create or guarded push.
 // The original caller and time bound retries to Scion's idempotency window.
 type ScionPendingReview struct {
-	Branch       string `json:"branch"`
-	Head         string `json:"head"`
-	ExpectedHead string `json:"expected_head,omitempty"`
-	Owner        string `json:"owner,omitempty"`
-	CreatedAt    int64  `json:"created_at_ms,omitempty"`
+	Branch        string `json:"branch"`
+	Head          string `json:"head"`
+	ExpectedHead  string `json:"expected_head,omitempty"`
+	WorkspaceBase string `json:"workspace_base,omitempty"`
+	Owner         string `json:"owner,omitempty"`
+	CreatedAt     int64  `json:"created_at_ms,omitempty"`
 }
 
 // ScionIssueLink retains references only. Never persist private claim handles.
