@@ -159,7 +159,13 @@ func publishScionFile(ctx context.Context, c scionClient, l *scionLease, room ap
 		}
 		return nil
 	}
-	if err := checkpointScionFile(ctx, c, l, room, t, key, content, expectedBase); err != nil {
+	if t.ScionBranch == "" {
+		t.ScionBranch = room.ScionBranch
+	}
+	if err := writeScionFile(ctx, c, l, t, key, content, expectedBase); err != nil {
+		return err
+	}
+	if err := checkpointScionFile(ctx, c, l, t); err != nil {
 		return err
 	}
 	if err := c.Call(ctx, "issue_claim_complete", l.args(), nil); err != nil {
@@ -169,11 +175,8 @@ func publishScionFile(ctx context.Context, c scionClient, l *scionLease, room ap
 	return nil
 }
 
-func checkpointScionFile(ctx context.Context, c scionClient, l *scionLease, room apitypes.Room, t taskcore.Task, key, content, expectedBase string) error {
+func writeScionFile(ctx context.Context, c scionClient, l *scionLease, t taskcore.Task, key, content, expectedBase string) error {
 	branch := t.ScionBranch
-	if branch == "" {
-		branch = room.ScionBranch
-	}
 	if branch == "" {
 		return errors.New("missing Scion work branch")
 	}
@@ -213,13 +216,18 @@ func checkpointScionFile(ctx context.Context, c scionClient, l *scionLease, room
 	if actual != content {
 		return errors.New("published Scion file differs from the submitted text")
 	}
-	if !l.checkpointed {
-		args := l.args()
-		args["stage"], args["progress"], args["branch"], args["commit"] = "impl", scionDeliveryProgress(t.ScionPath), branch, l.commit
-		if err = c.Call(ctx, "issue_claim_heartbeat", args, nil); err != nil {
-			return err
-		}
-		l.checkpointed = true
+	return nil
+}
+
+func checkpointScionFile(ctx context.Context, c scionClient, l *scionLease, t taskcore.Task) error {
+	if l.checkpointed {
+		return nil
 	}
+	args := l.args()
+	args["stage"], args["progress"], args["branch"], args["commit"] = "impl", scionDeliveryProgress(t.ScionPath), t.ScionBranch, l.commit
+	if err := c.Call(ctx, "issue_claim_heartbeat", args, nil); err != nil {
+		return err
+	}
+	l.checkpointed = true
 	return nil
 }

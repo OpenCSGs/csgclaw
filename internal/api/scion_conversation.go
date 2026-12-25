@@ -227,6 +227,7 @@ type conversationLease struct {
 	targetRevision string
 	targetSource   string
 	review         int
+	submitting     bool // The verified review reached issue_claim_submit.
 	touched        time.Time
 	stage          string
 	stageChanges   int
