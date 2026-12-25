@@ -86,6 +86,8 @@ try {
     Put-Fixture (Join-Path $desktopRoot 'backend.log') "$oldTime old log`n$recentTime current log api_key=log-secret"
     $env:LOCALAPPDATA = Join-Path $fixtureRoot 'localappdata'
     New-Item -ItemType Directory -Path $env:LOCALAPPDATA -Force | Out-Null
+    Put-Fixture (Join-Path $env:LOCALAPPDATA 'CSGClaw/launcher.log') (@{timestamp=$oldTime;level='ERROR';event='launcher-startup-failed';message='launcher fixture api_key=launcher-log-secret'} | ConvertTo-Json -Compress)
+    Put-Fixture (Join-Path $env:LOCALAPPDATA 'CSGClaw/launcher.previous.log') (@{timestamp=$oldTime;level='ERROR';event='launcher-previous-failed';message='launcher previous fixture api_key=launcher-previous-secret'} | ConvertTo-Json -Compress)
     function Get-CimInstance { param($ClassName, $ErrorAction) return }
     function Get-Process { param($ErrorAction) return }
     function Get-WinEvent { param($FilterHashtable, $MaxEvents, $ErrorAction) return }
@@ -101,11 +103,15 @@ try {
     Assert-True ($archives.Count -eq 1) 'Expected one diagnostics archive'
     $unpacked = Join-Path $fixtureRoot 'unpacked'
     Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath $unpacked
-    foreach ($relative in @('recent-work/turns/turn.json', 'recent-work/rooms/room-a.jsonl', 'recent-work/rooms/blobs/room-a/msg.json', 'recent-work/tasks/task-1/tasks.json', 'agent-data/agent-dev/codex-context/home/sessions/rollout.jsonl', 'agent-data/agent-dev/codex-context/home/AGENTS.md', 'agent-data/agent-dev/dsh-context/csgclaw-context.patch.yml', 'agent-data/agent-dev/session-bindings.jsonl', 'work-manifest.json')) {
+    foreach ($relative in @('recent-work/turns/turn.json', 'recent-work/rooms/room-a.jsonl', 'recent-work/rooms/blobs/room-a/msg.json', 'recent-work/tasks/task-1/tasks.json', 'agent-data/agent-dev/codex-context/home/sessions/rollout.jsonl', 'agent-data/agent-dev/codex-context/home/AGENTS.md', 'agent-data/agent-dev/dsh-context/csgclaw-context.patch.yml', 'agent-data/agent-dev/session-bindings.jsonl', 'launcher.log', 'launcher.previous.log', 'work-manifest.json')) {
         Assert-True (Test-Path -LiteralPath (Join-Path $unpacked $relative)) "Archive missing $relative"
     }
+    $launcherArchiveText = Get-Content -LiteralPath (Join-Path $unpacked 'launcher.log') -Raw
+    Assert-True ($launcherArchiveText.Contains('launcher-startup-failed')) 'Old launcher failure log missing from archive'
+    $launcherPreviousText = Get-Content -LiteralPath (Join-Path $unpacked 'launcher.previous.log') -Raw
+    Assert-True ($launcherPreviousText.Contains('launcher-previous-failed')) 'Old previous launcher failure log missing from archive'
     $allText = (Get-ChildItem -LiteralPath $unpacked -File -Recurse | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }) -join "`n"
-    foreach ($secret in @('state-secret', 'runtime-secret', 'log-secret', 'api-log-secret', 'nested-secret', 'env-secret', 'must-not-copy', 'unrelated instructions')) { Assert-True (-not $allText.Contains($secret)) "Archive exposed $secret" }
+    foreach ($secret in @('state-secret', 'runtime-secret', 'log-secret', 'api-log-secret', 'launcher-log-secret', 'launcher-previous-secret', 'nested-secret', 'env-secret', 'must-not-copy', 'unrelated instructions')) { Assert-True (-not $allText.Contains($secret)) "Archive exposed $secret" }
     Assert-True (-not (Test-Path (Join-Path $unpacked 'agent-data/agent-idle'))) 'Idle agent work was collected'
     $roster = ConvertFrom-Json -InputObject (Get-Content -LiteralPath (Join-Path $unpacked 'agent-data/agents.json') -Raw)
     Assert-True (@($roster).Count -eq 1 -and $roster[0].id -eq 'agent-dev') 'Agent array shape is nested or incorrect'

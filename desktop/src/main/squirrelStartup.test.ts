@@ -44,6 +44,7 @@ for (const command of [
         },
       },
       "./platform": { isWindowsDesktop: true },
+      "./squirrelRootLauncher": { ensureWindowsRootLauncher: () => "skipped" },
       "./windowsTaskbar": { windowsAppUserModelID: "fixture" },
       "./desktopLogger": {
         initializeDesktopLogger: () => "/fixture/main.log",
@@ -74,3 +75,78 @@ for (const command of [
     assert.equal(quitCalls, 1);
   });
 }
+
+test("continues startup when root launcher repair throws unexpectedly", () => {
+  const infoEvents: string[] = [];
+  const errorEvents: string[] = [];
+  let lockCalls = 0;
+  let quitCalls = 0;
+  const app = Object.assign(new EventEmitter(), {
+    isPackaged: true,
+    enableSandbox() {},
+    setName() {},
+    setAppUserModelId() {},
+    setAppLogsPath() {},
+    getVersion: () => "0.13.0-beta11",
+    getPath: (name: string) => `/fixture/${name}`,
+    quit: () => {
+      quitCalls++;
+    },
+    requestSingleInstanceLock() {
+      lockCalls++;
+      return false;
+    },
+  });
+  const processStub = Object.assign(new EventEmitter(), {
+    arch: "x64",
+    platform: "win32",
+    windowsStore: false,
+    execPath: "/fixture/app/CSGClaw.exe",
+    resourcesPath: "/fixture/resources",
+    argv: ["CSGClaw.exe"],
+  });
+  const stubs: Record<string, unknown> = {
+    electron: { app, crashReporter: { start() {} }, dialog: {} },
+    "electron-squirrel-startup": false,
+    "./appLifecycle": {
+      AppLifecycle: class {
+        constructor() {
+          throw new Error("unexpected lifecycle startup");
+        }
+      },
+    },
+    "./platform": { isWindowsDesktop: true },
+    "./squirrelRootLauncher": {
+      ensureWindowsRootLauncher: () => {
+        throw new Error("unexpected repair failure");
+      },
+    },
+    "./windowsTaskbar": { windowsAppUserModelID: "fixture" },
+    "./desktopLogger": {
+      initializeDesktopLogger: () => "/fixture/main.log",
+      diagnosticLaunchFlags: () => [],
+      logDesktopInfo(event: string) {
+        infoEvents.push(event);
+      },
+      logDesktopError(event: string) {
+        errorEvents.push(event);
+      },
+    },
+  };
+  const loaded = { exports: {} };
+  const filename = path.join(__dirname, "main.js");
+  runInNewContext(
+    fs.readFileSync(filename, "utf8"),
+    {
+      exports: loaded.exports,
+      module: loaded,
+      require: (id: string) => stubs[id] ?? require(id),
+      process: processStub,
+    },
+    { filename },
+  );
+  assert.equal(lockCalls, 1);
+  assert.equal(quitCalls, 1);
+  assert.ok(errorEvents.includes("windows-root-launcher-repair-failed"));
+  assert.ok(infoEvents.includes("single-instance-lock-denied"));
+});

@@ -8,6 +8,7 @@ import { MakerSquirrel } from "@electron-forge/maker-squirrel";
 import { MakerZIP } from "@electron-forge/maker-zip";
 import { FusesPlugin } from "@electron-forge/plugin-fuses";
 import { FuseV1Options, FuseVersion } from "@electron/fuses";
+import { signWindowsFiles, assertWindowsSigningSupported } from "./src/shared/windowsSigning";
 import {
   desktopArchForGoArch,
   DesktopPlatform,
@@ -20,7 +21,13 @@ import {
   numericDesktopAppVersion,
 } from "./src/shared/releaseVersion";
 import { makeWindowsSetup } from "./scripts/make-windows-setup";
+import {
+  prepareSquirrelVendor,
+  resolveElectronWinstallerVendor,
+} from "./src/shared/squirrelVendor";
 import { WINDOWS_UPDATE_HELPER_RESOURCE_NAME } from "./src/shared/windowsUpdateCoordinator";
+import { WINDOWS_ROOT_LAUNCHER_RESOURCE_NAME } from "./src/shared/windowsRootLauncher";
+import { prepareWindowsRootLauncher } from "./src/shared/windowsRootLauncherPackage";
 
 const targetGoOS = process.env.CSGCLAW_DESKTOP_GOOS || goOSForDesktopPlatform(process.platform);
 const targetGoArch = process.env.CSGCLAW_DESKTOP_GOARCH || goArchForDesktopArch(process.arch);
@@ -51,6 +58,16 @@ const windowsUpdateHelper = path.resolve(
   `${targetGoOS}-${targetGoArch}`,
   WINDOWS_UPDATE_HELPER_RESOURCE_NAME,
 );
+// The launcher and backend bundle are produced together by scripts/build.ps1
+// (Windows) or scripts/package-desktop-backend.sh before pnpm make runs.
+const windowsRootLauncher = path.resolve(
+  __dirname,
+  "out",
+  "input",
+  `${targetGoOS}-${targetGoArch}`,
+  WINDOWS_ROOT_LAUNCHER_RESOURCE_NAME,
+);
+const squirrelVendorDirectory = path.resolve(__dirname, "out", "squirrel-vendor");
 const linuxIcon = path.join(iconDirectory, "csgclaw.png");
 const windowsIconURL =
   "https://raw.githubusercontent.com/OpenCSGs/csgclaw/main/desktop/resources/icons/csgclaw.ico";
@@ -106,6 +123,13 @@ const windowsCertificate =
         certificatePassword: process.env.CSGCLAW_WINDOWS_CERTIFICATE_PASSWORD,
       }
     : undefined;
+// Keep every Windows artifact (app files, packaged launcher, installer, MSIX)
+// on one signing configuration. Certificate-only credentials are valid
+// @electron/windows-sign options too, not just MakerSquirrel inputs.
+const windowsSigning = windowsSign ?? windowsCertificate;
+if (isWindowsTarget) {
+  assertWindowsSigningSupported(windowsSigning);
+}
 const windowsSetupName = `CSGClaw-Desktop-${desktopVersion}-${targetElectronArch}-Setup.exe`;
 const windowsPackageChannel = resolveWindowsPackageChannel(
   process.env.CSGCLAW_DESKTOP_WINDOWS_CHANNEL,
@@ -145,6 +169,7 @@ const config: ForgeConfig = {
       ...(isMacTarget ? [macDockLightIcon, macDockDarkIcon] : []),
       ...(isWindowsTarget ? [windowsTaskbarLightIcon, windowsTaskbarDarkIcon] : []),
       ...(isWindowsTarget ? [windowsIcon, windowsUpdateHelper] : []),
+      ...(isWindowsTarget && makeSquirrel ? [windowsRootLauncher] : []),
     ],
     icon: appIcon,
     name: "CSGClaw",
@@ -173,7 +198,7 @@ const config: ForgeConfig = {
           },
         }
       : {}),
-    ...(windowsSign ? { windowsSign } : {}),
+    ...(windowsSigning ? { windowsSign: windowsSigning } : {}),
     ...(hasAppleNotarizationCredentials
       ? {
           osxNotarize: {
@@ -193,11 +218,11 @@ const config: ForgeConfig = {
             iconUrl: windowsIconURL,
             setupIcon: windowsIcon,
             setupExe: windowsSetupName,
+            vendorDirectory: squirrelVendorDirectory,
             ...(windowsRemoteReleasesURL
               ? { remoteReleases: windowsRemoteReleasesURL }
               : {}),
-            ...(windowsSign ? { windowsSign } : {}),
-            ...windowsCertificate,
+            ...(windowsSign ? { windowsSign } : windowsCertificate ?? {}),
           }),
         ]
       : []),
@@ -209,7 +234,7 @@ const config: ForgeConfig = {
             logLevel: "warn",
             windowsKitVersion:
               process.env.CSGCLAW_MSIX_WINDOWS_KIT_VERSION || "10.0.26100.0",
-            ...(windowsSign ? { windowsSignOptions: windowsSign } : {}),
+            ...(windowsSigning ? { windowsSignOptions: windowsSigning } : {}),
             manifestVariables: {
               packageIdentity: msixIdentity.CSGCLAW_MSIX_IDENTITY_NAME,
               publisher: msixIdentity.CSGCLAW_MSIX_PUBLISHER,
@@ -258,6 +283,33 @@ const config: ForgeConfig = {
     }),
   ],
   hooks: {
+    postPackage: async (_config, packageResult) => {
+      if (!isWindowsTarget || !makeSquirrel) return;
+      const resourceToolPath = path.join(
+        resolveElectronWinstallerVendor(__dirname),
+        "WriteZipToSetup.exe",
+      );
+      for (const outputPath of packageResult.outputPaths) {
+        await prepareWindowsRootLauncher({
+          appDirectory: outputPath,
+          resourceToolPath,
+          sign: windowsSigning
+            ? async (launcherPath) => {
+                await signWindowsFiles(windowsSigning, [launcherPath]);
+              }
+            : undefined,
+        });
+      }
+    },
+    preMake: async () => {
+      if (isWindowsTarget && makeSquirrel) {
+        prepareSquirrelVendor({
+          desktopRoot: __dirname,
+          launcherPath: windowsRootLauncher,
+          destination: squirrelVendorDirectory,
+        });
+      }
+    },
     postMake: async (_config, results) => {
       for (const result of results) {
         const setup = result.artifacts.find((file) => path.basename(file) === windowsSetupName);
@@ -268,7 +320,7 @@ const config: ForgeConfig = {
             windowsIcon,
             result.arch,
             desktopAppVersion,
-            windowsSign || windowsCertificate,
+            windowsSigning,
           );
         }
       }

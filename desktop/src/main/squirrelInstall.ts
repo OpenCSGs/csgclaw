@@ -10,7 +10,7 @@ export type Installation = {
 };
 
 export function squirrelVersion(directory: string): string | undefined {
-  return /^app-((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[\da-z-]+)?)$/i.exec(
+  return /^app-((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9a-z-]+(?:\.[0-9a-z-]+)*)?)$/i.exec(
     directory,
   )?.[1];
 }

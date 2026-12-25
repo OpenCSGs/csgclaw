@@ -494,9 +494,395 @@ function Invoke-DesktopBackendBundle {
             -Ldflags "-s -w -H=windowsgui" `
             -Env $targetEnv `
             -Quiet
+        Invoke-GoBuild `
+            -OutputPath (Join-Path $outputRoot "csgclaw-launcher.exe") `
+            -PackagePath "./cmd/csgclaw-desktop-launcher" `
+            -Ldflags "-s -w -H=windowsgui" `
+            -Env $targetEnv `
+            -Quiet
     }
 
     Write-Host "Desktop backend ready: $bundleRoot"
+}
+
+function Get-PeMachineType {
+    param(
+        [Parameter(Mandatory = $true)][byte[]]$Bytes,
+        [Parameter(Mandatory = $true)][string]$Label
+    )
+
+    if ($Bytes.Length -lt 0x40) {
+        throw "$Label is too small to be a PE executable."
+    }
+    if ($Bytes[0] -ne 0x4D -or $Bytes[1] -ne 0x5A) {
+        throw "$Label is not a PE executable."
+    }
+    $peOffset = [BitConverter]::ToInt32($Bytes, 0x3C)
+    if ($peOffset -lt 0 -or ($peOffset + 6) -gt $Bytes.Length -or
+        $Bytes[$peOffset] -ne 0x50 -or $Bytes[$peOffset + 1] -ne 0x45 -or
+        $Bytes[$peOffset + 2] -ne 0 -or $Bytes[$peOffset + 3] -ne 0) {
+        throw "$Label has an invalid PE header."
+    }
+    return [BitConverter]::ToUInt16($Bytes, $peOffset + 4)
+}
+
+function Test-WindowsLauncherMarker {
+    param([Parameter(Mandatory = $true)][byte[]]$Bytes)
+    $text = [Text.Encoding]::ASCII.GetString($Bytes)
+    return [regex]::IsMatch($text, 'csgclaw-windows-launcher/v[0-9]+')
+}
+
+function Assert-WindowsLauncherMetadata {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$Label,
+        [Parameter(Mandatory = $true)][int]$ExpectedMachine,
+        [Parameter(Mandatory = $true)][string]$ExpectedMachineHex
+    )
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        throw "$Label is missing: $Path"
+    }
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    if (-not (Test-WindowsLauncherMarker -Bytes $bytes)) {
+        throw "$Label is not the custom Windows root launcher."
+    }
+    $machine = Get-PeMachineType -Bytes $bytes -Label $Label
+    if ($machine -ne $ExpectedMachine) {
+        $machineHex = "0x{0:X4}" -f $machine
+        throw "$Label targets PE machine $machineHex but package architecture requires $ExpectedMachineHex."
+    }
+    $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
+    if ([string]::IsNullOrWhiteSpace($info.FileVersion) -or
+        [string]::IsNullOrWhiteSpace($info.ProductName) -or
+        [string]::IsNullOrWhiteSpace($info.CompanyName)) {
+        throw "$Label is missing resource-stamped version metadata."
+    }
+    if (-not ("CsgclawWindowsIconCheck" -as [type])) {
+        Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class CsgclawWindowsIconCheck { [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int ExtractIconEx(string file, int index, IntPtr[] large, IntPtr[] small, int count); }'
+    }
+    $iconCount = [CsgclawWindowsIconCheck]::ExtractIconEx($Path, -1, $null, $null, 0)
+    if ($iconCount -lt 1) {
+        throw "$Label is missing its application icon resources."
+    }
+    return $info
+}
+
+function Assert-WindowsVersionInfoMatches {
+    param(
+        [Parameter(Mandatory = $true)][Diagnostics.FileVersionInfo]$Info,
+        [Parameter(Mandatory = $true)][Diagnostics.FileVersionInfo]$ExpectedInfo,
+        [Parameter(Mandatory = $true)][string]$Label,
+        [Parameter(Mandatory = $true)][string]$ExpectedLabel
+    )
+
+    foreach ($field in @("FileVersion", "ProductName", "CompanyName", "FileDescription")) {
+        if ($Info.$field -ne $ExpectedInfo.$field) {
+            throw "$Label $field '$($Info.$field)' does not match $ExpectedLabel '$($ExpectedInfo.$field)'."
+        }
+    }
+}
+
+function Assert-WindowsExecutableSignature {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$Label,
+        [string]$ExpectedThumbprint = ""
+    )
+
+    $signature = Get-AuthenticodeSignature -LiteralPath $Path
+    if ($null -eq $signature -or $null -eq $signature.SignerCertificate) {
+        throw "$Label is missing an Authenticode signature."
+    }
+    if ($signature.SignatureType -ne "Authenticode") {
+        throw "$Label is not Authenticode-signed (found $($signature.SignatureType))."
+    }
+    if ($signature.Status -notin @("Valid", "UnknownError")) {
+        throw "$Label has an invalid Authenticode signature ($($signature.Status)): $($signature.StatusMessage)"
+    }
+    $thumbprint = $signature.SignerCertificate.Thumbprint
+    if ([string]::IsNullOrWhiteSpace($thumbprint)) {
+        throw "$Label signature has no signer certificate."
+    }
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedThumbprint) -and
+        $thumbprint -ne $ExpectedThumbprint) {
+        throw "$Label signer certificate $thumbprint does not match release certificate $ExpectedThumbprint."
+    }
+    return $thumbprint
+}
+
+function Get-ZipArchiveEntry {
+    param(
+        [Parameter(Mandatory = $true)][IO.Compression.ZipArchive]$Archive,
+        [Parameter(Mandatory = $true)][string]$FullName
+    )
+
+    $normalized = $FullName.Replace('\', '/')
+    $entries = @($Archive.Entries | Where-Object { $_.FullName.Replace('\', '/') -ieq $normalized })
+    if ($entries.Count -ne 1) {
+        throw "Expected exactly one '$FullName' entry in the Squirrel package, found $($entries.Count)."
+    }
+    return $entries[0]
+}
+
+function Get-Sha256Hex {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+}
+
+function Assert-WindowsSquirrelLauncherPackage {
+    param(
+        [Parameter(Mandatory = $true)][string]$MakeDirectory,
+        [Parameter(Mandatory = $true)][string]$DesktopArch
+    )
+
+    $expectedMachine = switch ($DesktopArch) {
+        "x64" { [int]0x8664 }
+        "arm64" { [int]0xAA64 }
+        default { throw "Unsupported Windows desktop architecture for launcher verification: $DesktopArch" }
+    }
+    $expectedMachineHex = "0x{0:X4}" -f $expectedMachine
+
+    $packageDirectory = Join-Path $MakeDirectory "squirrel.windows\$DesktopArch"
+    $packages = @(
+        Get-ChildItem -LiteralPath $packageDirectory -Filter "*-full.nupkg" -File -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTimeUtc -Descending
+    )
+    if ($packages.Count -lt 1) {
+        throw "Expected a Windows Squirrel full package under $packageDirectory, found none."
+    }
+    # Remote release sync can leave older full packages beside the new one.
+    $package = $packages[0]
+    $launcherPath = Join-Path $script:DesktopDir "out/input/$($script:TargetOs)-$($script:TargetArch)/csgclaw-launcher.exe"
+    if (-not (Test-Path -LiteralPath $launcherPath -PathType Leaf)) {
+        throw "Windows root launcher was not built: $launcherPath"
+    }
+    $launcherBytes = [IO.File]::ReadAllBytes($launcherPath)
+    if (-not (Test-WindowsLauncherMarker -Bytes $launcherBytes)) {
+        throw "Built Windows root launcher is missing its version marker."
+    }
+    $launcherMachine = Get-PeMachineType -Bytes $launcherBytes -Label "Built Windows root launcher"
+    if ($launcherMachine -ne $expectedMachine) {
+        $launcherMachineHex = "0x{0:X4}" -f $launcherMachine
+        throw "Built Windows root launcher targets PE machine $launcherMachineHex but package architecture $DesktopArch requires $expectedMachineHex."
+    }
+
+    $signingConfigured = (
+        (-not [string]::IsNullOrWhiteSpace($env:CSGCLAW_WINDOWS_SIGN_TOOL) -and
+            -not [string]::IsNullOrWhiteSpace($env:CSGCLAW_WINDOWS_SIGN_PARAMS)) -or
+        (-not [string]::IsNullOrWhiteSpace($env:CSGCLAW_WINDOWS_CERTIFICATE_FILE) -and
+            -not [string]::IsNullOrWhiteSpace($env:CSGCLAW_WINDOWS_CERTIFICATE_PASSWORD))
+    )
+
+    $applicationDirectory = @(
+        Get-ChildItem -LiteralPath (Join-Path $script:DesktopDir "out") -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -eq "CSGClaw-win32-$DesktopArch" }
+    ) | Select-Object -First 1
+    if ($null -eq $applicationDirectory) {
+        $applicationDirectory = @(
+            Get-ChildItem -LiteralPath (Join-Path $script:DesktopDir "out") -Directory -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -like "CSGClaw-win32-$DesktopArch*" }
+        ) | Select-Object -First 1
+    }
+    if ($null -eq $applicationDirectory) {
+        throw "Packaged Windows application directory was not found under $($script:DesktopDir)/out; cannot verify the bundled root launcher."
+    }
+    $applicationExe = Join-Path $applicationDirectory.FullName "CSGClaw.exe"
+    $packagedLauncherPath = Join-Path $applicationDirectory.FullName "resources\csgclaw-launcher.exe"
+    if (-not (Test-Path -LiteralPath $applicationExe -PathType Leaf)) {
+        throw "Packaged Windows application executable is missing: $applicationExe"
+    }
+    $applicationInfo = [Diagnostics.FileVersionInfo]::GetVersionInfo($applicationExe)
+    if ([string]::IsNullOrWhiteSpace($applicationInfo.FileVersion) -or
+        [string]::IsNullOrWhiteSpace($applicationInfo.ProductName) -or
+        [string]::IsNullOrWhiteSpace($applicationInfo.CompanyName)) {
+        throw "Packaged CSGClaw.exe is missing version resources."
+    }
+    $packagedLauncherInfo = Assert-WindowsLauncherMetadata `
+        -Path $packagedLauncherPath `
+        -Label "Packaged resources\csgclaw-launcher.exe" `
+        -ExpectedMachine $expectedMachine `
+        -ExpectedMachineHex $expectedMachineHex
+    Assert-WindowsVersionInfoMatches `
+        -Info $packagedLauncherInfo `
+        -ExpectedInfo $applicationInfo `
+        -Label "Packaged resources\csgclaw-launcher.exe" `
+        -ExpectedLabel "packaged CSGClaw.exe"
+
+    $expectedThumbprint = ""
+    if ($signingConfigured) {
+        $expectedThumbprint = Assert-WindowsExecutableSignature -Path $applicationExe -Label "Packaged CSGClaw.exe"
+        $packagedLauncherThumbprint = Assert-WindowsExecutableSignature `
+            -Path $packagedLauncherPath `
+            -Label "Packaged resources\csgclaw-launcher.exe" `
+            -ExpectedThumbprint $expectedThumbprint
+        $expectedThumbprint = $packagedLauncherThumbprint
+    }
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $work = Join-Path ([IO.Path]::GetTempPath()) ("csgclaw-launcher-verify-" + [guid]::NewGuid().ToString("N"))
+    $null = [IO.Directory]::CreateDirectory($work)
+    try {
+        $stubPath = Join-Path $work "CSGClaw_ExecutionStub.exe"
+        $nupkgAppPath = Join-Path $work "nupkg\CSGClaw.exe"
+        $nupkgLauncherPath = Join-Path $work "nupkg\resources\csgclaw-launcher.exe"
+        $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $nupkgAppPath))
+        $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $nupkgLauncherPath))
+        $archive = [IO.Compression.ZipFile]::OpenRead($package.FullName)
+        try {
+            $stubEntry = @($archive.Entries | Where-Object { $_.Name -ieq "CSGClaw_ExecutionStub.exe" }) | Select-Object -First 1
+            if ($null -eq $stubEntry) {
+                throw "Windows Squirrel package is missing CSGClaw_ExecutionStub.exe: $($package.FullName)"
+            }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($stubEntry, $stubPath, $true)
+            $appEntry = Get-ZipArchiveEntry -Archive $archive -FullName "lib/net45/CSGClaw.exe"
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($appEntry, $nupkgAppPath, $true)
+            $bundledEntry = Get-ZipArchiveEntry -Archive $archive -FullName "lib/net45/resources/csgclaw-launcher.exe"
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($bundledEntry, $nupkgLauncherPath, $true)
+        }
+        finally {
+            $archive.Dispose()
+        }
+
+        # Squirrel can re-sign the packaged resources\csgclaw-launcher.exe with
+        # its own signer, so compare properties below instead of raw bytes.
+        $nupkgAppInfo = [Diagnostics.FileVersionInfo]::GetVersionInfo($nupkgAppPath)
+        Assert-WindowsVersionInfoMatches `
+            -Info $nupkgAppInfo `
+            -ExpectedInfo $applicationInfo `
+            -Label "Packaged nupkg CSGClaw.exe" `
+            -ExpectedLabel "packaged CSGClaw.exe"
+
+        $stubInfo = Assert-WindowsLauncherMetadata `
+            -Path $stubPath `
+            -Label "CSGClaw_ExecutionStub.exe" `
+            -ExpectedMachine $expectedMachine `
+            -ExpectedMachineHex $expectedMachineHex
+        Assert-WindowsVersionInfoMatches `
+            -Info $stubInfo `
+            -ExpectedInfo $applicationInfo `
+            -Label "CSGClaw_ExecutionStub.exe" `
+            -ExpectedLabel "packaged CSGClaw.exe"
+
+        $bundledInfo = Assert-WindowsLauncherMetadata `
+            -Path $nupkgLauncherPath `
+            -Label "nupkg resources\csgclaw-launcher.exe" `
+            -ExpectedMachine $expectedMachine `
+            -ExpectedMachineHex $expectedMachineHex
+        Assert-WindowsVersionInfoMatches `
+            -Info $bundledInfo `
+            -ExpectedInfo $applicationInfo `
+            -Label "nupkg resources\csgclaw-launcher.exe" `
+            -ExpectedLabel "packaged CSGClaw.exe"
+
+        if ($signingConfigured) {
+            $null = Assert-WindowsExecutableSignature `
+                -Path $stubPath `
+                -Label "CSGClaw_ExecutionStub.exe" `
+                -ExpectedThumbprint $expectedThumbprint
+            $null = Assert-WindowsExecutableSignature `
+                -Path $nupkgLauncherPath `
+                -Label "nupkg resources\csgclaw-launcher.exe" `
+                -ExpectedThumbprint $expectedThumbprint
+        }
+
+        $hostDesktopArch = switch ($script:HostGoarch) {
+            "amd64" { "x64" }
+            "arm64" { "arm64" }
+            default { $script:HostGoarch }
+        }
+        if ($DesktopArch -ne $hostDesktopArch) {
+            Write-Host "Skipping launcher runtime check for cross-architecture package ($DesktopArch on $hostDesktopArch)."
+        }
+        else {
+            $stdout = Join-Path $work "launcher.stdout"
+            $stderr = Join-Path $work "launcher.stderr"
+            $process = Start-Process -FilePath $stubPath -ArgumentList @("--csgclaw-launcher-version") -PassThru -Wait -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+            if ($process.ExitCode -ne 0) {
+                throw "CSGClaw_ExecutionStub.exe --csgclaw-launcher-version exited with $($process.ExitCode)."
+            }
+            $launcherOutput = ""
+            if (Test-Path -LiteralPath $stdout) {
+                $rawOutput = Get-Content -LiteralPath $stdout -Raw -ErrorAction SilentlyContinue
+                if ($null -ne $rawOutput) {
+                    $launcherOutput = [string]$rawOutput
+                }
+            }
+            if (-not [regex]::IsMatch($launcherOutput, 'csgclaw-windows-launcher/v[0-9]+')) {
+                throw "CSGClaw_ExecutionStub.exe did not run the custom Windows root launcher entrypoint."
+            }
+        }
+
+        # Simulate self-heal with the real runtime helper against the nupkg
+        # launcher: the repaired root must have the same stamped metadata and
+        # signature as the packaged launcher, not raw Go bytes.
+        $repairRoot = Join-Path $work "repair"
+        $repairedPath = Join-Path $repairRoot "CSGClaw.exe"
+        $repairVersionDir = Join-Path $repairRoot "app-0.0.0"
+        $repairResourcesDir = Join-Path $repairVersionDir "resources"
+        $null = [IO.Directory]::CreateDirectory($repairResourcesDir)
+        [IO.File]::WriteAllText((Join-Path $repairVersionDir "CSGClaw.exe"), "versioned")
+        [IO.File]::WriteAllText((Join-Path $repairResourcesDir "app.asar"), "asar")
+        [IO.File]::WriteAllText((Join-Path $repairRoot "Update.exe"), "update")
+        $legacyStubPath = Join-Path $script:DesktopDir "node_modules\electron-winstaller\vendor\StubExecutable.exe"
+        if (-not (Test-Path -LiteralPath $legacyStubPath -PathType Leaf)) {
+            throw "Vendor Squirrel StubExecutable.exe is missing: $legacyStubPath"
+        }
+        Copy-Item -LiteralPath $legacyStubPath -Destination (Join-Path $repairRoot "CSGClaw.exe")
+        Copy-Item -LiteralPath $nupkgLauncherPath -Destination (Join-Path $repairResourcesDir "csgclaw-launcher.exe")
+        $repairScriptPath = Join-Path $work "verify-repair.cjs"
+        $repairScript = @'
+const { ensureWindowsRootLauncher } = require(process.argv[2]);
+const result = ensureWindowsRootLauncher({
+  platform: "win32",
+  windowsStore: false,
+  packaged: true,
+  executablePath: process.argv[3],
+  resourcesPath: process.argv[4],
+  argv: ["CSGClaw.exe"],
+});
+if (result !== "repaired") {
+  console.error("unexpected root launcher repair result: " + result);
+  process.exit(1);
+}
+'@
+        [IO.File]::WriteAllText($repairScriptPath, $repairScript)
+        $node = Get-CommandPathOrNull "node"
+        if ($null -eq $node) {
+            throw "missing required command: node"
+        }
+        $runtimeModule = Join-Path $script:DesktopDir "dist\main\squirrelRootLauncher.js"
+        if (-not (Test-Path -LiteralPath $runtimeModule -PathType Leaf)) {
+            throw "Compiled Windows root launcher runtime helper is missing: $runtimeModule"
+        }
+        & $node $repairScriptPath $runtimeModule (Join-Path $repairVersionDir "CSGClaw.exe") $repairResourcesDir
+        if ($LASTEXITCODE -ne 0) {
+            throw "Windows root launcher self-heal simulation failed on the packaged launcher."
+        }
+        if ((Get-Sha256Hex -Path $repairedPath) -ne (Get-Sha256Hex -Path $nupkgLauncherPath)) {
+            throw "Repaired root launcher differs from resources\csgclaw-launcher.exe."
+        }
+        $repairedInfo = Assert-WindowsLauncherMetadata `
+            -Path $repairedPath `
+            -Label "Repaired root CSGClaw.exe" `
+            -ExpectedMachine $expectedMachine `
+            -ExpectedMachineHex $expectedMachineHex
+        Assert-WindowsVersionInfoMatches `
+            -Info $repairedInfo `
+            -ExpectedInfo $applicationInfo `
+            -Label "Repaired root CSGClaw.exe" `
+            -ExpectedLabel "packaged CSGClaw.exe"
+        if ($signingConfigured) {
+            $null = Assert-WindowsExecutableSignature `
+                -Path $repairedPath `
+                -Label "Repaired root CSGClaw.exe" `
+                -ExpectedThumbprint $expectedThumbprint
+        }
+    }
+    finally {
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Write-Host "Verified Windows root launcher inside $($package.Name), including self-heal source and repaired root metadata/signature."
 }
 
 function Resolve-CodexCliDownloadTarget {
@@ -804,6 +1190,9 @@ function Invoke-TargetDesktopPackage {
         $packageEnvironment["CSGCLAW_DESKTOP_WINDOWS_CHANNEL"] = $WindowsChannel
     }
     Invoke-Pnpm -WorkingDirectory $script:DesktopDir -Arguments @("--silent", "make", "--platform=win32", "--arch=$desktopArch") -Env $packageEnvironment
+    if ($WindowsChannel -ne "store") {
+        Assert-WindowsSquirrelLauncherPackage -MakeDirectory $script:DesktopMakeDir -DesktopArch $desktopArch
+    }
 
     $packages = @(
         Get-ChildItem -LiteralPath $script:DesktopMakeDir -Recurse -File -ErrorAction SilentlyContinue |
