@@ -1,0 +1,226 @@
+.files {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  min-height: 0;
+  min-width: 0;
+}
+
+.files[data-tree="true"][data-compact="false"] {
+  grid-template-columns: clamp(13rem, 22%, 20rem) minmax(0, 1fr);
+}
+
+.toolbar,
+.fileHeading,
+.summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font: var(--text-xs-medium);
+}
+
+.toolbar {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.toolbar > span {
+  margin-inline-end: auto;
+}
+
+.tree {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 0;
+}
+
+.treeRows {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.treeRows button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: 100%;
+  min-height: var(--space-8);
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text);
+  font: var(--text-sm-normal);
+  text-align: start;
+  cursor: pointer;
+}
+
+.treeRows button > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.treeRows button:hover {
+  background: var(--panel-soft);
+}
+
+.treeRows button[aria-current] {
+  color: var(--accent-text-strong);
+  background: var(--primary-soft);
+  font-weight: var(--font-weight-medium);
+}
+
+.treeRows svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.treeRows button[aria-expanded="true"] > svg:first-child {
+  transform: rotate(90deg);
+}
+
+.files [data-change="A"] {
+  color: var(--success-text);
+}
+
+.files [data-change="D"] {
+  color: var(--danger-text);
+}
+
+.file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.fileHeading,
+.summary {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-soft);
+}
+
+.fileHeading > span {
+  color: var(--muted);
+}
+
+.fileHeading strong {
+  min-width: 0;
+  flex: 1;
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.summary {
+  font-variant-numeric: tabular-nums;
+}
+
+.file > :is(p, [role="alert"]) {
+  grid-column: 1 / -1;
+  padding: var(--space-3);
+}
+
+.patch,
+.raw {
+  grid-column: 1 / -1;
+  overflow: auto;
+  margin: 0;
+  overscroll-behavior: contain;
+  font: var(--text-xs-normal);
+  font-family: var(--font-mono);
+  line-height: 1.65;
+  tab-size: 4;
+}
+
+.raw {
+  padding: var(--space-3);
+  white-space: pre-wrap;
+}
+
+.range {
+  padding: var(--space-1) var(--space-3);
+  background: color-mix(in srgb, var(--accent-text) 10%, var(--panel));
+  color: var(--accent-text-strong);
+}
+
+.diffRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.patch[data-split="true"] .diffRow {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.line {
+  display: flex;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.line + .line {
+  border-inline-start: 1px solid var(--line);
+}
+
+.line[data-empty="true"] {
+  background: var(--panel-soft);
+}
+
+.line[data-change="+"] {
+  --change: var(--success-text);
+}
+
+.line[data-change="-"] {
+  --change: var(--danger-text);
+}
+
+.line:is([data-change="+"], [data-change="-"]) {
+  background: color-mix(in srgb, var(--change) 14%, transparent);
+}
+
+.number,
+.sign {
+  flex: 0 0 4.5ch;
+  color: var(--muted);
+  text-align: right;
+  padding-inline: var(--space-1);
+  user-select: none;
+  background: color-mix(in srgb, var(--change, var(--muted)) 10%, transparent);
+}
+
+.sign {
+  flex-basis: 2ch;
+  color: var(--change, var(--muted));
+  text-align: center;
+  background: transparent;
+}
+
+.line code {
+  min-width: 0;
+  padding-inline: var(--space-1);
+  font: inherit;
+}
+
+@container (max-width: 560px) {
+  .fileHeading {
+    flex-wrap: wrap;
+    padding: var(--space-1) var(--space-2);
+  }
+  .summary {
+    flex-direction: column;
+    gap: 0;
+    padding: var(--space-1) var(--space-2);
+  }
+}

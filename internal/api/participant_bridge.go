@@ -81,7 +81,7 @@ func (h *Handler) PublishParticipantEvent(evt im.Event) {
 			}
 		}
 	}
-	if isUserInputAnswerTranscript(evt.Message) || isParticipantControlRecord(*evt.Message) || im.IsAgentActivityMessage(*evt.Message) {
+	if im.IsScionCommentEvent(*evt.Message) || isUserInputAnswerTranscript(evt.Message) || isParticipantControlRecord(*evt.Message) || im.IsAgentActivityMessage(*evt.Message) {
 		return
 	}
 

@@ -13,12 +13,21 @@ import (
 // Resolve destinations from the bound turn and the addressed member, never
 // from issue numbers in prose. A turn can discuss several numbered issues.
 type ScionMessageRoute struct {
-	ThreadRootID string
-	Issue        int
-	MentionID    string
+	ThreadRootID  string
+	Issue         int
+	Review        int
+	ReviewReplyTo int64
+	MentionID     string
 }
 
 type ScionIssueReplyWriter func(context.Context, string, string, int, string, string) error
+type ScionReviewReplyWriter func(context.Context, string, string, ScionMessageRoute, string) error
+
+func (s *Service) SetScionReviewReplyWriter(write ScionReviewReplyWriter) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.scionReviewReply = write
+}
 
 func (s *Service) SetScionIssueReplyWriter(write ScionIssueReplyWriter) {
 	s.mu.Lock()
@@ -82,7 +91,11 @@ func (s *Service) scionMessageRouteLocked(room *Room, source, thread, chosen, me
 		if msg := room.Messages[i]; msg.Event != nil && msg.Event.Key == ScionIssueMentionEventKey {
 			dest.Issue = ScionIssueNoticeNumber(msg)
 		}
-		if dest.Issue > 0 {
+		if msg := room.Messages[i]; ScionReviewNoticeNumber(msg) > 0 {
+			dest.Review = ScionReviewNoticeNumber(msg)
+			dest.ReviewReplyTo = ScionReviewThreadID(msg)
+		}
+		if dest.Issue > 0 || dest.Review > 0 {
 			return dest, nil
 		}
 	}
@@ -113,9 +126,16 @@ func (s *Service) routeScionFinal(ctx context.Context, req *DeliverMessageReques
 	s.mu.RLock()
 	room := s.rooms[req.RoomID]
 	sender := s.resolveRoomUserIDLocked(req.SenderID)
-	if room == nil || !room.IsScion() || !s.isScionAgentMemberLocked(room.Members, sender) {
+	if room == nil || room.ScionRepository == "" || (!room.IsScion() && !room.IsDirect) || !s.isScionAgentMemberLocked(room.Members, sender) {
 		s.mu.RUnlock()
 		return nil
+	}
+	if room.IsDirect {
+		i := messageIndexByID(room.Messages, req.ReplySourceID)
+		if i < 0 || ScionReviewNoticeNumber(room.Messages[i]) <= 0 {
+			s.mu.RUnlock()
+			return nil
+		}
 	}
 	member := s.scionAddresseeLocked(room, req.MentionID, req.Content)
 	if member == "" {
@@ -123,10 +143,11 @@ func (s *Service) routeScionFinal(ctx context.Context, req *DeliverMessageReques
 	}
 	dest, err := s.scionMessageRouteLocked(room, req.ReplySourceID, req.ThreadRootID, "", member, req.Content)
 	write := s.scionIssueReply
+	writeReview := s.scionReviewReply
 	repository := room.ScionRepository
 	thread := scionTopicForSource(room, req.ReplySourceID)
 	text := strings.TrimSpace(req.Content)
-	if dest.Issue > 0 && dest.MentionID != "" {
+	if (dest.Issue > 0 || dest.Review > 0) && dest.MentionID != "" {
 		if m := scionHandoffMentionPrefix.FindStringSubmatch(text); m != nil && s.resolveUserIDLocked(m[1]+m[2]) == dest.MentionID && len(m[0]) < len(text) {
 			text = strings.TrimSpace(text[len(m[0]):])
 		}
@@ -136,14 +157,20 @@ func (s *Service) routeScionFinal(ctx context.Context, req *DeliverMessageReques
 		return err
 	}
 	req.MentionID, req.ThreadRootID = dest.MentionID, dest.ThreadRootID
-	if dest.Issue == 0 {
+	if dest.Issue == 0 && dest.Review == 0 {
 		return nil
 	}
 	if text != "" && text != "\u200b" && text != "<csgclaw-silent/>" {
-		if write == nil {
+		if dest.Review > 0 {
+			if writeReview == nil {
+				return fmt.Errorf("Scion review #%d comment delivery unavailable", dest.Review)
+			}
+			if err := writeReview(ctx, req.RoomID, sender, dest, text); err != nil {
+				return err
+			}
+		} else if write == nil {
 			return fmt.Errorf("Scion issue #%d comment delivery unavailable", dest.Issue)
-		}
-		if err := write(ctx, req.RoomID, sender, dest.Issue, text, dest.MentionID); err != nil {
+		} else if err := write(ctx, req.RoomID, sender, dest.Issue, text, dest.MentionID); err != nil {
 			return err
 		}
 	}
@@ -160,7 +187,11 @@ func (s *Service) routeScionFinal(ctx context.Context, req *DeliverMessageReques
 		req.Metadata["csgclaw"] = meta
 	}
 	meta["delivery_kind"] = "activity"
-	meta["scion_issue_reply"] = strconv.Itoa(dest.Issue)
+	if dest.Review > 0 {
+		meta["scion_review_reply"] = strconv.Itoa(dest.Review)
+	} else {
+		meta["scion_issue_reply"] = strconv.Itoa(dest.Issue)
+	}
 	meta["scion_repository"] = repository
 	if progress, ok := meta["turn_progress"].(map[string]any); ok {
 		meta["turn_progress"] = utils.OverlayAnyMap(utils.CloneAnyMap(progress), map[string]any{"private_output": true})
@@ -172,13 +203,13 @@ const scionInboxKind = "scion_issue_notification"
 
 func isScionInboxNotice(m Message) bool {
 	meta, _ := m.Metadata["csgclaw"].(map[string]any)
-	return m.Event != nil && m.Event.Key == ScionIssueMentionEventKey && meta["delivery_kind"] == scionInboxKind
+	return isScionMentionEvent(m.Event) && meta["delivery_kind"] == scionInboxKind
 }
 
 // Stamp only new handoffs. Replaying an old comment keeps its original
 // metadata so idempotency checks and the historical transcript still agree.
 func markScionInboxNotice(room *Room, m *Message) {
-	if !room.IsScion() || m.Event == nil || m.Event.Key != ScionIssueMentionEventKey {
+	if !room.IsScion() || !isScionMentionEvent(m.Event) {
 		return
 	}
 	if i := messageIndexByID(room.Messages, m.ID); i >= 0 && !isScionInboxNotice(room.Messages[i]) {

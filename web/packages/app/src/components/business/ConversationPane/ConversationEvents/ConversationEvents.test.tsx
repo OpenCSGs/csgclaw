@@ -2,7 +2,7 @@ import { createRef } from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
-import { scionIssue } from "@/api/scionRooms";
+import { scionIssue, scionReview } from "@/api/scionRooms";
 import { createTranslator } from "@/shared/i18n";
 import { createQueryWrapper } from "../../../../../tests/helpers/queryClient";
 import { ConversationMessageList } from "../ConversationMessageList";
@@ -11,6 +11,19 @@ import { ConversationEvents } from "./ConversationEvents";
 
 vi.mock("@/api/scionRooms", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/scionRooms")>()),
+  scionReview: vi.fn(async (_room: string, number: number) => ({
+    number,
+    title: "Review " + number,
+    state: "open",
+    author: "dev",
+    target: "main",
+    revision: 1,
+    head: "abc123",
+    comments: [
+      { id: 1, author: "Dev", body: "Root" },
+      { id: 5, parent: 1, author: "QA", body: "Reply" },
+    ],
+  })),
   scionIssue: vi.fn(async (_room: string, number: number) => ({
     number,
     title: "Issue " + number,
@@ -35,6 +48,89 @@ const changes = ["claimed", "impl", "delivered", "closed"].map((action) => ({
 }));
 const chat = { id: "chat", content: "Hello", sender_id: "dev", created_at: issue.created_at };
 const usersById = new Map([["dev", { id: "dev", name: "Dev" }]]);
+
+it.each([
+  ["scion_issue_commented", "1", "Issue 2"],
+  ["scion_review_commented", "5", "Review 2"],
+  ["scion_review_mentioned", "5", "Review 2"],
+] as const)("opens %s at the new comment, even for a reply", async (key, id, title) => {
+  const user = userEvent.setup();
+  const t = createTranslator("zh");
+  const scroll = vi.fn();
+  const originalScroll = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = scroll;
+  try {
+    const messages = [
+      ...changes,
+      {
+        ...issue,
+        id: "comment",
+        event: { key, title: "#2" },
+        metadata: { scion_comment_id: id, scion_reply_to_comment_id: "1" },
+      },
+    ];
+    render(
+      <ConversationMessageList
+        conversation={{ id: "room", scion_repository: "demo/project", members: [], messages }}
+        visibleMessages={messages}
+        locale="zh"
+        usersById={usersById}
+        theme="dark"
+        t={t}
+        messageActionBusy=""
+        messageActionFeedback={{}}
+        messageListRef={createRef<HTMLElement>()}
+        onMessageAction={vi.fn()}
+        onOpenThread={vi.fn()}
+        onPreviewUser={vi.fn()}
+      />,
+      { wrapper: createQueryWrapper().wrapper },
+    );
+    const group = screen.getByRole("button", { name: "5 条更新：Scion 事件 5 条", expanded: false });
+    expect(screen.queryByRole("button", { name: /查看.*评论/ })).not.toBeInTheDocument();
+    await user.click(group);
+    const button = screen.getByRole("button", { name: /查看.*评论/ });
+    await user.click(button);
+    const dialog = await screen.findByRole("dialog", { name: title });
+    expect(key.startsWith("scion_review") ? scionReview : scionIssue).toHaveBeenLastCalledWith(
+      "room",
+      2,
+      expect.any(AbortSignal),
+    );
+    const target = dialog.querySelector(`[data-scion-comment-id="${id}"]`);
+    await waitFor(() => expect(target).toHaveFocus());
+    expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ block: "center" }));
+    expect(scroll.mock.instances.at(-1)).toBe(target);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(button).toHaveFocus());
+    expect(group).toHaveAttribute("aria-expanded", "true");
+    await user.click(group);
+    expect(screen.queryByRole("button", { name: /查看.*评论/ })).not.toBeInTheDocument();
+  } finally {
+    HTMLElement.prototype.scrollIntoView = originalScroll;
+  }
+});
+
+it("shows a retry when the linked comment is missing and keeps the issue available", async () => {
+  const t = createTranslator("en");
+  const user = userEvent.setup();
+  render(
+    <ConversationEvents
+      events={[
+        { ...issue, event: { key: "scion_issue_commented", title: "#2" }, metadata: { scion_comment_id: "999" } },
+      ]}
+      locale="en"
+      usersById={usersById}
+      t={t}
+      scionRoom={{ id: "room", scion_repository: "demo/project", members: [], messages: [] }}
+    />,
+    { wrapper: createQueryWrapper().wrapper },
+  );
+  await user.click(screen.getByRole("button", { name: /View comment #999/ }));
+  expect(await screen.findByText(t("scionCommentMissing", { comment: 999 }))).toBeVisible();
+  expect(screen.getByRole("button", { name: t("retry") })).toBeVisible();
+  expect(screen.getByText("Ready for review")).toBeVisible();
+});
 
 it.each(["zh", "en"] as const)(
   "keeps a long issue event available in %s with a separate view action",

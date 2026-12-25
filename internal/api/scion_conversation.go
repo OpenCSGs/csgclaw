@@ -54,6 +54,9 @@ func (h *Handler) bindScionMessage(args map[string]any, roomID, thread, source s
 		return true, errors.New("message operation must stay in the current collaboration room")
 	}
 	args["room_id"], args["thread_root_id"] = roomID, dest.ThreadRootID
+	if dest.Review > 0 {
+		args["thread_root_id"] = source
+	}
 	if dest.Issue > 0 {
 		// Agent-to-Agent coordination belongs in the visible task discussion.
 		// An explicit comment or a direct answer can still use the issue.
@@ -82,15 +85,30 @@ func (h *Handler) sendScionIssueReply(ctx context.Context, actor string, args ma
 	}
 	room, body := platformText(args, "room_id"), platformText(args, "content")
 	dest, _, _ := h.im.ScionMessageDestination(room, source, "", "", platformText(args, "mention_id"), body)
-	if dest.Issue == 0 {
+	if dest.Issue == 0 && dest.Review == 0 {
 		return nil, false, nil
 	}
 	input := scionWorkInput{Operation: "comment", Number: dest.Issue, Body: body}
+	if dest.Review > 0 {
+		input.Operation, input.ReviewNumber, input.ReplyTo = "review_comment", dest.Review, dest.ReviewReplyTo
+	}
 	if dest.MentionID != "" {
 		input.MentionIDs = []string{dest.MentionID}
 	}
 	posted, err := h.scionConversation(ctx, room, actor, input, false)
 	return posted, true, err
+}
+
+func (h *Handler) postScionReviewFinal(ctx context.Context, room, actor string, dest im.ScionMessageRoute, body string) error {
+	input := scionWorkInput{Operation: "review_comment", ReviewNumber: dest.Review, ReplyTo: dest.ReviewReplyTo, Body: body}
+	if dest.MentionID != "" {
+		input.MentionIDs = []string{dest.MentionID}
+	}
+	result, err := h.scionConversation(ctx, room, actor, input, false)
+	if err == nil && result.(scionComment).NoticeFailed {
+		return fmt.Errorf("comment saved on Scion review #%d but the room event failed", dest.Review)
+	}
+	return err
 }
 
 func (h *Handler) postScionFinal(ctx context.Context, room, actor string, issue int, body, target string) error {
@@ -101,7 +119,7 @@ func (h *Handler) postScionFinal(ctx context.Context, room, actor string, issue 
 	result, err := h.scionConversation(ctx, room, actor, input, false)
 	if err == nil {
 		if posted, ok := result.(scionComment); ok && posted.NoticeFailed {
-			return fmt.Errorf("comment saved on Scion issue #%d but notification failed", issue)
+			return fmt.Errorf("comment saved on Scion issue #%d but the room event failed", issue)
 		}
 	}
 	return err
@@ -146,12 +164,13 @@ func (h *Handler) registerScionWorkspaceTools(agentID string) {
 		fields := taskToolFields(op.fields...)
 		fields["room_id"] = map[string]any{"type": "string"}
 		fields["number"] = map[string]any{"type": "integer", "minimum": 1}
-		fields["operation"] = map[string]any{"type": "string", "enum": op.ops}
 		if op.read {
 			addScionReadFields(fields)
 			fields["scope"] = map[string]any{"type": "string", "enum": []string{"room", "repository"}}
 		}
 		if !op.read {
+			op.ops = append(op.ops, "review_comment")
+			op.desc += " For a review mention, use review_comment with review_number, body and reply_to_comment_id to reply in the review. Use mention_ids only to notify other active Agents in this room."
 			fields["confirm_target"] = map[string]any{"type": "boolean", "description": "Confirm keeping an existing review target when a requested target conflicts."}
 			fields["revision"] = map[string]any{"type": "string", "description": "For workspace_files pass the full source_revision returned by claim or resume when present, otherwise target_revision. If the target moved before publication, repeat claim with the same target and its latest full revision to refresh the pin."}
 			fields["workspace_files"] = map[string]any{"type": "array", "minItems": 1, "maxItems": scionWorkspaceFileLimit, "uniqueItems": true, "items": map[string]any{"type": "string"}, "description": "Deliver local files without a flow. List exact visible repository-relative paths beneath workspace_dir or its workspace_subdir. Text and binary files (e.g. DOCX, PDF, images) can be mixed. Limit 100 MiB per file and 256 MiB total. CSGClaw uploads large files in chunks. Include the root .gitignore when needed. Exclude other hidden files, secrets and build outputs. Use source_revision from claim or resume when present, otherwise target_revision. CSGClaw publishes these files together on the selected review branch. Omit branch, content and path."}
@@ -167,11 +186,12 @@ func (h *Handler) registerScionWorkspaceTools(agentID string) {
 			fields["owner_id"] = map[string]any{"type": "string", "description": "Active room Agent to assign, never a human Scion username. Required for assign, optional when creating a repository task without a flow. For human assignees use room_scion_people and native issue_update via room_scion_call. Omit for epics."}
 			fields["parent"] = map[string]any{"type": "integer", "minimum": 1}
 			fields["mention_ids"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "uniqueItems": true}
-			fields["reply_to_comment_id"] = map[string]any{"type": "integer", "minimum": 1, "description": "Quote a comment from this issue by its ID."}
+			fields["reply_to_comment_id"] = map[string]any{"type": "integer", "minimum": 1, "description": "Quote an issue comment or reply to the root comment of a review thread."}
 			fields["blocked_by"] = map[string]any{"type": "array", "items": map[string]any{"type": "integer", "minimum": 1}, "uniqueItems": true}
 			fields["stage"] = map[string]any{"type": "string", "enum": []string{"plan", "impl", "test", "review", "blocked"}}
 			fields["flow_stage"] = map[string]any{"type": "string", "description": "Collaboration flow stage id; required when the room has a flow."}
 		}
+		fields["operation"] = map[string]any{"type": "string", "enum": op.ops}
 		h.addAppPlatformTool(agentID, op.name, op.desc, fields, []string{"room_id", "operation"}, op.read, func(ctx context.Context, _ *mcp.CallToolRequest, args map[string]any) (any, error) {
 			id := platformText(args, "room_id")
 			if err := h.requirePlatformRoom(agentID, id); err != nil {
@@ -306,6 +326,9 @@ func (h *Handler) scionConversation(ctx context.Context, id, actor string, in sc
 		return nil, err
 	}
 	defer c.Close()
+	if !read && in.Operation == "review_comment" {
+		return h.commentScionReview(ctx, c, room, actor, in)
+	}
 	if read {
 		switch in.Operation {
 		case "repository":

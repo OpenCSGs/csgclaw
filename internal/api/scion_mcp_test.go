@@ -67,6 +67,9 @@ func testScionMCPNativeTools(t *testing.T, direct bool) {
 			if name == "failure" {
 				return platformToolFailure(fmt.Errorf("permission_denied dev-fixture")), nil
 			}
+			if name == "issue_comment" || name == "review_comment" {
+				return &mcp.CallToolResult{StructuredContent: map[string]any{"id": 21, "body": "checked"}}, nil
+			}
 			if name == "issue_update" || name == "issue_get" {
 				var args struct {
 					Number    int64
@@ -111,6 +114,8 @@ func testScionMCPNativeTools(t *testing.T, direct bool) {
 	add("failure", false)
 	add("issue_update", false)
 	add("issue_get", true)
+	add("issue_comment", false)
+	add("review_comment", false)
 	for i := range 12 {
 		add(fmt.Sprintf("new_read_%02d", i), true)
 	}
@@ -136,7 +141,7 @@ func testScionMCPNativeTools(t *testing.T, direct bool) {
 		}
 		return got
 	}
-	if got := run(scionMCPRequest{}).([]string); len(got) != 16 || !slices.IsSorted(got) {
+	if got := run(scionMCPRequest{}).([]string); len(got) != 18 || !slices.IsSorted(got) {
 		t.Fatal(got)
 	}
 	if got := run(scionMCPRequest{query: "NEW_READ"}).([]string); len(got) != 12 {
@@ -149,6 +154,19 @@ func testScionMCPNativeTools(t *testing.T, direct bool) {
 	result := run(commit).(*mcp.CallToolResult)
 	if result.Content[0].(*mcp.TextContent).Text != "commit" || result.StructuredContent.(map[string]any)["tool"] != "commit" {
 		t.Fatal(result)
+	}
+	for _, name := range []string{"issue_comment", "review_comment"} {
+		run(scionMCPRequest{name: name, arguments: json.RawMessage(`{"number":7,"body":"checked"}`)})
+	}
+	updated, _ := h.im.Room(room.ID)
+	if len(updated.Messages) != len(room.Messages)+2 {
+		t.Fatal("expected a separate event for each native comment")
+	}
+	for i, key := range []string{im.ScionIssueCommentEventKey, im.ScionReviewCommentEventKey} {
+		event := updated.Messages[len(room.Messages)+i]
+		if event.Event == nil || event.Event.Key != key || event.Metadata[im.ScionCommentIDKey] != "21" || event.RoomSequence != 0 {
+			t.Fatalf("unexpected native comment event: %+v", event)
+		}
 	}
 	// Human colleagues need not be room members. Replacement, addition,
 	// removal and clearing all preserve the exact list sent to Scion.

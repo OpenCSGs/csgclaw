@@ -28,8 +28,8 @@ func scionTopicForSource(room *Room, source string) string {
 	if root := scionTopicID(source); messageIndexByID(room.Messages, root) >= 0 {
 		return root
 	}
-	if IsScionCommentNotice(room.Messages[i]) {
-		return scionLinkedTopic(room, ScionIssueNoticeNumber(room.Messages[i]))
+	if number := ScionIssueNoticeNumber(room.Messages[i]); number > 0 {
+		return scionLinkedTopic(room, number)
 	}
 	if threadIndexByRoot(room.Threads, source) >= 0 {
 		return source
@@ -55,7 +55,7 @@ func scionLinkedTopic(room *Room, number int) string {
 			return ""
 		}
 		m := room.Messages[i]
-		if !IsScionCommentNotice(m) {
+		if ScionIssueNoticeNumber(m) <= 0 {
 			return root
 		}
 		number = ScionIssueNoticeNumber(m)

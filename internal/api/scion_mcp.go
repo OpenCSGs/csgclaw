@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -101,7 +102,21 @@ func (h *Handler) scionMCP(ctx context.Context, agentID, roomID string, in scion
 	}
 	// A writable session delegates tool resolution and authorization directly
 	// to Scion, without fetching the entire catalog before every operation.
-	return in.call(ctx, session)
+	result, err := in.call(ctx, session)
+	if err == nil && (in.name == "issue_comment" || in.name == "review_comment") {
+		// Native comments can include file positions and other arguments not
+		// covered by room_scion_work. Use the confirmed ID for the room link.
+		var input struct{ Number int }
+		var comment scionComment
+		raw, marshalErr := json.Marshal(result.StructuredContent)
+		if marshalErr == nil && json.Unmarshal(in.arguments, &input) == nil && input.Number > 0 &&
+			json.Unmarshal(raw, &comment) == nil && comment.ID > 0 {
+			if eventErr := h.recordScionComment(room, h.im.ResolveUserID(actor), input.Number, comment, nil, in.name == "review_comment"); eventErr != nil {
+				slog.Warn("could not record Scion comment event", "room", room.ID, "number", input.Number, "comment", comment.ID)
+			}
+		}
+	}
+	return result, err
 }
 
 func (in scionMCPRequest) call(ctx context.Context, session scionSession) (*mcp.CallToolResult, error) {

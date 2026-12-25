@@ -11,6 +11,83 @@ export type ScionComment = {
   reply_to_comment_id?: number;
 };
 
+export type ScionReviewSummary = {
+  number: number;
+  title: string;
+  author: string;
+  state: "open" | "landed" | "closed";
+  draft?: boolean;
+  approved?: boolean;
+  source_branch?: string;
+  source_repo?: string;
+  target: string;
+  head: string;
+  revision: number;
+  created_at_ms?: number;
+  updated_at_ms: number;
+  assignees?: string[];
+  reviewer_requests?: { name: string }[];
+  labels?: string[];
+  milestone?: number;
+};
+
+export type ScionReviewComment = ScionComment & {
+  parent?: number;
+  path?: string;
+  line?: number;
+  revision?: number;
+  deleted?: boolean;
+  minimized?: boolean;
+  resolved?: boolean;
+};
+
+export type ScionReviewDetail = ScionReviewSummary & {
+  description: string;
+  locked?: boolean;
+  checks_state?: string;
+  requested_reviewers?: string[];
+  comments: ScionReviewComment[] | null;
+  actor_display_names?: Record<string, string>;
+};
+
+export type ScionReviewFile = { path: string; status: string; binary?: boolean; patch?: string };
+
+export function scionReviews(room: string, state: string, query: string, signal: AbortSignal) {
+  const params = new URLSearchParams({ state, query });
+  return get<{
+    reviews: ScionReviewSummary[] | null;
+    truncated: boolean;
+    actor_display_names?: Record<string, string>;
+  }>(`${endpoint(room)}/scion/reviews?${params}`, { signal, cache: "no-store" });
+}
+
+export function scionReview(room: string, number: number, signal: AbortSignal) {
+  return get<ScionReviewDetail>(`${endpoint(room)}/scion/reviews/${number}`, { signal, cache: "no-store" });
+}
+
+export function scionReviewDiff(room: string, number: number, revision: number, path: string, signal: AbortSignal) {
+  const params = new URLSearchParams({ revision: String(revision) });
+  if (path) params.set("path", path);
+  return get<{ files: ScionReviewFile[] | null }>(`${endpoint(room)}/scion/reviews/${number}/diff?${params}`, {
+    signal,
+    cache: "no-store",
+  });
+}
+
+export function postScionReviewComment(
+  room: string,
+  number: number,
+  body: string,
+  mentionIDs: string[],
+  replyTo?: number,
+) {
+  return post<ScionReviewComment>(`${endpoint(room)}/scion/reviews/${number}/comments`, {
+    body,
+    mention_ids: mentionIDs,
+    ...(replyTo ? { reply_to_comment_id: replyTo } : {}),
+  });
+}
+
 export type ScionIssue = {
   repo?: string;
   title: string;
@@ -178,10 +255,10 @@ export function searchScionReferences(repository: string, query: string, signal:
   const search = query.replace(/(?:^|\s)branch:[^\s]+/gi, " ").trim();
   const params = new URLSearchParams({ repository, query: search });
   if (branchMatch?.[1]) params.set("branch", branchMatch[1]);
-  return get<{ references: ScionReference[] }>(
-    "/api/v1/connectors/scion/references?" + params,
-    { signal, cache: "no-store" },
-  );
+  return get<{ references: ScionReference[] }>("/api/v1/connectors/scion/references?" + params, {
+    signal,
+    cache: "no-store",
+  });
 }
 
 export function scionIssue(room: string, number: number, signal: AbortSignal) {

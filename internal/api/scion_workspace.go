@@ -312,6 +312,14 @@ func (h *Handler) scionPlanRoom(w http.ResponseWriter, r *http.Request) (apitype
 const maxScionCommentBytes = 64 << 10
 
 func (h *Handler) handleScionIssueComment(w http.ResponseWriter, r *http.Request) {
+	h.handleScionComment(w, r, false)
+}
+
+func (h *Handler) handleScionReviewComment(w http.ResponseWriter, r *http.Request) {
+	h.handleScionComment(w, r, true)
+}
+
+func (h *Handler) handleScionComment(w http.ResponseWriter, r *http.Request, review bool) {
 	room, ok := h.scionRoomForUser(w, r)
 	if !ok {
 		return
@@ -322,7 +330,7 @@ func (h *Handler) handleScionIssueComment(w http.ResponseWriter, r *http.Request
 	}
 	number, err := strconv.Atoi(pathValue(r, "number"))
 	if err != nil || number <= 0 {
-		http.Error(w, "invalid issue number", http.StatusBadRequest)
+		http.Error(w, "invalid Scion number", http.StatusBadRequest)
 		return
 	}
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -337,7 +345,7 @@ func (h *Handler) handleScionIssueComment(w http.ResponseWriter, r *http.Request
 		MentionIDs []string `json:"mention_ids"`
 		ReplyTo    int64    `json:"reply_to_comment_id"`
 	}
-	if err != nil || json.Unmarshal(raw, &input) != nil {
+	if err != nil || json.Unmarshal(raw, &input) != nil || input.ReplyTo < 0 {
 		http.Error(w, "invalid comment", http.StatusBadRequest)
 		return
 	}
@@ -358,6 +366,16 @@ func (h *Handler) handleScionIssueComment(w http.ResponseWriter, r *http.Request
 		return
 	}
 	defer c.Close()
+	if review {
+		comment, err := scionPostReviewComment(ctx, c, number, body, input.ReplyTo)
+		if err != nil {
+			roomTaskError(w, err)
+			return
+		}
+		comment.NoticeFailed = h.sendScionReviewNotice(room, h.im.CurrentUserID(), number, comment, targets) != nil
+		writeJSON(w, http.StatusCreated, comment)
+		return
+	}
 	if input.ReplyTo != 0 {
 		issue, err := scionGet(ctx, c, number)
 		if err != nil {
@@ -427,22 +445,52 @@ func (h *Handler) scionCommentTargets(room apitypes.Room, actor string, ids []st
 }
 
 func (h *Handler) sendScionCommentNotice(room apitypes.Room, actor string, number int, comment scionComment, targets []im.User) error {
-	if len(targets) == 0 {
-		return nil
-	}
+	return h.recordScionComment(room, actor, number, comment, targets, false)
+}
+
+func (h *Handler) sendScionReviewNotice(room apitypes.Room, actor string, number int, comment scionComment, targets []im.User) error {
+	return h.recordScionComment(room, actor, number, comment, targets, true)
+}
+
+func (h *Handler) recordScionComment(room apitypes.Room, actor string, number int, comment scionComment, targets []im.User, review bool) error {
 	ids := make([]string, 0, len(targets))
 	for _, target := range targets {
 		ids = append(ids, target.ID)
 	}
 	slices.Sort(ids)
-	metadata := map[string]any{im.ScionIssueNoticeKey: strconv.Itoa(number)}
+	key, noticeKey, eventKey := im.ScionIssueMentionEventKey, im.ScionIssueNoticeKey, im.ScionIssueCommentEventKey
+	messageID := fmt.Sprintf("scion-comment-%d-%d-%s", number, comment.ID, actor)
+	if review {
+		key, noticeKey, eventKey = im.ScionReviewMentionEventKey, im.ScionReviewNoticeKey, im.ScionReviewCommentEventKey
+		messageID = fmt.Sprintf("scion-review-comment-%d-%d-%s", number, comment.ID, actor)
+	}
+	label := fmt.Sprintf("#%d", number)
+	commentID := strconv.FormatInt(comment.ID, 10)
+	// Group mentions belong to an Agent inbox, potentially under a task topic.
+	// Keep a single visible entry in the main chat, even for linked issues.
+	var eventErr error
+	if len(ids) == 0 || room.IsScion() {
+		_, eventErr = h.im.DeliverEvent(im.DeliverEventRequest{
+			RoomID: room.ID, SenderID: actor, Content: label,
+			MessageID: scionKey(room.ID, eventKey+"/"+commentID, number),
+			Event:     &im.EventPayload{Key: eventKey, ActorID: actor, Title: label, TargetIDs: ids},
+			Metadata:  map[string]any{im.ScionCommentIDKey: commentID},
+		})
+		if len(ids) == 0 {
+			return eventErr
+		}
+	}
+	metadata := map[string]any{noticeKey: strconv.Itoa(number), im.ScionCommentIDKey: commentID}
+	if review {
+		metadata["scion_review_comment_id"] = commentID
+	}
 	if comment.ReplyTo > 0 {
 		metadata["scion_reply_to_comment_id"] = strconv.FormatInt(comment.ReplyTo, 10)
 	}
 	message, err := h.im.DeliverEvent(im.DeliverEventRequest{
 		RoomID: room.ID, SenderID: actor, Content: comment.Body,
-		MessageID: fmt.Sprintf("scion-comment-%d-%d-%s", number, comment.ID, actor),
-		Event:     &im.EventPayload{Key: im.ScionIssueMentionEventKey, ActorID: actor, Title: fmt.Sprintf("#%d", number), TargetIDs: ids},
+		MessageID: messageID,
+		Event:     &im.EventPayload{Key: key, ActorID: actor, Title: label, TargetIDs: ids},
 		Metadata:  metadata,
 	})
 	if err != nil {
@@ -456,7 +504,7 @@ func (h *Handler) sendScionCommentNotice(room apitypes.Room, actor string, numbe
 			h.reconnectMissedParticipantAgents(sender.ID, missed)
 		}
 	}
-	return nil
+	return eventErr
 }
 
 func scionPostComment(ctx context.Context, c scionClient, number int, body string) (scionComment, error) {

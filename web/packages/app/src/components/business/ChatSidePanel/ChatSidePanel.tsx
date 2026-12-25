@@ -11,6 +11,8 @@ import {
   BookOpen,
   FileText,
   Folder,
+  FolderGit2,
+  GitPullRequest,
   Globe,
   LayoutGrid,
   ListTodo,
@@ -46,6 +48,7 @@ import type { IMConversation, LocaleCode, ThreadSelection, TranslateFn, UsersByI
 import type { CitationSelection } from "@/components/business/MessageContent";
 import { CHAT_SIDE_PANEL_WIDTH_STORAGE_KEY } from "@/shared/storage/keys";
 import { ScionFiles } from "./ScionFiles";
+import { ScionReviews } from "@/components/business/ConversationWorkspace/RoomTaskPanel";
 import { FilesTab } from "./FilesTab";
 import { BrowserTab } from "./BrowserTab";
 import { AgentBrowserTab } from "@/components/business/AgentBrowserTab";
@@ -79,7 +82,7 @@ export type ChatSidePanelProps = {
   onThreadClose?: () => void;
 };
 
-export type ChatToolKind = "files" | "browser" | "activity" | "tasks";
+export type ChatToolKind = "files" | "browser" | "activity" | "tasks" | "reviews";
 
 const DEFAULT_PANEL_WIDTH = 496;
 
@@ -113,7 +116,13 @@ export function ChatSidePanel({
   onThreadClose,
 }: ChatSidePanelProps) {
   const roomID = fileScope.roomID;
-  const kinds = toolKinds ?? ["files", "browser", "activity", ...(roomTasksPanel ? ["tasks" as const] : [])];
+  const kinds: readonly ChatToolKind[] = toolKinds ?? [
+    "files",
+    "browser",
+    "activity",
+    ...(roomTasksPanel ? ["tasks" as const] : []),
+    ...(conversation?.scion_repository ? ["reviews" as const] : []),
+  ];
   const panelRef = useRef<HTMLElement>(null);
   const [width, setWidth] = useState(readWidth);
   const [containerWidth, setContainerWidth] = useState(0);
@@ -121,24 +130,28 @@ export function ChatSidePanel({
   const [resizing, setResizing] = useState(false);
   const drag = useRef<{ pointerID: number; x: number; width: number } | null>(null);
   const { state: savedState, patch, openTab, closeTab, replaceTab } = controller;
-  const savedTasksTab = savedState.tabs.find((tab) => tab.kind === "tasks");
-  const withTasks =
-    savedTasksTab && !kinds.includes("tasks") ? closeChatSideTab(savedState, savedTasksTab.id) : savedState;
+  const availableState = savedState.tabs.reduce(
+    (current, tab) =>
+      (tab.kind === "tasks" || tab.kind === "reviews") && !kinds.includes(tab.kind)
+        ? closeChatSideTab(current, tab.id)
+        : current,
+    savedState,
+  );
   // Older rooms can store a drive path without a drive ID. Confirm access before restoring their previews.
   const verifySavedPath = Boolean(
     conversation?.configuration?.workspace_dir &&
     !conversation.configuration.drive_id &&
-    withTasks.tabs.some((tab) => tab.kind === "file" && tab.reference?.source === "workspace"),
+    availableState.tabs.some((tab) => tab.kind === "file" && tab.reference?.source === "workspace"),
   );
   const savedRoot = useWorkspaceDirectory(fileScope, fileScope.defaultAgentID, "", verifySavedPath);
   const state =
     fileScope.workspaceAccess?.allowed === false || (verifySavedPath && !savedRoot.data)
-      ? withTasks.tabs.reduce(
+      ? availableState.tabs.reduce(
           (current, tab) =>
             tab.kind === "file" && tab.reference?.source === "workspace" ? closeChatSideTab(current, tab.id) : current,
-          withTasks,
+          availableState,
         )
-      : withTasks;
+      : availableState;
   const [browserError, setBrowserError] = useState(false);
   const [closingBrowser, setClosingBrowser] = useState(false);
   const browsers = useRoomBrowsers(
@@ -373,50 +386,56 @@ export function ChatSidePanel({
       /* Width remains usable without storage. */
     }
   }
-  function newTab(kind: "files" | "activity" | "browser" | "tasks", previousID?: string) {
+  function newTab(kind: ChatToolKind, previousID?: string) {
     const tab: ChatSideTab =
       kind === "browser" ? { id: previousID ?? createUUID(), kind, url: "" } : { id: kind, kind };
     if (previousID) replaceTab(tab, previousID);
     else openTab(tab);
   }
   const iconFor = (tab: ChatSideTab) =>
-    tab.kind === "new"
-      ? LayoutGrid
-      : tab.kind === "files"
-        ? Folder
-        : tab.kind === "browser"
-          ? Globe
-          : tab.kind === "activity"
-            ? Activity
-            : tab.kind === "tasks"
-              ? ListTodo
-              : tab.kind === "thread"
-                ? MessageSquare
-                : tab.kind === "sources"
-                  ? BookOpen
-                  : documentPreviewKind({ name: tab.name, mediaType: tab.mediaType }) === "html"
-                    ? Globe
-                    : FileText;
-  const labelFor = (tab: ChatSideTab) =>
-    tab.id === SCION_PAGE_TAB_ID
-      ? "Scion"
+    tab.kind === "reviews"
+      ? GitPullRequest
       : tab.kind === "new"
-        ? t("chatSideNewTitle")
+        ? LayoutGrid
         : tab.kind === "files"
-          ? t(fileScope.scionRepository ? "scionFiles" : "chatFiles")
-          : tab.kind === "activity"
-            ? t("conversationActivityOpen")
-            : tab.kind === "tasks"
-              ? t(fileScope.scionRepository ? "scionTasks" : "roomTasksOpen")
-              : tab.kind === "thread"
-                ? t("threadPanelTitle")
-                : tab.kind === "sources"
-                  ? t("citationDrawerTitle")
-                  : tab.kind === "file"
-                    ? tab.name
-                    : tab.url
-                      ? new URL(tab.url).hostname
-                      : t("chatBrowser");
+          ? fileScope.scionRepository
+            ? FolderGit2
+            : Folder
+          : tab.kind === "browser"
+            ? Globe
+            : tab.kind === "activity"
+              ? Activity
+              : tab.kind === "tasks"
+                ? ListTodo
+                : tab.kind === "thread"
+                  ? MessageSquare
+                  : tab.kind === "sources"
+                    ? BookOpen
+                    : documentPreviewKind({ name: tab.name, mediaType: tab.mediaType }) === "html"
+                      ? Globe
+                      : FileText;
+  const labelFor = (tab: ChatSideTab) =>
+    tab.kind === "reviews"
+      ? t("scionReviews")
+      : tab.id === SCION_PAGE_TAB_ID
+        ? "Scion"
+        : tab.kind === "new"
+          ? t("chatSideNewTitle")
+          : tab.kind === "files"
+            ? t(fileScope.scionRepository ? "scionFiles" : "chatFiles")
+            : tab.kind === "activity"
+              ? t("conversationActivityOpen")
+              : tab.kind === "tasks"
+                ? t(fileScope.scionRepository ? "scionTasks" : "roomTasksOpen")
+                : tab.kind === "thread"
+                  ? t("threadPanelTitle")
+                  : tab.kind === "sources"
+                    ? t("citationDrawerTitle")
+                    : tab.kind === "file"
+                      ? tab.name
+                      : tab.url
+                        ? new URL(tab.url).hostname
+                        : t("chatBrowser");
   return (
     <aside
       ref={panelRef}
@@ -614,7 +633,9 @@ export function ChatSidePanel({
             </Button>
           </div>
         ) : null}
-        {!state.tabs.length ? <WelcomeTab t={t} onSelect={newTab} kinds={kinds} /> : null}
+        {!state.tabs.length ? (
+          <WelcomeTab t={t} onSelect={newTab} kinds={kinds} scion={!!fileScope.scionRepository} />
+        ) : null}
         {state.tabs.map((tab) => (
           <TabBody
             key={
@@ -626,7 +647,22 @@ export function ChatSidePanel({
             active={tab.id === state.activeID && visible}
           >
             {tab.kind === "new" ? (
-              <WelcomeTab t={t} onSelect={(kind) => newTab(kind, tab.id)} kinds={kinds} />
+              <WelcomeTab
+                t={t}
+                onSelect={(kind) => newTab(kind, tab.id)}
+                kinds={kinds}
+                scion={!!fileScope.scionRepository}
+              />
+            ) : tab.kind === "reviews" ? (
+              conversation?.scion_repository && (
+                <ScionReviews
+                  key={roomID}
+                  room={conversation}
+                  usersById={usersById}
+                  currentUserID={fileScope.userID}
+                  t={t}
+                />
+              )
             ) : tab.kind === "tasks" ? (
               roomTasksPanel
             ) : tab.kind === "files" && fileScope.scionRepository ? (
@@ -781,44 +817,40 @@ function WelcomeTab({
   t,
   onSelect,
   kinds,
+  scion,
 }: {
   t: TranslateFn;
-  onSelect: (kind: "files" | "browser" | "activity" | "tasks") => void;
+  onSelect: (kind: ChatToolKind) => void;
   kinds: readonly ChatToolKind[];
+  scion: boolean;
 }) {
+  const tools = {
+    files: {
+      Icon: scion ? FolderGit2 : FolderIcon,
+      label: scion ? "scionFiles" : "chatWorkspaceFiles",
+      hint: scion ? "scionFilesHint" : "chatFilesHint",
+    },
+    browser: { Icon: Globe, label: "chatBrowser", hint: "chatBrowserEmpty" },
+    activity: { Icon: Activity, label: "conversationActivityOpen", hint: "chatActivityHint" },
+    tasks: {
+      Icon: ListTodo,
+      label: scion ? "scionTasks" : "roomTasksOpen",
+      hint: scion ? "scionIssuesHint" : "roomTasksPanelHint",
+    },
+    reviews: { Icon: GitPullRequest, label: "scionReviews", hint: "scionReviewsHint" },
+  };
   return (
     <div className={chatSidePanelStyles["chat-side-welcome"]} data-chat-tool-picker>
       {kinds.map((kind) => {
-        const Icon =
-          kind === "files" ? FolderIcon : kind === "browser" ? Globe : kind === "tasks" ? ListTodo : Activity;
+        const { Icon, label, hint } = tools[kind];
         return (
           <button key={kind} data-tool-kind={kind} type="button" onClick={() => onSelect(kind)}>
             <span className={chatSidePanelStyles["chat-side-welcome-icon"]}>
               <Icon size={18} />
             </span>
             <span className={chatSidePanelStyles["chat-side-welcome-content"]}>
-              <strong>
-                {t(
-                  kind === "files"
-                    ? "chatWorkspaceFiles"
-                    : kind === "browser"
-                      ? "chatBrowser"
-                      : kind === "tasks"
-                        ? "roomTasksOpen"
-                        : "conversationActivityOpen",
-                )}
-              </strong>
-              <small>
-                {t(
-                  kind === "files"
-                    ? "chatFilesHint"
-                    : kind === "browser"
-                      ? "chatBrowserEmpty"
-                      : kind === "tasks"
-                        ? "roomTasksPanelHint"
-                        : "chatActivityHint",
-                )}
-              </small>
+              <strong>{t(label)}</strong>
+              <small>{t(hint)}</small>
             </span>
           </button>
         );

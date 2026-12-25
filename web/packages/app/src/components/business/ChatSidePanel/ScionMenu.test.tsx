@@ -40,6 +40,7 @@ it("keeps native files and issues in the toolbar and opens the remaining Scion p
   for (const [key, id] of [
     ["scionFiles", "files"],
     ["scionTasks", "tasks"],
+    ["scionReviews", "reviews"],
   ] as const) {
     const action = screen.getByRole("button", { name: t(key) });
     await user.click(action);
@@ -93,5 +94,6 @@ it("replaces an old Scion embed in the web app with an external link", () => {
 it("keeps normal room shortcuts", () => {
   render(<Toolbar />);
   expect(screen.queryByRole("button", { name: t("scionWorkspaceMenu") })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: t("scionReviews") })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: t("chatFiles") })).toBeVisible();
 });

@@ -27,6 +27,13 @@ const reference = {
 };
 
 describe("chat sidebar state", () => {
+  it("restores Scion reviews alongside issues and files", () => {
+    let state = openChatSideTab(initialChatSideState(), { id: "tasks", kind: "tasks" });
+    state = openChatSideTab(state, { id: "files", kind: "files" });
+    state = openChatSideTab(state, { id: "reviews", kind: "reviews" });
+    expect(restoreChatSideState(serializeChatSideState(state))).toEqual(state);
+  });
+
   it("restores member management while retaining the previous tool selection", () => {
     const state = openChatSideTab(initialChatSideState(), { id: "tasks", kind: "tasks" });
     state.activePanel = "members";

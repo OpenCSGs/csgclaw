@@ -28,6 +28,8 @@ export function ScionPagination({
   onPage,
   onSize,
   t,
+  showSinglePage = false,
+  label = t("scionIssuePagination"),
 }: {
   page: number;
   pageSize: number;
@@ -35,10 +37,12 @@ export function ScionPagination({
   onPage: (page: number) => void;
   onSize: (size: number) => void;
   t: TranslateFn;
+  showSinglePage?: boolean;
+  label?: string;
 }) {
   const [open, setOpen] = useState(false);
   const count = Math.ceil(total / pageSize);
-  if (total <= scionPageSizes[0]) return null;
+  if (!total || (!showSinglePage && total <= scionPageSizes[0])) return null;
   const previous = t("activityPreviousPage");
   const next = t("activityNextPage");
   const range = t("scionPageRange", { start: (page - 1) * pageSize + 1, end: Math.min(page * pageSize, total), total });
@@ -48,7 +52,7 @@ export function ScionPagination({
         {range}
       </span>
       {count > 1 && (
-        <nav className={styles.pageNumbers} aria-label={t("scionIssuePagination")}>
+        <nav className={styles.pageNumbers} aria-label={label}>
           <Tooltip content={previous}>
             <IconButton
               size="sm"

@@ -1,0 +1,54 @@
+.content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  font: var(--text-sm-normal);
+  overflow-wrap: anywhere;
+}
+
+.branches {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  font: var(--text-sm-medium);
+}
+
+.branches > svg {
+  flex-shrink: 0;
+}
+
+.description {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+}
+
+.location {
+  padding: var(--space-1) 0;
+  font: var(--text-xs-normal);
+  color: var(--muted);
+}
+
+.filesModal[data-scroll-body] {
+  width: min(96rem, calc(100vw - var(--space-6)));
+  height: calc(100dvh - var(--app-overlay-top-inset, 0px) - var(--space-8));
+  max-height: none;
+}
+
+.content[data-files="true"] {
+  height: 100%;
+  min-height: 22rem;
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+}
+
+@container (max-width: 680px) {
+  .content[data-files="true"] {
+    gap: var(--space-2);
+  }
+
+  .content[data-files="true"] .branches {
+    font: var(--text-xs-normal);
+  }
+}

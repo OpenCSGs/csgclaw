@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -1189,13 +1190,20 @@ func TestScionCoordinatorPatchAndIssueMention(t *testing.T) {
 	call("POST", suffix, `{"body":"Invalid target","mention_ids":["outsider"]}`, "", 400)
 	call("POST", suffix, `{"body":"Plain issue activity"}`, "", 201)
 	afterPlain, _ := svc.Room(room.ID)
-	if len(afterPlain.Messages) != len(room.Messages)+1 {
-		t.Fatal("a plain issue comment should only appear in Scion")
+	plain := afterPlain.Messages[len(afterPlain.Messages)-1]
+	if len(afterPlain.Messages) != len(room.Messages)+2 || plain.Event == nil || plain.Event.Key != im.ScionIssueCommentEventKey ||
+		plain.Metadata[im.ScionCommentIDKey] != "1" || plain.Event.Title != "#7" || len(plain.Mentions) != 0 || plain.RoomSequence != 0 {
+		t.Fatalf("expected one passive issue comment event: %+v", plain)
 	}
 	call("POST", suffix, `{"body":"Wrong quote","reply_to_comment_id":99}`, "", 400)
 	call("POST", suffix, `{"body":"@qa please review the fixture","mention_ids":["qa","qa"],"reply_to_comment_id":1}`, "", 201)
 	stored, _ := svc.Room(room.ID)
 	notice := stored.Messages[len(stored.Messages)-1]
+	visible := stored.Messages[len(stored.Messages)-2]
+	if visible.Event == nil || visible.Event.Key != im.ScionIssueCommentEventKey || visible.Metadata[im.ScionCommentIDKey] != "2" ||
+		!im.IsAutonomousCoordinationNotice(notice) || notice.Metadata[im.ScionCommentIDKey] != "2" {
+		t.Fatalf("missing public comment or private notice: %+v %+v", visible, notice)
+	}
 	if len(repo.issues[7].Comments) != 2 || im.ScionIssueNoticeNumber(notice) != 7 || len(notice.Mentions) != 1 ||
 		notice.Kind != im.MessageKindEvent || notice.Event == nil || notice.Event.Key != im.ScionIssueMentionEventKey {
 		t.Fatalf("missing issue notice: %+v", notice)
@@ -1279,6 +1287,16 @@ func TestScionCoordinatorPatchAndIssueMention(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("automatic answer appeared %d times on issue 7", count)
+	}
+	afterAnswer, _ := svc.Room(room.ID)
+	events := 0
+	for _, event := range afterAnswer.Messages {
+		if im.IsScionCommentEvent(event) && event.Metadata[im.ScionCommentIDKey] == strconv.FormatInt(last[len(last)-1].ID, 10) {
+			events++
+		}
+	}
+	if events != 1 {
+		t.Fatalf("automatic answer appeared %d times in the room", events)
 	}
 	file, err := svc.DeliverMessage(im.DeliverMessageRequest{RoomID: room.ID, SenderID: "review", ReplySourceID: agentNotice.ID, Attachments: []im.MessageAttachmentUpload{{Name: "measurements.csv", Data: []byte("site,temp")}}})
 	if err != nil || !im.IsAgentActivityMessage(file) {

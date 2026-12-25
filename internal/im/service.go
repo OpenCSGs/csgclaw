@@ -197,6 +197,7 @@ var (
 
 type Service struct {
 	scionIssueReply      ScionIssueReplyWriter
+	scionReviewReply     ScionReviewReplyWriter
 	autonomousTaskThread func(roomID, sourceID string) string
 	agentState           func(User) string
 	legacyNotifier       func(User) bool
@@ -3091,10 +3092,21 @@ func (s *Service) DeliverEvent(req DeliverEventRequest) (Message, error) {
 		return Message{}, ErrRoomNotFound
 	}
 	mentions := s.extractMentions(content)
-	if req.Event != nil && req.Event.Key == ScionIssueMentionEventKey {
+	if IsScionCommentEvent(Message{Event: req.Event}) {
+		if room.ScionRepository == "" || room.Archived || !containsUserIDInRoom(*room, senderID) {
+			return Message{}, fmt.Errorf("invalid Scion comment event")
+		}
+		mentions = nil
+	}
+	if isScionMentionEvent(req.Event) {
+		notice := Message{Event: req.Event, Metadata: req.Metadata}
+		valid := req.Event.Key == ScionIssueMentionEventKey && ScionIssueNoticeNumber(notice) > 0
+		if req.Event.Key == ScionReviewMentionEventKey {
+			valid = ScionReviewNoticeNumber(notice) > 0 && (room.IsDirect || room.IsScion())
+		}
 		if room.ScionRepository == "" || room.Archived || !containsUserIDInRoom(*room, senderID) ||
-			len(req.Event.TargetIDs) == 0 || ScionIssueNoticeNumber(Message{Metadata: req.Metadata}) <= 0 {
-			return Message{}, fmt.Errorf("invalid Scion issue mention event")
+			len(req.Event.TargetIDs) == 0 || !valid {
+			return Message{}, fmt.Errorf("invalid Scion mention event")
 		}
 		for _, id := range req.Event.TargetIDs {
 			if id == senderID || !s.isScionAgentMemberLocked(room.Members, id) {
@@ -3136,9 +3148,9 @@ func (s *Service) DeliverEvent(req DeliverEventRequest) (Message, error) {
 				return Message{}, fmt.Errorf("message id %q already exists for another sender", message.ID)
 			}
 			existing := room.Messages[idx]
-			if message.Event != nil && message.Event.Key == ScionIssueMentionEventKey {
+			if isScionMentionEvent(message.Event) {
 				if !equalDeliveredEventMessage(existing, message) {
-					return Message{}, fmt.Errorf("issue mention event already exists with different content or targets")
+					return Message{}, fmt.Errorf("Scion mention event already exists with different content or targets")
 				}
 				return s.presentMessageLocked(*room, existing, ""), nil
 			}
@@ -4059,7 +4071,7 @@ func (s *Service) presentMessagesLocked(room Room, includeThreadReplies bool, lo
 func (s *Service) presentMessageBodyLocked(message Message, locale string) Message {
 	cloned := cloneMessage(message)
 	if cloned.Kind == MessageKindEvent && cloned.Event != nil {
-		if cloned.Event.Key == ScionIssueMentionEventKey {
+		if isScionMentionEvent(cloned.Event) {
 			cloned.Content = s.scionHandoffText(cloned)
 		} else if localized := s.localizeEventMessageLocked(locale, cloned); localized != "" {
 			cloned.Content = localized

@@ -712,6 +712,9 @@ func textForParticipantEvent(message Message, participantID string) string {
 	if message.Event != nil && message.Event.Key == ScionIssueMentionEventKey {
 		return fmt.Sprintf("Scion issue %s\n\n%s", message.Event.Title, content)
 	}
+	if ScionReviewNoticeNumber(message) > 0 {
+		return fmt.Sprintf("Scion review %s\n\n%s", message.Event.Title, content)
+	}
 	userID := userIDForParticipantID(participantID)
 	if content == "" || userID == "" || HasMentionTagForUser(content, userID) {
 		return content
@@ -895,7 +898,7 @@ func onDemandHumanMessage(room Room, sender User, message Message) bool {
 }
 
 func shouldNotifyParticipant(room Room, sender User, message Message, participantID string) bool {
-	if IsAgentActivityMessage(message) || MessageCompaction(message) != nil {
+	if IsScionCommentEvent(message) || IsAgentActivityMessage(message) || MessageCompaction(message) != nil {
 		return false
 	}
 	userID := userIDForParticipantID(participantID)

@@ -60,6 +60,7 @@ import {
   appendReplyToThreadView,
   removeAttachmentFromThreadView,
   buildUsersById,
+  withAgentDisplayNames,
   applyThreadToData,
   conversationThreadViews,
   isDirectConversation,
@@ -752,17 +753,10 @@ export function useConversationController({
     };
   }, []);
 
-  const managerDisplayName = agents.find((agent) => agent.id === CANONICAL_MANAGER_AGENT_ID)?.display_name;
   const displayUsers = useMemo(() => {
     const users = withCloudAgentAvatars(data?.users, rooms, cloudAvatarMetadata ?? cloudCatalog);
-    return managerDisplayName
-      ? users.map((user) =>
-          localIdentitiesMatch(user.id, CANONICAL_MANAGER_AGENT_ID)
-            ? { ...user, display_name: managerDisplayName }
-            : user,
-        )
-      : users;
-  }, [data?.users, rooms, cloudAvatarMetadata, cloudCatalog, managerDisplayName]);
+    return withAgentDisplayNames(users, agents);
+  }, [data?.users, rooms, cloudAvatarMetadata, cloudCatalog, agents]);
   const usersById = useMemo(() => buildUsersById(displayUsers), [displayUsers]);
 
   useEffect(() => {
@@ -1585,10 +1579,12 @@ export function useConversationController({
     }
   }
 
-  async function validateScionReferencesForSend(segments: readonly ComposerSegment[], roomID: string): Promise<boolean> {
+  async function validateScionReferencesForSend(
+    segments: readonly ComposerSegment[],
+    roomID: string,
+  ): Promise<boolean> {
     const references = segments.filter(
-      (segment): segment is Extract<ComposerSegment, { type: "scion-reference" }> =>
-        segment.type === "scion-reference",
+      (segment): segment is Extract<ComposerSegment, { type: "scion-reference" }> => segment.type === "scion-reference",
     );
     const checks = new Map<string, Promise<ScionReference[]>>();
     for (const reference of references) {
@@ -2413,15 +2409,18 @@ export function useConversationController({
     if (!editor || !repository || !reference) return;
     if (reference.repository !== repository) return;
     const state = getComposerScionReferenceState(editor);
-    if (!replaceScionReferenceQueryWithToken(editor, state, {
-      type: "scion-reference",
-      repository: reference.repository,
-      objectType: reference.object_type,
-      objectID: reference.object_id,
-      ...(reference.revision ? { revision: reference.revision } : {}),
-      label: reference.label,
-      url: reference.url,
-    })) return;
+    if (
+      !replaceScionReferenceQueryWithToken(editor, state, {
+        type: "scion-reference",
+        repository: reference.repository,
+        objectType: reference.object_type,
+        objectID: reference.object_id,
+        ...(reference.revision ? { revision: reference.revision } : {}),
+        label: reference.label,
+        url: reference.url,
+      })
+    )
+      return;
     setComposerScionReferenceState(null);
     syncComposerFromEditor();
   }

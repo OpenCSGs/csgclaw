@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDownWideNarrow, CircleCheck, CircleDot, List, Layers } from "lucide-react";
 import { roomFlow, scionEpics, searchScionIssues, type ScionGraphEdge, type ScionIssue } from "@/api/scionRooms";
@@ -6,8 +6,14 @@ import { Button, SegmentedControl, Select } from "@/components/ui";
 import { ScionFlowGraph } from "@/components/business/ScionFlowGraph";
 import type { IMConversation, IMUser, TranslateFn } from "@/models/conversations";
 import { issueDependencies, issueOwners, issueStates, lane, stateLabel } from "@/models/scionIssues";
-import { compareIssues, issueSorts, matchesIssueFilters, type IssueFilters } from "@/models/scionIssueFilters";
-import { ScionIssueFilters } from "./ScionIssueFilters";
+import {
+  compareIssues,
+  issueFilterOptions,
+  issueSorts,
+  matchesIssueFilters,
+  type IssueFilters,
+} from "@/models/scionIssueFilters";
+import { ScionListFilters } from "./ScionListFilters";
 import { ScionIssueDetail } from "./ScionIssueDetail";
 import { ScionIssueList } from "./ScionIssueList";
 import styles from "./ScionPlan.module.css";
@@ -50,6 +56,7 @@ export function ScionIssueBrowser({
 }) {
   const [search, setSearch] = useState("");
   const [criteria, setCriteria] = useState<IssueFilters>({});
+  const fields = useMemo(() => issueFilterOptions(nodes, t), [nodes, t]);
   const [sort, setSort] = useState<keyof typeof issueSorts>("newest");
   const [view, setView] = useState("list");
   const [group, setGroup] = useState<keyof typeof groupLabels>("state");
@@ -173,8 +180,15 @@ export function ScionIssueBrowser({
   return (
     <>
       <div className={styles.issueToolbar}>
-        <ScionIssueFilters
-          nodes={nodes}
+        <ScionListFilters
+          fields={fields}
+          title={t("scionIssueFilters")}
+          placeholder={t("scionIssueSearch")}
+          toggle={{
+            label: t("scionHandoffsOnly"),
+            checked: !!criteria.handoffs,
+            onChange: (handoffs) => setCriteria({ ...criteria, handoffs }),
+          }}
           filters={criteria}
           onChange={setCriteria}
           search={search}

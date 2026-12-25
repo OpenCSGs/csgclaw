@@ -26,6 +26,7 @@ import type { WorkspaceTeam } from "@/models/tasks";
 import type { MessageAttachment } from "@/models/attachments";
 import { AgentActivityMsgTypes, CSGCLAW_AGENT_ACTIVITY_TYPE } from "@/shared/constants/messages";
 import { createTranslator } from "@/shared/i18n";
+import { CANONICAL_MANAGER_AGENT_ID } from "@/shared/constants/agents";
 
 export type LocaleCode = "zh" | "en" | string;
 export type TranslateFn = (key: string, params?: Record<string, string | number>) => string;
@@ -297,6 +298,37 @@ export type ThreadView = {
 };
 
 export type UsersById = Map<string, IMUser>;
+
+export function withAgentDisplayNames(users: IMUser[], agents: readonly AgentLike[]): IMUser[] {
+  const managerName = agents.find((agent) => agent.id === CANONICAL_MANAGER_AGENT_ID)?.display_name;
+  const names = new Map<string, string>();
+  for (const agent of agents) {
+    if (agent.archived_at) continue;
+    for (const participant of agent.participants ?? []) {
+      if (
+        participant.channel !== "csgclaw" ||
+        participant.type !== "agent" ||
+        participant.lifecycle_status === "deleted"
+      )
+        continue;
+      const userID = participant.user_id || participant.channel_user_ref;
+      const name = participant.name?.trim() || agent.name?.trim();
+      if (!userID || !name) continue;
+      // A shared chat identity cannot safely inherit either worker's name.
+      names.set(userID, names.has(userID) ? "" : name);
+    }
+  }
+  return users.map((user) => {
+    if (managerName && localIdentitiesMatch(user.id, CANONICAL_MANAGER_AGENT_ID)) {
+      return { ...user, display_name: managerName };
+    }
+    if (user.role !== "worker" || user.agent_state || user.display_name) return user;
+    const fallback = user.id.replace(/^user-/, "");
+    if (user.name && user.name !== fallback && user.name !== user.id) return user;
+    const name = names.get(user.id);
+    return name && name !== user.name ? { ...user, display_name: name } : user;
+  });
+}
 
 export function buildUsersById(users: readonly IMUser[] | null | undefined): UsersById {
   const result: UsersById = new Map();
@@ -656,6 +688,22 @@ const localizedRoomEventKeys = new Set([
   "agent_deleted",
 ]);
 
+export function scionCommentEvent(message: IMMessage) {
+  const key = message.event?.key;
+  const review = key === "scion_review_commented" || key === "scion_review_mentioned";
+  if (!review && key !== "scion_issue_commented" && key !== "scion_issue_mentioned") return undefined;
+  // Older issue mentions only stored the new comment ID in their message ID.
+  const legacyIssue = key === "scion_issue_mentioned" ? message.id?.match(/^scion-comment-(\d+)-(\d+)-.+$/) : undefined;
+  const legacyID = review
+    ? message.metadata?.scion_review_comment_id
+    : legacyIssue && message.event?.title === "#" + legacyIssue[1]
+      ? legacyIssue[2]
+      : undefined;
+  const id = message.metadata?.scion_comment_id ?? legacyID;
+  const commentID = typeof id === "string" && /^[1-9]\d*$/.test(id) ? Number(id) : undefined;
+  return { review, commentID: Number.isSafeInteger(commentID) ? commentID : undefined };
+}
+
 export function formatEventMessage(
   message: IMMessage | null | undefined,
   usersById: UsersById,
@@ -697,13 +745,16 @@ export function formatEventMessage(
       return t("scionEventStage", { actor, issue, stage: t(stages[action as keyof typeof stages]) });
     return message.content || "";
   }
-  if (event?.key === "scion_issue_mentioned") {
+  const comment = scionCommentEvent(message);
+  if (comment && event) {
     const chinese = isChineseLocale(locale);
-    return createTranslator(chinese ? "zh" : "en")("scionIssueMentionEvent", {
-      actor: userDisplayName(event.actor_id || message.sender_id, usersById),
-      issue: event.title || "",
-      targets: (event.target_ids || []).map((id) => userDisplayName(id, usersById)).join(chinese ? "、" : ", "),
-    });
+    const t = createTranslator(chinese ? "zh" : "en");
+    const actor = userDisplayName(event.actor_id || message.sender_id, usersById);
+    const issue = event.title || "";
+    const targets = (event.target_ids || []).map((id) => userDisplayName(id, usersById)).join(chinese ? "、" : ", ");
+    if (targets)
+      return t(comment.review ? "scionReviewMentionEvent" : "scionIssueMentionEvent", { actor, issue, targets });
+    return t(comment.review ? "scionReviewCommentEvent" : "scionIssueCommentEvent", { actor, issue });
   }
   if (event?.key && localizedRoomEventKeys.has(event.key)) {
     const actor = userDisplayName(event.actor_id || message.sender_id, usersById);

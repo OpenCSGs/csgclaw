@@ -137,9 +137,20 @@ func (s *Service) ApproveFlowStage(id, stage string) (bool, error) {
 }
 
 const (
-	ScionIssueNoticeKey       = "scion_issue_notice"
-	ScionIssueMentionEventKey = "scion_issue_mentioned"
+	ScionIssueNoticeKey        = "scion_issue_notice"
+	ScionCommentIDKey          = "scion_comment_id"
+	ScionIssueCommentEventKey  = "scion_issue_commented"
+	ScionReviewCommentEventKey = "scion_review_commented"
+	ScionIssueMentionEventKey  = "scion_issue_mentioned"
+	ScionReviewNoticeKey       = "scion_review_notice"
+	ScionReviewMentionEventKey = "scion_review_mentioned"
 )
+
+// A transcript entry is passive, including when it describes an @ mention.
+// The addressed notification uses the separate inbox event keys.
+func IsScionCommentEvent(message Message) bool {
+	return message.Event != nil && (message.Event.Key == ScionIssueCommentEventKey || message.Event.Key == ScionReviewCommentEventKey)
+}
 
 func ScionIssueNoticeNumber(message Message) int {
 	raw, _ := message.Metadata[ScionIssueNoticeKey].(string)
@@ -147,8 +158,30 @@ func ScionIssueNoticeNumber(message Message) int {
 	return number
 }
 
+func ScionReviewNoticeNumber(message Message) int {
+	if message.Event == nil || message.Event.Key != ScionReviewMentionEventKey {
+		return 0
+	}
+	raw, _ := message.Metadata[ScionReviewNoticeKey].(string)
+	number, _ := strconv.Atoi(raw)
+	return number
+}
+
+func ScionReviewThreadID(message Message) int64 {
+	raw, _ := message.Metadata["scion_reply_to_comment_id"].(string)
+	if raw == "" {
+		raw, _ = message.Metadata["scion_review_comment_id"].(string)
+	}
+	id, _ := strconv.ParseInt(raw, 10, 64)
+	return id
+}
+
+func isScionMentionEvent(event *EventPayload) bool {
+	return event != nil && (event.Key == ScionIssueMentionEventKey || event.Key == ScionReviewMentionEventKey)
+}
+
 func IsScionCommentNotice(message Message) bool {
-	return ScionIssueNoticeNumber(message) > 0
+	return ScionIssueNoticeNumber(message) > 0 || ScionReviewNoticeNumber(message) > 0
 }
 
 var scionHandoffMentionPrefix = regexp.MustCompile(`^(?:<at\s+user_id="([^"]+)">[^<]*</at>|@([\pL\pM\pN._-]+))([ \t]+|\r?\n|$)`)
