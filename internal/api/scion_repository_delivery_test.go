@@ -250,9 +250,9 @@ func TestScionRepositoryResumeAndCommentIdentity(t *testing.T) {
 		return x
 	}
 	rev := remote.branches["work"]
-	remote.branches["task/csgclaw-review"] = rev
+	remote.branches["feature"] = rev
 	must("dev", "claim", scionWorkInput{Target: "work"})
-	delivery := must("dev", "deliver", scionWorkInput{Branch: "task/csgclaw-review", Revision: rev})
+	delivery := must("dev", "deliver", scionWorkInput{Branch: "feature", Revision: rev})
 	if b, _ := json.Marshal(delivery); strings.Contains(string(b), "private-submission") || strings.Contains(string(b), "fencing_token") {
 		t.Fatal("private handle exposed")
 	}
@@ -280,9 +280,28 @@ func TestScionRepositoryResumeAndCommentIdentity(t *testing.T) {
 	if _, err := do("qa", "resume", scionWorkInput{}); err == nil {
 		t.Fatal("another worker resumed a submission")
 	}
-	must("dev", "resume", scionWorkInput{})
+	advancedReviewHead := strings.Repeat("b", 66)
+	remote.branches["feature"] = advancedReviewHead
+	remote.review.Head = advancedReviewHead
+	remote.review.Revisions = []scionReviewRevision{{Revision: 1, Head: rev}, {Revision: 2, Head: advancedReviewHead}}
+	resumed := must("dev", "resume", scionWorkInput{}).(scionIssue)
+	if resumed.SourceBranch != "feature" || resumed.SourceRevision != advancedReviewHead {
+		t.Fatalf("resume did not use the verified live review head: %+v", resumed)
+	}
+	remote.branches["other"] = advancedReviewHead
+	if _, err := do("dev", "deliver", scionWorkInput{Branch: "other", Revision: advancedReviewHead}); err == nil {
+		t.Fatal("accepted a different branch for the resumed review")
+	}
+	if remote.issues[18].Progress[len(remote.issues[18].Progress)-1].Commit != rev {
+		t.Fatal("rejected branch changed the checkpoint")
+	}
+	remote.failSubmit = true
+	if _, err := do("dev", "deliver", scionWorkInput{Path: "deliveries/blog-spec.md", Content: "Updated acceptance criteria"}); err == nil || remote.commits != 1 {
+		t.Fatalf("expected one publication and failed submit: err=%v commits=%d", err, remote.commits)
+	}
+	remote.failSubmit = false
 	revised := must("dev", "deliver", scionWorkInput{Path: "deliveries/blog-spec.md", Content: "Updated acceptance criteria"}).(scionIssue)
-	if remote.reviews != 1 || remote.review.Target != "work" || remote.review.SourceBranch != "task/csgclaw-review" || remote.review.Head != revised.WorkspaceCommit {
+	if remote.reviews != 1 || remote.review.Target != "work" || remote.review.SourceBranch != "feature" || remote.review.Head != revised.WorkspaceCommit || remote.commits != 1 {
 		t.Fatal("resubmission did not reuse the single review on its selected target")
 	}
 	if _, err := do("manager", "comment", scionWorkInput{Body: "Accepted", CommentKind: "accepted", Revision: rev}); err == nil {
@@ -291,6 +310,45 @@ func TestScionRepositoryResumeAndCommentIdentity(t *testing.T) {
 	must("manager", "comment", scionWorkInput{Body: "One more change", CommentKind: "changes_requested", Revision: remote.review.Head})
 	if len(remote.issues[18].Comments) != 5 {
 		t.Fatal("lost verdict on new revision")
+	}
+	must("dev", "resume", scionWorkInput{})
+	must("dev", "release", scionWorkInput{})
+	reclaimed := must("dev", "claim", scionWorkInput{}).(scionIssue)
+	if reclaimed.TargetBranch != "work" || remote.reviews != 1 {
+		t.Fatalf("release and reclaim lost the live review target: %+v reviews=%d", reclaimed, remote.reviews)
+	}
+	reclaimedDelivery := must("dev", "deliver", scionWorkInput{Path: "deliveries/blog-spec.md", Content: "Final follow-up after reclaim"}).(scionIssue)
+	if remote.reviews != 1 || remote.review.Head != reclaimedDelivery.WorkspaceCommit || remote.review.Target != "work" {
+		t.Fatalf("reclaim created a second review instead of reusing the live one: issue=%+v review=%+v count=%d", reclaimedDelivery, remote.review, remote.reviews)
+	}
+}
+
+func TestScionResumeRejectsStaleTargetBeforeClaim(t *testing.T) {
+	h, room, remote := repositoryTestRoom(t)
+	remote.issues[18] = scionIssue{Number: 18, State: "open", Lane: "ready", Title: "Blog"}
+	base := remote.branches["work"]
+	remote.branches["feature"] = base
+	do := func(actor, op string, in scionWorkInput) (any, error) {
+		in.Number, in.Operation = 18, op
+		return h.scionConversation(t.Context(), room.ID, actor, in, false)
+	}
+	for _, step := range []struct {
+		actor, op string
+		input     scionWorkInput
+	}{{"dev", "claim", scionWorkInput{Target: "work"}}, {"dev", "deliver", scionWorkInput{Branch: "feature", Revision: base}}, {"manager", "comment", scionWorkInput{Body: "Please revise", CommentKind: "changes_requested", Revision: base}}} {
+		if _, err := do(step.actor, step.op, step.input); err != nil {
+			t.Fatal(step.op, err)
+		}
+	}
+	remote.branches["work"] = strings.Repeat("d", 66)
+	remote.mergeBase = base
+	claims := remote.claims
+	if _, err := do("dev", "resume", scionWorkInput{}); err == nil || !strings.Contains(err.Error(), "does not include the latest target revision") {
+		t.Fatalf("resumed from a source that omits the current target: %v", err)
+	}
+	issue := remote.issues[18]
+	if issue.Claim != nil || issue.Submission == nil || remote.claims != claims {
+		t.Fatalf("stale resume consumed the submission handle: issue=%+v claims=%d/%d", issue, remote.claims, claims)
 	}
 }
 

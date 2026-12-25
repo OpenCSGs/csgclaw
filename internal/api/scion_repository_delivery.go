@@ -192,8 +192,24 @@ func submitRepositoryReview(ctx context.Context, c scionClient, repo string, iss
 		review, err = createRepositoryReview(ctx, c, repo, issue, refs, held.target, scionProgress{Branch: held.branch, Commit: commit}, &held.lease, true)
 	} else {
 		err = c.Call(ctx, "review_get", map[string]any{"number": held.review}, &review)
-		if err == nil && (review.Number != held.review || review.Head != commit || review.Target != held.target || review.SourceBranch != "" && review.SourceBranch != held.branch || refs.tip(held.branch) != commit) {
+		if err == nil && (review.Number != held.review || review.Target != held.target || review.SourceBranch != held.branch || refs.tip(held.branch) != commit) {
 			return response.Submission, errors.New("the pending review or branch changed. Inspect it before retrying")
+		}
+		if err == nil && review.Head != commit {
+			if review.Head != held.base || review.State != "open" {
+				return response.Submission, errors.New("the pending review head changed since resume. Inspect it before retrying")
+			}
+			args := map[string]any{
+				"number": held.review, "head": commit, "expected_head": review.Head,
+				"request_id":  scionKey(repo, "review-push/"+commit, issue.Number),
+				"issue_guard": map[string]any{"issue_number": issue.Number, "run_id": held.lease.Run, "fencing_token": held.lease.Fence},
+			}
+			if err = c.Call(ctx, "review_push", args, nil); err == nil {
+				err = c.Call(ctx, "review_get", map[string]any{"number": held.review}, &review)
+			}
+			if err == nil && (review.Number != held.review || review.Head != commit || review.Target != held.target || review.SourceBranch != held.branch) {
+				err = errors.New("Scion did not confirm the resumed review head")
+			}
 		}
 	}
 	if err != nil {

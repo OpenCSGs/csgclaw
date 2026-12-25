@@ -179,7 +179,13 @@ func (s *Service) updateScionLink(roomID string, number int, source string, revi
 		link.ThreadRootID = scionWorkTopic(room, source)
 	}
 	if receipt != nil {
-		link.Receipt, link.Review, link.LandedHead = receipt.Receipt, review, receipt.LandedHead
+		link.Receipt, link.LandedHead = receipt.Receipt, receipt.LandedHead
+		// A claim can clear its delivery receipt while a previously submitted
+		// review remains live. Keep that review identity so release and reclaim
+		// still resolve to the same target and review.
+		if review > 0 || receipt.Receipt != "" {
+			link.Review = review
+		}
 		if receipt.TargetBranch != "" {
 			link.TargetBranch = receipt.TargetBranch
 		}

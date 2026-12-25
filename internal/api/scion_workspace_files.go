@@ -201,8 +201,11 @@ func (h *Handler) publishScionWorkspaceFiles(ctx context.Context, c scionClient,
 			return fmt.Errorf("target branch %q changed since claim. Inspect its latest full revision, reconcile changes and retest before delivering workspace_files", held.target)
 		}
 		if held.review > 0 {
-			if held.base == "" || in.Revision != held.base || refs.tip(branch) != held.base {
+			if held.base == "" || in.Revision != held.base {
 				return fmt.Errorf("resumed review branch %q moved. Use its full source_revision returned by claim", branch)
+			}
+			if err := verifyResumedScionBranch(refs, branch, held.target, held.base, lease.commit); err != nil {
+				return err
 			}
 		} else if in.Revision != held.targetRevision {
 			return fmt.Errorf("workspace_files base does not match target_revision %s returned by claim", held.targetRevision)
@@ -223,7 +226,11 @@ func (h *Handler) publishScionWorkspaceFiles(ctx context.Context, c scionClient,
 		lease.commit = tip
 	}
 	task := taskcore.Task{ScionBranch: branch, ScionBase: in.Revision, ScionCommit: lease.commit}
-	if err := ensureScionBranch(ctx, c, task); err != nil {
+	if held.review > 0 {
+		if err := verifyResumedScionBranch(refs, branch, held.target, held.base, lease.commit); err != nil {
+			return err
+		}
+	} else if err := ensureScionBranch(ctx, c, task); err != nil {
 		return err
 	}
 	held.workspaceDigest, held.base, held.branch = digest, in.Revision, branch

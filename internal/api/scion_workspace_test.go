@@ -184,6 +184,13 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 			return errors.New("unknown review")
 		}
 		reply = s.review
+	case "review_push":
+		if args["number"] != s.review.Number || args["expected_head"] != s.review.Head || args["head"] != s.branches[s.review.SourceBranch] || args["head"] == s.review.Head {
+			return errors.New("review push did not match the expected head and source branch")
+		}
+		s.review.Head = args["head"].(string)
+		s.review.Revisions = append(s.review.Revisions, scionReviewRevision{Revision: len(s.review.Revisions) + 1, Head: s.review.Head})
+		reply = s.review
 	case "review_land":
 		if s.landDenied || args["delete_branch"] != false || args["expected_head"] != s.review.Head || n != s.review.Number {
 			return errors.New("review land denied")
@@ -301,10 +308,6 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 			s.files[revision+"/"+file["path"]] = file["content"]
 		}
 		s.branches[branch] = revision
-		if branch == s.review.SourceBranch && s.review.Number > 0 {
-			s.review.Head = revision
-			s.review.Revisions = append(s.review.Revisions, scionReviewRevision{Revision: len(s.review.Revisions) + 1, Head: revision})
-		}
 		if s.publications == nil {
 			s.publications = make(map[string]map[string]any)
 		}
