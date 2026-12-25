@@ -58,6 +58,7 @@ type testScion struct {
 	files           map[string]string
 	publications    map[string]map[string]any
 	claims          int
+	commitAttempts  int
 	commits, closed int
 	mismatch        bool
 	failRead        bool
@@ -294,6 +295,7 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 		s.claims++
 		reply = map[string]any{"claim": map[string]any{"number": n, "run_id": fmt.Sprintf("private-run-%d", s.claims), "fencing_token": s.claims}}
 	case "commit":
+		s.commitAttempts++
 		branch := args["branch"].(string)
 		parent := s.branches[branch]
 		if branch == "trunk" || parent == "" || args["base"] != branch && args["base"] != parent {

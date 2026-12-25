@@ -159,7 +159,9 @@ func createRepositoryReview(ctx context.Context, c scionClient, repo string, iss
 		args["issue_guard"] = map[string]any{"issue_number": issue.Number, "run_id": lease.Run, "fencing_token": lease.Fence}
 	}
 	err := c.Call(ctx, "review_create", args, &review)
-	if err == nil && (review.Number <= 0 || review.Head != p.Commit || review.Target != target) {
+	if err == nil && (review.Number <= 0 || review.Head != p.Commit || review.Target != target ||
+		review.SourceBranch != "" && review.SourceBranch != p.Branch ||
+		review.SourceRepo != "" && scionIdentityRepoKey(review.SourceRepo) != scionIdentityRepoKey(repo)) {
 		return review, errors.New("the review does not match this issue's delivery and target")
 	}
 	return review, err
@@ -178,7 +180,8 @@ type scionReviewHandle struct {
 
 // Submit while the claim is active. Reuse an existing review if the first
 // submission failed between review_create and issue_claim_submit.
-func submitRepositoryReview(ctx context.Context, c scionClient, repo string, issue scionIssue, held *conversationLease) (scionReviewHandle, error) {
+func (h *Handler) submitRepositoryReview(ctx context.Context, c scionClient, room apitypes.Room, issue scionIssue, held *conversationLease) (scionReviewHandle, error) {
+	repo := room.ScionRepository
 	var response struct {
 		Submission scionReviewHandle `json:"submission"`
 	}
@@ -219,6 +222,11 @@ func submitRepositoryReview(ctx context.Context, c scionClient, repo string, iss
 		return response.Submission, fmt.Errorf("review #%d is not open", review.Number)
 	}
 	held.review = review.Number
+	// The review outlives the lease even if submission fails. Only a
+	// confirmed delivery may add a receipt to this reference.
+	if err := h.im.RecordScionTarget(room.ID, issue.Number, held.target, held.targetRevision, held.targetSource, review.Number, ""); err != nil {
+		return response.Submission, err
+	}
 	args := held.lease.args()
 	args["review"] = review.Number
 	if err := c.Call(ctx, "issue_claim_submit", args, &response); err != nil {
@@ -247,7 +255,7 @@ func (h *Handler) finishRepositoryDelivery(ctx context.Context, c scionClient, r
 	if in.Outcome == "branch_only" {
 		err = c.Call(ctx, "issue_claim_complete", held.lease.args(), nil)
 	} else {
-		s, err = submitRepositoryReview(ctx, c, room.ScionRepository, issue, held)
+		s, err = h.submitRepositoryReview(ctx, c, room, issue, held)
 	}
 	if err != nil {
 		return issue, err

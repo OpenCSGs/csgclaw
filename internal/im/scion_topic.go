@@ -116,8 +116,8 @@ func (s *Service) LinkScionIssue(roomID string, number int, source string, revie
 	return s.updateScionLink(roomID, number, source, review, nil, nil)
 }
 
-// RecordScionReceipt replaces the reference for one delivery. A new attempt
-// clears both references without forgetting the original task topic.
+// RecordScionReceipt replaces the receipt for one delivery. Clearing it
+// preserves the live review reference and the original task topic.
 func (s *Service) RecordScionReceipt(roomID string, number int, review int, receipt string) error {
 	return s.updateScionLink(roomID, number, "", review, &apitypes.ScionIssueLink{Receipt: receipt}, nil)
 }
@@ -128,7 +128,7 @@ func (s *Service) RecordScionDelivery(roomID string, number int, review int, rec
 }
 
 func (s *Service) RecordScionTarget(roomID string, number int, target, revision, source string, review int, receipt string) error {
-	if receipt == "" {
+	if receipt == "" && review == 0 {
 		return s.updateScionTarget(roomID, number, target, revision, source)
 	}
 	return s.updateScionLink(roomID, number, "", review, &apitypes.ScionIssueLink{

@@ -242,6 +242,11 @@ func (h *Handler) publishScionWorkspaceFiles(ctx context.Context, c scionClient,
 		if latest.tip(held.target) != held.targetRevision {
 			return fmt.Errorf("target branch %q advanced before publication. Reconcile its latest revision and retest", held.target)
 		}
+		if held.review > 0 {
+			if err := verifyResumedScionBranch(latest, branch, held.target, held.base, lease.commit); err != nil {
+				return err
+			}
+		}
 		message := fmt.Sprintf("Deliver Scion #%d\n\nRefs #%d\n\n%s\n%s", issue.Number, issue.Number, scionPublicationTrailer(key), scionWorkspaceTrailer(digest))
 		lease.commit, err = h.commitScionWorkspace(ctx, c, room.ScionRepository, held, key, message, files)
 		if err != nil {

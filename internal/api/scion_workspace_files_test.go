@@ -403,3 +403,80 @@ func TestScionWorkspaceBinarySizeLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestScionReviewLocalPublicationGuards(t *testing.T) {
+	for _, scenario := range []string{"stale refresh", "default source", "reclaim"} {
+		t.Run(scenario, func(t *testing.T) {
+			h, _, remote := repositoryTestRoom(t)
+			root := t.TempDir()
+			room, err := h.im.CreateRoom(im.CreateRoomRequest{
+				Title: "Review guard", Type: apitypes.RoomTypeScion, CreatorID: "admin",
+				CoordinatorID: "manager", MemberIDs: []string{"manager", "dev"}, ScionRepository: "acme/demo",
+				Configuration: &taskconfig.Config{WorkspaceDir: root},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "change.txt"), []byte("follow-up"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			remote.issues[516] = scionIssue{Number: 516, State: "open", Lane: "ready"}
+			branch := "feature"
+			remote.branches[branch] = strings.Repeat("c", 66)
+			if scenario == "default source" {
+				branch = "trunk"
+			}
+			head, base := remote.branches[branch], remote.branches["work"]
+			do := func(in scionWorkInput) (any, error) {
+				in.Number = 516
+				return h.scionConversation(t.Context(), room.ID, "dev", in, false)
+			}
+			must := func(in scionWorkInput) scionIssue {
+				t.Helper()
+				got, err := do(in)
+				if err != nil {
+					t.Fatal(in.Operation, err)
+				}
+				return got.(scionIssue)
+			}
+			published := scionWorkInput{Operation: "deliver", Branch: branch, Revision: head}
+			must(scionWorkInput{Operation: "claim", Target: "work"})
+			must(published)
+			must(scionWorkInput{Operation: "resume"})
+			files := scionWorkInput{Operation: "deliver", WorkspaceFiles: []string{"change.txt"}, Revision: head}
+			switch scenario {
+			case "reclaim":
+				must(scionWorkInput{Operation: "release"})
+				for range 2 {
+					claim := must(scionWorkInput{Operation: "claim"})
+					if claim.SourceBranch != branch || claim.SourceRevision != head || claim.TargetRevision != base {
+						t.Fatalf("expected distinct source and target pins: %+v", claim)
+					}
+					files.Revision = claim.SourceRevision
+				}
+				if got := must(files); got.WorkspaceCommit != remote.branches[branch] || remote.reviews != 1 || remote.commits != 1 {
+					t.Fatalf("failed to deliver on the reclaimed source: %+v", got)
+				}
+				return
+			case "stale refresh":
+				remote.mergeBase = base
+				remote.branches["work"] = strings.Repeat("d", 66)
+				if _, err := do(scionWorkInput{Operation: "claim", Revision: remote.branches["work"]}); err == nil || !strings.Contains(err.Error(), "Reconcile") {
+					t.Fatalf("accepted stale review base on refresh: %v", err)
+				}
+				saved, _ := h.im.Room(room.ID)
+				if saved.ScionIssueLinks[516].TargetRevision != base {
+					t.Fatal("rejected refresh changed the saved target")
+				}
+			}
+			for _, in := range []scionWorkInput{files, {Operation: "deliver", Path: "change.txt", Content: "follow-up"}} {
+				if _, err := do(in); err == nil || remote.commitAttempts != 0 || len(remote.issues[516].Progress) != 1 {
+					t.Fatalf("unsafe local publication: attempts=%d err=%v", remote.commitAttempts, err)
+				}
+			}
+			if scenario == "default source" {
+				must(published)
+			}
+		})
+	}
+}
