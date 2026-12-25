@@ -19,6 +19,7 @@ import { emptyAuthStatus } from "@/models/auth";
 import DrivePage from "@/pages/DrivePage/DrivePage";
 import { uploadTasks } from "@/components/business/DriveTransfers/useDriveTransfers";
 import { WorkspaceMainPanel } from "@/pages/WorkspacePage/components/WorkspaceMainPanel";
+import { WorkspaceOverlays } from "@/pages/WorkspacePage/components/WorkspaceOverlays";
 import { createTranslator } from "@/shared/i18n";
 import * as platform from "@/shared/platform/desktopBridge";
 import { createQueryWrapper } from "../helpers/queryClient";
@@ -41,7 +42,10 @@ function workspace(route: string, userID = drive.user_id, onOpenChange?: (open: 
   const t = createTranslator("en");
   const controller = {
     t,
-    floatingChatProps: onOpenChange ? { open: false, onOpenChange } : undefined,
+    activePane: { type: "drive", id: "" },
+    floatingChatProps: onOpenChange
+      ? { avatarFallback: "M", chatProps: null, locale: "en", open: false, t, title: "Manager", onOpenChange }
+      : undefined,
     sidebarProps: {
       t,
       locale: "en",
@@ -65,6 +69,7 @@ function workspace(route: string, userID = drive.user_id, onOpenChange?: (open: 
             <Route path="/agents" element={<h1>Agent overview</h1>} />
           </Route>
         </Routes>
+        {onOpenChange && <WorkspaceOverlays />}
       </WorkspaceControllerProvider>
     </MemoryRouter>
   );
@@ -1721,14 +1726,16 @@ test("maintains the bottom of a scrolled list when a refresh warning reduces its
   await screen.findByRole("alert");
   expect(viewport.scrollTop).toBe(65);
 });
-test("opens chat from the projects toolbar outside the file actions", async () => {
+test("opens floating chat from the workspace outside the drive projects sidebar", async () => {
   const user = userEvent.setup();
   const onOpenChange = vi.fn();
   vi.mocked(getPersonalDrive).mockResolvedValue(drive);
   mockProject([documentFile]);
   render(workspace("/drive", drive.user_id, onOpenChange), { wrapper: createQueryWrapper().wrapper });
-  const sidebar = within(await screen.findByRole("complementary", { name: "All projects" }));
-  await user.click(sidebar.getByRole("button", { name: "Open floating chat" }));
+  const sidebar = await screen.findByRole("complementary", { name: "All projects" });
+  const launcher = screen.getByRole("button", { name: "Open floating chat" });
+  expect(sidebar).not.toContainElement(launcher);
+  await user.click(launcher);
   expect(onOpenChange).toHaveBeenCalledWith(true);
   await user.click(await screen.findByRole("button", { name: "More actions for notes.md" }));
   expect(screen.getByRole("menuitem", { name: "Download" })).toBeVisible();

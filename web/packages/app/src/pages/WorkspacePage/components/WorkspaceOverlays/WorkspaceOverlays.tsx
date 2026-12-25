@@ -32,7 +32,6 @@ export function WorkspaceOverlays() {
   const closeLabel = controller.sidebarProps?.t?.("close") || "Close";
   const showFloatingChat =
     workspaceShowsFloatingChat(controller.activePane) &&
-    (controller.activePane?.type !== "drive" || controller.floatingChatProps?.open) &&
     !(controller.ready && controller.taskEntry && controller.activePane.type === "conversation");
 
   return (

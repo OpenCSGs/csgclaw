@@ -6,7 +6,6 @@ import {
   ArrowUp,
   ChevronDown,
   ChevronRight,
-  MessageCircle,
   MoreHorizontal,
   Cloud,
   Download,
@@ -147,7 +146,7 @@ function DriveBrowser({
   navigate: (dir: string, replace?: boolean) => void;
   refreshMount: () => Promise<unknown>;
 }) {
-  const { sidebarProps, floatingChatProps } = useWorkspaceControllerContext();
+  const { sidebarProps } = useWorkspaceControllerContext();
   const { t, locale } = sidebarProps!;
   const { showHidden, setShowHidden } = useDrivePageVisibility(workspaceAccess(sidebarProps?.authStatus).accountKey);
   const scroll = useRef<HTMLDivElement>(null);
@@ -465,26 +464,14 @@ function DriveBrowser({
     return (
       <div className={styles.layout}>
         <aside className={styles.projects} aria-label={t("driveAllProjects")}>
-          <div className={styles.projectTools}>
-            <button
-              className={styles.newProject}
-              disabled={busy || !root.isSuccess}
-              onClick={() => showCreate("project")}
-            >
-              <Plus size={16} />
-              {t("driveNewProject")}
-            </button>
-            {floatingChatProps && (
-              <IconButton
-                size="sm"
-                variant="secondaryGray"
-                label={t("floatingChatOpen")}
-                title={t("floatingChatOpen")}
-                icon={<MessageCircle size={16} />}
-                onClick={() => floatingChatProps.onOpenChange(!floatingChatProps.open)}
-              />
-            )}
-          </div>
+          <button
+            className={styles.newProject}
+            disabled={busy || !root.isSuccess}
+            onClick={() => showCreate("project")}
+          >
+            <Plus size={16} />
+            {t("driveNewProject")}
+          </button>
           <span className={styles.projectCount}>{t("driveProjectCount", { count: projects.length })}</span>
           <nav className={styles.projectList} aria-label={t("driveAllProjects")}>
             {projects.map((p) => (
