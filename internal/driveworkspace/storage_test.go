@@ -110,7 +110,7 @@ func TestMountOptions(t *testing.T) {
 		os, method, dirCache string
 		opts                 map[string]any
 	}{
-		{"darwin", "nfsmount", "3s", map[string]any{"ExtraOptions": []string{"locallocks", "actimeo=1", "nonegnamecache"}}},
+		{"darwin", "nfsmount", "3s", map[string]any{"ExtraOptions": []string{"locallocks", "actimeo=1", "nonegnamecache", "rsize=262144"}}},
 		{"linux", "mount2", "250ms", map[string]any{"AttrTimeout": "250ms"}},
 		{"windows", "cmount", "2s", map[string]any{"AttrTimeout": "1s"}},
 	} {
@@ -119,8 +119,16 @@ func TestMountOptions(t *testing.T) {
 			if err != nil || method != test.method || !reflect.DeepEqual(opts, test.opts) {
 				t.Fatalf("mount options: %s, %v, %v", method, opts, err)
 			}
-			if vfs["DirCacheTime"] != test.dirCache || vfs["CacheMode"] != "writes" || vfs["WriteBack"] != "2s" || vfs["PollInterval"] != "0s" {
-				t.Fatalf("VFS options: %v", vfs)
+			want := map[string]any{"CacheMode": "writes", "WriteBack": "2s", "PollInterval": "0s", "DirCacheTime": test.dirCache}
+			if test.os == "darwin" {
+				want["CacheMode"] = "full"
+				want["ChunkSize"] = 4 << 20
+				want["ChunkStreams"] = 4
+				want["CacheMaxSize"] = int64(2 << 30)
+				want["CacheMinFreeSpace"] = int64(1 << 30)
+			}
+			if !reflect.DeepEqual(vfs, want) {
+				t.Fatalf("VFS options: got %v, want %v", vfs, want)
 			}
 		})
 	}

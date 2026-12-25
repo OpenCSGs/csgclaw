@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"testing"
+	"time"
 )
 
 // Replace or remove an entry after enumeration but before its data is opened.
@@ -86,6 +88,46 @@ func TestDownloadChangedChild(t *testing.T) {
 			var item *EntryError
 			if name != "" || kind != "" || !errors.Is(err, tc.want) || !errors.As(err, &item) || item.Path != child {
 				t.Fatalf("download: %q %q %v", name, kind, err)
+			}
+		})
+	}
+}
+
+type downloadWriteFunc func([]byte) (int, error)
+
+func (f downloadWriteFunc) Write(b []byte) (int, error) { return f(b) }
+
+func TestMountedDownloadRejectsChangesDuringCopy(t *testing.T) {
+	for _, size := range []int{128 << 10, 1} {
+		t.Run(fmt.Sprintf("new_size_%d", size), func(t *testing.T) {
+			root, err := os.OpenRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			const key = "file.bin"
+			if err := root.WriteFile(key, bytes.Repeat([]byte("a"), 128<<10), 0600); err != nil {
+				t.Fatal(err)
+			}
+			// Change the open file after the first block, including an overwrite
+			// that preserves the length. Use a distinct timestamp on every OS.
+			written := 0
+			dst := downloadWriteFunc(func(p []byte) (int, error) {
+				if written == 0 {
+					if err := root.WriteFile(key, bytes.Repeat([]byte("b"), size), 0600); err != nil {
+						t.Fatal(err)
+					}
+					modified := time.Now().Add(-time.Hour)
+					if err := root.Chtimes(key, modified, modified); err != nil {
+						t.Fatal(err)
+					}
+				}
+				written += len(p)
+				return len(p), nil
+			})
+			name, kind, err := WriteDownload(t.Context(), MountedFiles{Root: root}, "", []DownloadEntry{{Name: key}}, dst)
+			if written == 0 || name != "" || kind != "" || !errors.Is(err, ErrFileTransfer) {
+				t.Fatalf("changed download after %d bytes: %q %q %v", written, name, kind, err)
 			}
 		})
 	}

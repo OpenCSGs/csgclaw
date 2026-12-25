@@ -268,8 +268,16 @@ func mountOptions(goos string) (string, map[string]any, map[string]any, error) {
 	vfs := map[string]any{"CacheMode": "writes", "WriteBack": "2s", "PollInterval": "0s", "DirCacheTime": "2s"}
 	switch goos {
 	case "darwin":
+		// NFS opens a handle per read. Share cached ranges across those handles
+		// so each request doesn't restart the remote download.
+		vfs["CacheMode"] = "full"
+		vfs["ChunkSize"] = 4 << 20
+		vfs["ChunkStreams"] = 4
+		// rclone prunes clean data periodically and keeps pending writes.
+		vfs["CacheMaxSize"] = int64(2 << 30)
+		vfs["CacheMinFreeSpace"] = int64(1 << 30)
 		vfs["DirCacheTime"] = "3s"
-		opts["ExtraOptions"] = []string{"locallocks", "actimeo=1", "nonegnamecache"}
+		opts["ExtraOptions"] = []string{"locallocks", "actimeo=1", "nonegnamecache", "rsize=262144"}
 		return "nfsmount", opts, vfs, nil
 	case "linux":
 		opts["AttrTimeout"] = "250ms"

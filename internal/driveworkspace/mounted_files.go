@@ -417,8 +417,24 @@ func (f MountedFiles) DownloadFile(ctx context.Context, rel string, dst io.Write
 	defer file.Close()
 	stop := context.AfterFunc(ctx, func() { file.Close() })
 	defer stop()
-	_, err = io.Copy(dst, file)
-	return fileError(err)
+	// NFS can serve successive reads from different versions of the same
+	// open file. Fail the staged download before publishing a file or ZIP.
+	before, err := file.Stat()
+	if err != nil {
+		return fileError(err)
+	}
+	n, err := io.Copy(dst, io.LimitReader(file, before.Size()))
+	if err != nil {
+		return fileError(err)
+	}
+	after, err := file.Stat()
+	if err != nil {
+		return fileError(err)
+	}
+	if n != before.Size() || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+		return ErrFileTransfer
+	}
+	return nil
 }
 
 func (f MountedFiles) serveContent(w http.ResponseWriter, r *http.Request, rel string) error {
