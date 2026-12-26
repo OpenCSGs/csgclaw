@@ -4,18 +4,23 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"html/template"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"csgclaw/internal/agentengine"
 	"csgclaw/internal/apps"
 	"csgclaw/internal/auth"
+	"csgclaw/internal/diagnostics"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -32,6 +37,11 @@ type scionLoginAttempt struct {
 	resourceID, returnURL string
 	completeInNewTab      bool
 	expires               time.Time
+	oauth                 *auth.ExternalOAuthLogin
+}
+
+var beginScionOAuth = func(ctx context.Context, callback string) (*auth.ExternalOAuthLogin, string, error) {
+	return auth.Default().BeginExternalOAuth(ctx, callback)
 }
 
 func (h *Handler) scionAccountFor(resourceID string) apps.ScionAccountCredential {
@@ -126,18 +136,7 @@ func (h *Handler) handleScionLogin(w http.ResponseWriter, r *http.Request) {
 		writeCodedAPIError(w, http.StatusBadRequest, "scion_login_unavailable", "Scion sign-in is unavailable")
 		return
 	}
-	var nonce [32]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
-		writeCodedAPIError(w, http.StatusServiceUnavailable, "scion_login_unavailable", "Scion sign-in is unavailable")
-		return
-	}
-	state := hex.EncodeToString(nonce[:])
-	result, err := appAuthLogin(r, authLoginRequest{
-		CallbackURL:      callback.String(),
-		ScionState:       state,
-		AdvertiseBaseURL: base,
-		OpenCSGBaseURL:   auth.DefaultOpenCSGBaseURL,
-	})
+	oauth, loginURL, err := beginScionOAuth(r.Context(), callback.String())
 	if err != nil {
 		writeCodedAPIError(w, http.StatusBadGateway, "scion_login_unavailable", "Scion sign-in is unavailable")
 		return
@@ -153,14 +152,15 @@ func (h *Handler) handleScionLogin(w http.ResponseWriter, r *http.Request) {
 			delete(h.scionLogins, key)
 		}
 	}
-	h.scionLogins[state] = scionLoginAttempt{
+	h.scionLogins[oauth.State()] = scionLoginAttempt{
 		resourceID:       resource.InstallationID,
 		returnURL:        auth.CallbackReturnURL(url.Values{"return_url": {input.ReturnURL}}, base),
 		completeInNewTab: input.CompleteInNewTab,
-		expires:          now.Add(5 * time.Minute),
+		expires:          now.Add(15 * time.Minute),
+		oauth:            oauth,
 	}
 	h.scionLoginMu.Unlock()
-	writeJSON(w, http.StatusOK, result)
+	writeJSON(w, http.StatusOK, auth.LoginResponse{LoginURL: loginURL})
 }
 
 func (h *Handler) handleScionLoginCallback(w http.ResponseWriter, r *http.Request, state string) {
@@ -179,31 +179,50 @@ func (h *Handler) handleScionLoginCallback(w http.ResponseWriter, r *http.Reques
 		failure("This authorization has expired. Return to CSGClaw and try again.")
 		return
 	}
-	token := r.URL.Query().Get("jwt_token")
-	if token == "" {
-		token = r.URL.Query().Get("jwt")
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	var token, subject string
+	if pending.oauth != nil {
+		credential, err := auth.Default().CompleteExternalOAuth(ctx, pending.oauth, r.URL.Query())
+		if err != nil {
+			failure("OpenCSG authorization failed. Return to CSGClaw and try again.")
+			return
+		}
+		defer func() { _ = credential.Close(context.WithoutCancel(ctx)) }()
+		token, subject = credential.AccessToken, credential.Username
+	} else {
+		// Accept an already pending legacy SSO attempt during an upgrade.
+		token = r.URL.Query().Get("jwt_token")
+		if token == "" {
+			token = r.URL.Query().Get("jwt")
+		}
+		if token == "" {
+			token = bearerToken(r.Header.Get("Authorization"))
+		}
+		subject = scionOpenCSGSubject(token)
 	}
-	if token == "" {
-		token = bearerToken(r.Header.Get("Authorization"))
-	}
-	subject := scionOpenCSGSubject(token)
 	if subject == "" {
 		failure("Sign in with an opencsg.com account to connect Scion.")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-	defer cancel()
 	conn, err := newScionClient()
 	if err != nil {
 		failure("Scion authorization is unavailable.")
 		return
 	}
 	defer conn.Close()
-	access, _, err := exchangeScionAccount(ctx, conn, token, subject)
+	access, expires, err := exchangeScionAccount(ctx, conn, token, subject)
 	if err != nil {
-		failure("Scion could not authorize this account. Check your Scion access and try again.")
+		code, message := scionExchangeFailure(err)
+		// The upstream message may echo credentials. Log only its redacted form.
+		format, issuer := scionTokenDiagnostic(token)
+		slog.Warn("Scion token exchange failed", "reason", code, "token_format", format,
+			"issuer_type", issuer, "subject_match", scionTokenSubjectDiagnostic(token, subject),
+			"grpc_message", scionExchangeMessage(err, token))
+		failure(message)
 		return
 	}
+	slog.Info("Scion token exchange succeeded", "access_token", "[REDACTED]", "expires_at", expires.UTC(), "subject", subject)
 	credential, err := issueScionCredential(ctx, conn, access, "")
 	if err != nil {
 		failure("Scion could not issue account access. Check your account permissions and try again.")
@@ -277,15 +296,125 @@ func scionRPC(ctx context.Context, conn grpc.ClientConnInterface, method string,
 	return response, err
 }
 
-func exchangeScionAccount(ctx context.Context, conn grpc.ClientConnInterface, jwt, userID string) (string, time.Time, error) {
-	exchange, err := scionRPC(ctx, conn, "/scion.v1.AuthService/ExchangeToken", scionProtoString(nil, 1, jwt))
+var (
+	errScionExchangeTokenMissing = errors.New("Scion exchange returned no access token")
+	errScionExchangeSubject      = errors.New("Scion exchange subject does not match OpenCSG identity")
+	errScionExchangeExpiry       = errors.New("Scion exchange returned an invalid expiry")
+)
+
+var scionDiagnosticJWT = regexp.MustCompile(`[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`)
+var scionDiagnosticURL = regexp.MustCompile(`(?i)https?://[^\s]+`)
+
+func scionExchangeMessage(err error, token string) string {
+	message := status.Convert(err).Message()
+	if token != "" {
+		message = strings.ReplaceAll(message, token, "[REDACTED]")
+		message = strings.ReplaceAll(message, url.QueryEscape(token), "[REDACTED]")
+	}
+	message = scionDiagnosticJWT.ReplaceAllString(message, "[REDACTED]")
+	message = scionDiagnosticURL.ReplaceAllString(message, "[REDACTED URL]")
+	message = diagnostics.Redact(message)
+	message = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, message)
+	message = strings.Join(strings.Fields(message), " ")
+	if runes := []rune(message); len(runes) > 512 {
+		message = string(runes[:512]) + "…"
+	}
+	return message
+}
+
+// scionTokenDiagnostic reports only fixed categories from unverified token
+// structure. These values must never be used to authenticate a request.
+func scionTokenDiagnostic(token string) (string, string) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return "opaque", "unknown"
+	}
+	header, err := base64.RawURLEncoding.DecodeString(parts[0])
+	var fields struct {
+		Alg string `json:"alg"`
+	}
+	claims, claimErr := auth.JWTClaims(token)
+	if err != nil || json.Unmarshal(header, &fields) != nil || claimErr != nil {
+		return "opaque", "unknown"
+	}
+	format := "jwt_other"
+	switch fields.Alg {
+	case "HS256", "RS256", "ES256", "EdDSA":
+		format = "jwt_" + strings.ToLower(fields.Alg)
+	}
+	issuer := "other"
+	switch claims["iss"] {
+	case "OpenCSG":
+		issuer = "legacy_opencsg"
+	case "https://opencsg.com":
+		issuer = "opencsg_url"
+	}
+	return format, issuer
+}
+
+// This is diagnostic only. The token claims are unverified and must not be
+// used to establish identity.
+func scionTokenSubjectDiagnostic(token, username string) string {
+	claims, err := auth.JWTClaims(token)
+	if err != nil || username == "" {
+		return "unknown"
+	}
+	current, _ := claims["current_user"].(string)
+	sub, _ := claims["sub"].(string)
+	switch {
+	case current == username && sub == username:
+		return "both"
+	case current == username:
+		return "current_user"
+	case sub == username:
+		return "sub"
+	default:
+		return "neither"
+	}
+}
+
+func scionExchangeFailure(err error) (string, string) {
+	switch {
+	case errors.Is(err, errScionExchangeTokenMissing):
+		return "missing_access_token", "Scion returned no access token. Try again or contact the Scion administrator."
+	case errors.Is(err, errScionExchangeSubject):
+		return "subject_mismatch", "Scion and OpenCSG returned different account identities. Contact the Scion administrator."
+	case errors.Is(err, errScionExchangeExpiry):
+		return "invalid_expiry", "Scion returned an expired or invalid token. Try again or contact the Scion administrator."
+	}
+	code := status.Code(err)
+	switch code {
+	case codes.Unauthenticated:
+		return code.String(), "Scion rejected the OpenCSG credential. The Scion identity provider may need to support the new OAuth token."
+	case codes.PermissionDenied:
+		return code.String(), "Scion denied this account access. Check your Scion account permissions."
+	case codes.Unavailable, codes.DeadlineExceeded:
+		return code.String(), "Scion is unavailable or timed out. Check the connection and try again."
+	default:
+		return code.String(), "Scion token exchange failed. Check the CSGClaw server log for the exchange reason."
+	}
+}
+
+func exchangeScionAccount(ctx context.Context, conn grpc.ClientConnInterface, token, userID string) (string, time.Time, error) {
+	exchange, err := scionRPC(ctx, conn, "/scion.v1.AuthService/ExchangeToken", scionProtoString(nil, 1, token))
 	if err != nil {
 		return "", time.Time{}, err
 	}
 	access, subject := scionProtoField(exchange, 1), scionProtoField(exchange, 3)
 	expires := time.UnixMilli(int64(scionProtoNumber(exchange, 2)))
-	if access == "" || subject != userID || !expires.After(time.Now()) {
-		return "", time.Time{}, errors.New("Scion authorization subject or expiry is invalid")
+	if access == "" {
+		return "", time.Time{}, errScionExchangeTokenMissing
+	}
+	if subject == "" || subject != userID {
+		return "", time.Time{}, errScionExchangeSubject
+	}
+	if !expires.After(time.Now()) {
+		return "", time.Time{}, errScionExchangeExpiry
 	}
 	return access, expires, nil
 }

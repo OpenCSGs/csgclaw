@@ -135,6 +135,16 @@ func (h *Handler) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid callback", http.StatusBadRequest)
 		return
 	}
+	if r.URL.Path == auth.OAuthCallbackPath && len(values["state"]) == 1 {
+		state := values.Get("state")
+		h.scionLoginMu.Lock()
+		_, scion := h.scionLogins[state]
+		h.scionLoginMu.Unlock()
+		if scion {
+			h.handleScionLoginCallback(w, r, state)
+			return
+		}
+	}
 	if state := auth.CallbackScionState(values); state != "" && !auth.IsOAuthCallback(values) {
 		h.handleScionLoginCallback(w, r, state)
 		return

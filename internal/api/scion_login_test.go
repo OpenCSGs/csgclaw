@@ -88,6 +88,73 @@ func TestIssueScionCredentialUsesBoundIdentityAndRepository(t *testing.T) {
 	}
 }
 
+func TestScionExchangeFailureReasons(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		code string
+	}{
+		{errScionExchangeTokenMissing, "missing_access_token"},
+		{errScionExchangeSubject, "subject_mismatch"},
+		{errScionExchangeExpiry, "invalid_expiry"},
+		{status.Error(codes.Unauthenticated, "sensitive upstream detail"), "Unauthenticated"},
+		{status.Error(codes.PermissionDenied, "sensitive upstream detail"), "PermissionDenied"},
+		{status.Error(codes.Unavailable, "sensitive upstream detail"), "Unavailable"},
+	} {
+		code, message := scionExchangeFailure(tc.err)
+		if code != tc.code || strings.Contains(message, "sensitive upstream detail") {
+			t.Fatalf("unexpected failure classification %q", code)
+		}
+	}
+}
+
+func TestScionExchangeMessageRedactsCredentials(t *testing.T) {
+	token := "opaque-private-value"
+	message := "issuer rejected " + token + " Bearer other-secret token=another-secret " +
+		"e30.eyJzdWIiOiJzZWNyZXQifQ.signature https://example.test/?code=private\nreason=bad-issuer"
+	got := scionExchangeMessage(status.Error(codes.Unauthenticated, message), token)
+	for _, secret := range []string{token, "other-secret", "another-secret", "eyJzdWIiOiJzZWNyZXQifQ", "code=private", "\n"} {
+		if strings.Contains(got, secret) {
+			t.Fatal("diagnostic exposed a credential or control character")
+		}
+	}
+	if !strings.Contains(got, "issuer rejected") || !strings.Contains(got, "reason=bad-issuer") {
+		t.Fatal("diagnostic lost the upstream rejection reason")
+	}
+}
+
+func TestScionTokenDiagnosticDoesNotExposeClaims(t *testing.T) {
+	encode := func(value string) string { return base64.RawURLEncoding.EncodeToString([]byte(value)) }
+	for _, tc := range []struct {
+		token, format, issuer string
+	}{
+		{"opaque-secret", "opaque", "unknown"},
+		{encode(`{"alg":"HS256"}`) + "." + encode(`{"iss":"OpenCSG","current_user":"secret"}`) + ".signature", "jwt_hs256", "legacy_opencsg"},
+		{encode(`{"alg":"RS256"}`) + "." + encode(`{"iss":"https://opencsg.com"}`) + ".signature", "jwt_rs256", "opencsg_url"},
+		{encode(`{"alg":"secret"}`) + "." + encode(`{"iss":"secret"}`) + ".signature", "jwt_other", "other"},
+	} {
+		format, issuer := scionTokenDiagnostic(tc.token)
+		if format != tc.format || issuer != tc.issuer {
+			t.Fatalf("unexpected diagnostic %s %s", format, issuer)
+		}
+	}
+}
+
+func TestScionTokenSubjectDiagnostic(t *testing.T) {
+	for _, tc := range []struct {
+		claims, want string
+	}{
+		{`{"current_user":"alice","sub":"id"}`, "current_user"},
+		{`{"current_user":"id","sub":"alice"}`, "sub"},
+		{`{"current_user":"alice","sub":"alice"}`, "both"},
+		{`{"sub":"id"}`, "neither"},
+	} {
+		token := "e30." + base64.RawURLEncoding.EncodeToString([]byte(tc.claims)) + ".fixture"
+		if got := scionTokenSubjectDiagnostic(token, "alice"); got != tc.want {
+			t.Fatalf("subject match = %s, want %s", got, tc.want)
+		}
+	}
+}
+
 func TestScionRepositoryRejectsForeignOriginsAndGlobs(t *testing.T) {
 	if got := scionRepository(scionOrigin + "/user/alice/demo"); got != "user/alice/demo" {
 		t.Fatalf("repository = %q", got)
@@ -106,6 +173,23 @@ func TestScionRepositoryRejectsForeignOriginsAndGlobs(t *testing.T) {
 }
 
 func TestScionLoginStartsProductionAuthorizationWhileSignedInToQA(t *testing.T) {
+	previousBegin := beginScionOAuth
+	t.Cleanup(func() { beginScionOAuth = previousBegin })
+	beginScionOAuth = func(ctx context.Context, callback string) (*auth.ExternalOAuthLogin, string, error) {
+		service := auth.Service{HTTPClient: &http.Client{Transport: scionRepositoryTransport(func(r *http.Request) (*http.Response, error) {
+			if r.URL.String() != "https://opencsg.com/.well-known/oauth-authorization-server" {
+				t.Fatalf("unexpected discovery URL: %s", r.URL)
+			}
+			w := httptest.NewRecorder()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"issuer": "https://opencsg.com", "authorization_endpoint": "https://opencsg.com/api/v1/oauth/authorize",
+				"token_endpoint": "https://opencsg.com/api/v1/oauth/token", "revocation_endpoint": "https://opencsg.com/api/v1/oauth/revoke",
+				"code_challenge_methods_supported": []string{"S256"}, "authorization_response_iss_parameter_supported": true,
+			})
+			return w.Result(), nil
+		})}}
+		return service.BeginExternalOAuth(ctx, callback)
+	}
 	s, err := apps.NewService("", apps.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -115,24 +199,13 @@ func TestScionLoginStartsProductionAuthorizationWhileSignedInToQA(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now()
-	t.Cleanup(stubAuthStatus(func(*http.Request) (auth.Status, error) {
-		return auth.Status{Authenticated: true, OpenCSGBaseURL: "https://qa.opencsg.com", LoggedInAt: &now}, nil
-	}))
-	login := appAuthLogin
-	t.Cleanup(stubAuthLogin(func(r *http.Request, input authLoginRequest) (auth.LoginResponse, error) {
-		if input.OpenCSGBaseURL != auth.DefaultOpenCSGBaseURL || input.ScionState == "" {
-			t.Fatalf("wrong Scion sign-in configuration: %+v", input)
-		}
-		return login(r, input)
-	}))
 	h := &Handler{apps: s}
 	const returnURL = "http://localhost:18080/#/new?team=example&agent=dev"
 	req := httptest.NewRequest(http.MethodPost, "http://localhost:18080/", strings.NewReader(`{"return_url":"`+returnURL+`"}`))
 	req.SetPathValue("resource_id", resource.InstallationID)
 	rec := httptest.NewRecorder()
 	h.handleScionLogin(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "https://opencsg.com/sso/login") {
+	if rec.Code != http.StatusOK {
 		t.Fatalf("response status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 	for _, attempt := range h.scionLogins {
@@ -148,19 +221,16 @@ func TestScionLoginStartsProductionAuthorizationWhileSignedInToQA(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	callbackURL := loginURL.Query().Get("redirect_url")
-	// IAM can append OAuth state without escaping the nested URL.
-	iamQuery, err := url.ParseQuery("state=" + callbackURL + "&nonce=")
-	if err != nil {
-		t.Fatal(err)
+	query := loginURL.Query()
+	if loginURL.Scheme+"://"+loginURL.Host+loginURL.Path != "https://opencsg.com/api/v1/oauth/authorize" ||
+		query.Get("client_id") != "csgclaw" || query.Get("code_challenge_method") != "S256" ||
+		query.Get("redirect_uri") != "http://127.0.0.1:18080/oauth/callback" || query.Get("state") == "" {
+		t.Fatal("expected production OAuth with PKCE")
 	}
-	if iamQuery.Get("state") != callbackURL || iamQuery.Has("scion_state") {
-		t.Fatal("Scion state must stay inside the callback URL passed through IAM")
-	}
-	callback := httptest.NewRequest(http.MethodGet, iamQuery.Get("state"), nil)
+	callback := httptest.NewRequest(http.MethodGet, "/oauth/callback?"+url.Values{"state": {query.Get("state")}, "iss": {"https://wrong.example"}, "code": {"fixture"}}.Encode(), nil)
 	result := httptest.NewRecorder()
 	h.handleAuthCallback(result, callback)
-	if !strings.Contains(result.Body.String(), "Sign in with an opencsg.com account to connect Scion.") {
+	if !strings.Contains(result.Body.String(), "OpenCSG authorization failed") {
 		t.Fatal("the callback must reach Scion token validation")
 	}
 	if len(h.scionLogins) != 0 {
@@ -187,7 +257,7 @@ func TestScionLoginStartsProductionAuthorizationWhileSignedInToQA(t *testing.T) 
 	}
 	result = httptest.NewRecorder()
 	h.handleAuthCallback(result, callback)
-	if !strings.Contains(result.Body.String(), "expired") || strings.Contains(result.Body.String(), "window.close()") {
+	if result.Code != http.StatusBadRequest || strings.Contains(result.Body.String(), "window.close()") {
 		t.Fatal("a replayed callback must leave the authorization error visible")
 	}
 }

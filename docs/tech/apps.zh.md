@@ -5,6 +5,8 @@
 界面统一使用“连接器（Connector）”；内部 Plugin 包结构、CLI 命令和现有 API 路径保持不变。
 
 在 **资源 > 连接器** 中管理钉钉、企业微信、腾讯会议、GitHub、GitLab、飞书和 CSGScion。llm-wiki 通过知识库入口配置。
+
+CSGScion 使用生产环境 OpenCSG OAuth 授权码和 S256 PKCE 登录。连接器校验回调及 OpenCSG 用户身份，将访问令牌交给 Scion 交换，并独立保存 Scion 签发的凭证。交换结束后撤销临时 OpenCSG 授权。Scion 的 `ExchangeToken` 需要支持该 OAuth 访问令牌。
 每个全局实例有独立名称、服务地址和受保护的凭据或凭据引用，MCP 连接器可以创建多个服务实例。下列 CLI 连接器每种共用一个全局账号。
 
 ## 办公与研发连接器

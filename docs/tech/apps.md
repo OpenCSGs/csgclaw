@@ -5,6 +5,8 @@ English | [中文](apps.zh.md)
 The UI calls these resources **Connectors**; Plugin packaging, CLI commands, and existing API paths remain unchanged.
 
 Manage DingTalk, WeCom, Tencent Meeting, GitHub, GitLab, Feishu and CSGScion in **Resources > Connectors**. Configure llm-wiki through the knowledge picker.
+
+CSGScion connects through the production OpenCSG OAuth authorization-code flow with S256 PKCE. The connector verifies the callback and OpenCSG identity, exchanges the access token with Scion, and stores the Scion-issued credential independently of the workspace login. The temporary OpenCSG grant is revoked after the exchange. Scion must accept the OpenCSG OAuth access token for `ExchangeToken`.
 Each resource has a unique name, service address, and protected credentials or credential references.
 MCP resources support multiple instances. Each office CLI below uses one global account.
 
