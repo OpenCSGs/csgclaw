@@ -4,6 +4,7 @@ package driveworkspace
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base32"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,8 +21,17 @@ import (
 	"time"
 )
 
-func validBucket(bucket string) bool {
-	return bucket != "" && bucket != "." && bucket != ".." && !strings.ContainsAny(bucket, "/\\:\x00")
+func validBucket(userUUID, bucket string) bool {
+	if userUUID == "" {
+		return false
+	}
+	if bucket == userUUID {
+		return bucket != "." && bucket != ".." && !strings.ContainsAny(bucket, "/\\:\x00")
+	}
+	// Drive derives mapped bucket names from the exact, case-sensitive account ID.
+	sum := sha256.Sum256([]byte(userUUID))
+	encoded := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(sum[:])
+	return bucket == "drive-"+strings.ToLower(encoded)
 }
 
 type temporaryCredentials struct {
@@ -140,7 +150,7 @@ func fetchDriveAccount(ctx context.Context, session Session) (account, error) {
 	}
 	a := response.Data
 	c := a.Credentials
-	if a.UserUUID != session.account.UserUUID || a.Bucket != a.UserUUID || !validBucket(a.Bucket) ||
+	if a.UserUUID != session.account.UserUUID || !validBucket(a.UserUUID, a.Bucket) ||
 		!validDriveURL(a.S3Endpoint) || strings.TrimSpace(a.Region) == "" ||
 		c.Key == "" || c.Secret == "" || c.Token == "" || !c.Expiration.After(time.Now()) {
 		return account{}, errors.New("invalid StarHub Drive account")

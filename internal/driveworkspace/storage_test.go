@@ -21,8 +21,9 @@ import (
 )
 
 const (
-	testUserUUID = "550e8400-e29b-41d4-a716-446655440000"
-	testBucket   = testUserUUID
+	testUserUUID     = "550e8400-e29b-41d4-a716-446655440000"
+	testBucket       = testUserUUID
+	testMappedBucket = "drive-bfvl42g5qdbrrhbodginmxgdgv6jsmpebkf4fv2lnznv5tuywh5q"
 )
 
 func login(t *testing.T, user string) {
@@ -316,6 +317,32 @@ func serveDriveInfo(t *testing.T, s3 string) {
 	})
 }
 
+func TestMappedDriveBucket(t *testing.T) {
+	login(t, "alice")
+	const userUUID = "abC123ef"
+	testDriveService(t, func(w http.ResponseWriter, _ *http.Request) {
+		data := testDriveInfo("https://s3.example.org", temporaryCredentials{Key: "temp", Secret: "secret", Token: "token", Expiration: time.Now().Add(time.Hour)})
+		data["user_uuid"], data["bucket"] = userUUID, testMappedBucket
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+	})
+	session, err := CurrentSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.account.UserUUID = userUUID
+	home, err := loadDriveAccount(t.Context(), session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if home.UserUUID != userUUID || home.remote("file.txt") != "drive:"+testMappedBucket+"/file.txt" {
+		t.Fatal("expected the original account ID and mapped bucket")
+	}
+	session.account.UserUUID = strings.ToLower(userUUID)
+	if _, err := loadDriveAccount(t.Context(), session); err == nil {
+		t.Fatal("accepted another account's mapped bucket")
+	}
+}
+
 func TestRefreshPersonalCredentials(t *testing.T) {
 	login(t, "alice")
 	var calls atomic.Int32
@@ -426,6 +453,7 @@ func TestRefreshPersonalCredentials(t *testing.T) {
 		t.Fatal("expected shared refreshed session", err)
 	}
 	for _, target := range []s3Target{
+		{Bucket: testMappedBucket, S3Endpoint: original.S3Endpoint, Region: original.Region},
 		{Bucket: testBucket, S3Endpoint: "https://other.example.org", Region: original.Region},
 		{Bucket: testBucket, S3Endpoint: original.S3Endpoint, Region: "different-region"},
 	} {
@@ -473,6 +501,7 @@ func TestRequiresTemporaryDriveCredentials(t *testing.T) {
 	}{
 		{"different user", "user_uuid", "other"},
 		{"different bucket", "bucket", "other"},
+		{"another account's mapped bucket", "bucket", testMappedBucket},
 		{"missing endpoint", "s3_endpoint", ""},
 		{"invalid endpoint", "s3_endpoint", "file:///tmp"},
 		{"embedded secret", "s3_endpoint", "https://user:pass@example.org"},
