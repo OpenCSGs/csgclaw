@@ -141,7 +141,7 @@ export function useAuthController(t: TranslateFn): AuthController {
       loginBaselineRef.current = status.logged_in_at;
       clearPendingAuthLogin();
       setLoginPending(false);
-      const navigation = prepareOAuthNavigation("opencsg-auth");
+      const navigation = prepareOAuthNavigation("opencsg-auth", { newTab: true });
       try {
         const nextEnvironment = resolveAuthEnvironmentDraft(requestedEnvironment ?? environment);
         setSelectedEnvironment(nextEnvironment);

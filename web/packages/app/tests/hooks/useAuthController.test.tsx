@@ -30,6 +30,7 @@ vi.mock("@/api/hub", async (original) => ({
 vi.mock("@/api/relay", () => ({ fetchRelayCatalog: vi.fn() }));
 
 const loginPendingStorageKey = "csgclaw.auth.loginPending";
+let authPopup: Window;
 
 const t: TranslateFn = (key, params = {}) => {
   if (key === "csghubLoginCompleted") {
@@ -65,6 +66,8 @@ describe("useAuthController", () => {
     vi.mocked(fetchHubTemplates).mockReset();
     vi.mocked(fetchRelayCatalog).mockReset();
     vi.restoreAllMocks();
+    authPopup = { location: { href: "about:blank" }, close: vi.fn() } as unknown as Window;
+    vi.spyOn(window, "open").mockReturnValue(authPopup);
   });
 
   it("shows a one-time notice after returning from a completed login", async () => {
@@ -173,10 +176,9 @@ describe("useAuthController", () => {
     await waitFor(() => expect(result.current.notice?.message).toBe("User alice signed in to opencsg-stg.com."));
   });
 
-  it("redirects the current tab to OpenCSG login and back to CSGClaw", async () => {
+  it("opens OpenCSG login in a new tab and keeps the CSGClaw tab available", async () => {
     vi.mocked(fetchAuthStatus).mockResolvedValue({ authenticated: false });
     vi.mocked(beginAuthLogin).mockResolvedValue({ login_url: "#/opencsg-login?redirect_url=callback" });
-    const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
     const returnURL = window.location.href;
 
     const { result } = renderHook(() => useAuthController(t), { wrapper: createWrapper() });
@@ -185,13 +187,14 @@ describe("useAuthController", () => {
       await result.current.login();
     });
 
-    expect(openSpy).not.toHaveBeenCalled();
+    expect(window.open).toHaveBeenCalledWith("about:blank", "_blank");
     expect(beginAuthLogin).toHaveBeenCalledWith(returnURL, {
       opencsg_base_url: "https://opencsg.com",
       csghub_base_url: "https://opencsg.com",
       ai_gateway_base_url: "https://ai.space.opencsg.com/v1",
     });
-    expect(window.location.hash).toBe("#/opencsg-login?redirect_url=callback");
+    expect(authPopup.location.href).toBe("#/opencsg-login?redirect_url=callback");
+    expect(window.location.href).toBe(returnURL);
     expect(window.sessionStorage.getItem(loginPendingStorageKey)).toBe("1");
   });
 
@@ -230,14 +233,14 @@ describe("useAuthController", () => {
 
     expect(beginAuthLogin).toHaveBeenCalledTimes(2);
     expect(result.current.pending).toBe(true);
-    expect(window.location.hash).toBe("#/opencsg-login?attempt=retry");
+    expect(authPopup.location.href).toBe("#/opencsg-login?attempt=retry");
     expect(window.sessionStorage.getItem(loginPendingStorageKey)).toBe("1");
   });
 
   it("uses the localized login failure message when the login request cannot be fetched", async () => {
     vi.mocked(fetchAuthStatus).mockResolvedValue({ authenticated: false });
     vi.mocked(beginAuthLogin).mockRejectedValue(new TypeError("Failed to fetch"));
-    const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+    const openSpy = vi.mocked(window.open);
 
     const { result } = renderHook(() => useAuthController(t), { wrapper: createWrapper() });
 
@@ -246,7 +249,7 @@ describe("useAuthController", () => {
     });
 
     expect(result.current.error).toBe("csghubLoginFailed");
-    expect(openSpy).not.toHaveBeenCalled();
+    expect(openSpy).toHaveBeenCalledWith("about:blank", "_blank");
     expect(window.location.hash).toBe("#/settings");
     expect(window.sessionStorage.getItem(loginPendingStorageKey)).toBeNull();
   });
