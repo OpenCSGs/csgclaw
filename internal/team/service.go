@@ -47,15 +47,16 @@ type Service struct {
 }
 
 type CreateTeamInput struct {
-	RequestID          string `json:"request_id,omitempty"`
-	RequestScope       string
-	ID                 string
-	Title              string
-	Description        string
-	CollaborationGuide string
-	LeadAgentID        string
-	MemberAgentIDs     []string
-	Status             string
+	RequestID                      string `json:"request_id,omitempty"`
+	RequestScope                   string
+	ID                             string
+	Title                          string
+	Description                    string
+	CollaborationGuide             string
+	LeadAgentID                    string
+	MemberAgentIDs                 []string
+	CreateSkippedResourcesByMember []TeamSkippedResourcesByMember
+	Status                         string
 }
 
 type UpdateTeamInput struct {
@@ -339,16 +340,17 @@ func (s *Service) CreateTeam(input CreateTeamInput) (TeamMeta, error) {
 	}
 	eventStart := len(s.events[id])
 	meta := TeamMeta{
-		CreateRequestHash:  key,
-		ID:                 id,
-		Title:              strings.TrimSpace(input.Title),
-		Description:        strings.TrimSpace(input.Description),
-		CollaborationGuide: strings.TrimSpace(input.CollaborationGuide),
-		LeadAgentID:        leadAgentID,
-		MemberAgentIDs:     memberAgentIDs,
-		Status:             status,
-		CreatedAt:          now,
-		UpdatedAt:          now,
+		CreateRequestHash:              key,
+		CreateSkippedResourcesByMember: cloneTeamSkippedResources(input.CreateSkippedResourcesByMember),
+		ID:                             id,
+		Title:                          strings.TrimSpace(input.Title),
+		Description:                    strings.TrimSpace(input.Description),
+		CollaborationGuide:             strings.TrimSpace(input.CollaborationGuide),
+		LeadAgentID:                    leadAgentID,
+		MemberAgentIDs:                 memberAgentIDs,
+		Status:                         status,
+		CreatedAt:                      now,
+		UpdatedAt:                      now,
 	}
 	s.teams[id] = meta
 	s.appendEventLocked(id, TeamEvent{
@@ -2618,7 +2620,20 @@ func (s *Service) bumpApprovalIdentifierLocked(id string) {
 
 func cloneTeamMeta(meta TeamMeta) TeamMeta {
 	meta.MemberAgentIDs = cloneStrings(meta.MemberAgentIDs)
+	meta.CreateSkippedResourcesByMember = cloneTeamSkippedResources(meta.CreateSkippedResourcesByMember)
 	return meta
+}
+
+func cloneTeamSkippedResources(values []TeamSkippedResourcesByMember) []TeamSkippedResourcesByMember {
+	if len(values) == 0 {
+		return nil
+	}
+	cloned := make([]TeamSkippedResourcesByMember, len(values))
+	for i, value := range values {
+		cloned[i] = value
+		cloned[i].Resources = append([]TeamSkippedResource(nil), value.Resources...)
+	}
+	return cloned
 }
 
 func cloneTask(task TeamTask) TeamTask {

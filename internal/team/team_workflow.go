@@ -3,12 +3,13 @@ package team
 import "strings"
 
 type CreateTeamWithMembersInput struct {
-	RequestID          string `json:"request_id,omitempty"`
-	Title              string
-	Description        string
-	CollaborationGuide string
-	LeadAgentID        string
-	MemberAgentIDs     []string
+	RequestID                      string `json:"request_id,omitempty"`
+	Title                          string
+	Description                    string
+	CollaborationGuide             string
+	LeadAgentID                    string
+	MemberAgentIDs                 []string
+	CreateSkippedResourcesByMember []TeamSkippedResourcesByMember
 }
 
 func (s *Service) CreateTeamWithMembers(input CreateTeamWithMembersInput) (TeamMeta, error) {
@@ -22,12 +23,13 @@ func (s *Service) CreateTeamWithMembers(input CreateTeamWithMembersInput) (TeamM
 	}
 
 	return s.CreateTeam(CreateTeamInput{
-		RequestID:          input.RequestID,
-		Title:              strings.TrimSpace(input.Title),
-		Description:        strings.TrimSpace(input.Description),
-		CollaborationGuide: strings.TrimSpace(input.CollaborationGuide),
-		LeadAgentID:        leadAgentID,
-		MemberAgentIDs:     memberAgentIDs,
+		RequestID:                      input.RequestID,
+		Title:                          strings.TrimSpace(input.Title),
+		Description:                    strings.TrimSpace(input.Description),
+		CollaborationGuide:             strings.TrimSpace(input.CollaborationGuide),
+		LeadAgentID:                    leadAgentID,
+		MemberAgentIDs:                 memberAgentIDs,
+		CreateSkippedResourcesByMember: input.CreateSkippedResourcesByMember,
 	})
 }
 

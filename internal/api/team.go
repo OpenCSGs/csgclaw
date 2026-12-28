@@ -134,7 +134,7 @@ func (h *Handler) createTeamFromTemplate(r *http.Request, req apitypes.CreateTea
 		if description := strings.TrimSpace(req.Description); description != "" && description != previous.Description {
 			return teamTemplateCreateResult{}, fmt.Errorf("team creation request already used with different team data")
 		}
-		return teamTemplateCreateResult{team: previous}, nil
+		return teamTemplateCreateResult{team: previous, skipped: apiSkippedResources(previous.CreateSkippedResourcesByMember)}, nil
 	}
 	hubSvc, err := h.hubServiceForRequest(r)
 	if err != nil || hubSvc == nil {
@@ -240,11 +240,40 @@ func (h *Handler) createTeamFromTemplate(r *http.Request, req apitypes.CreateTea
 	created, err := h.teamSvc.CreateTeam(team.CreateTeamInput{
 		RequestID: req.RequestID, RequestScope: requestScope, Title: title, Description: description,
 		CollaborationGuide: item.Team.CollaborationGuide, LeadAgentID: leadAgentID, MemberAgentIDs: workerIDs,
+		CreateSkippedResourcesByMember: teamSkippedResources(skippedByMember),
 	})
 	if err != nil {
 		return teamTemplateCreateResult{}, errors.Join(err, cleanupCreated())
 	}
-	return teamTemplateCreateResult{team: created, skipped: skippedByMember}, nil
+	return teamTemplateCreateResult{team: created, skipped: apiSkippedResources(created.CreateSkippedResourcesByMember)}, nil
+}
+
+func teamSkippedResources(values []teamTemplateMemberSkippedResources) []team.TeamSkippedResourcesByMember {
+	if len(values) == 0 {
+		return nil
+	}
+	out := make([]team.TeamSkippedResourcesByMember, len(values))
+	for i, value := range values {
+		out[i] = team.TeamSkippedResourcesByMember{MemberID: value.MemberID, MemberName: value.MemberName}
+		for _, resource := range value.Resources {
+			out[i].Resources = append(out[i].Resources, team.TeamSkippedResource{Type: resource.Type, Name: resource.Name})
+		}
+	}
+	return out
+}
+
+func apiSkippedResources(values []team.TeamSkippedResourcesByMember) []teamTemplateMemberSkippedResources {
+	if len(values) == 0 {
+		return nil
+	}
+	out := make([]teamTemplateMemberSkippedResources, len(values))
+	for i, value := range values {
+		out[i] = teamTemplateMemberSkippedResources{MemberID: value.MemberID, MemberName: value.MemberName}
+		for _, resource := range value.Resources {
+			out[i].Resources = append(out[i].Resources, mcp.SkippedTemplateResource{Type: resource.Type, Name: resource.Name})
+		}
+	}
+	return out
 }
 
 func (h *Handler) resolveCreateTeamAgents(req apitypes.CreateTeamRequest) (string, []string, error) {

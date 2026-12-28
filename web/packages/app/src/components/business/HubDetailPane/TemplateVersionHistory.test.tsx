@@ -26,7 +26,7 @@ const versions = [
   { revision: 1, message: "initial", created_at: "2026-10-29T01:00:00Z" },
   { revision: 2, message: "updated", created_at: "2026-10-29T02:00:00Z", author: { name: "Alice" } },
 ];
-function mount(onRestored = vi.fn(), selectedTemplate = template) {
+function mount(onRestored = vi.fn(), selectedTemplate: typeof template & { team?: unknown } = template) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(workspaceQueryKeys.hubTemplate(selectedTemplate.id), selectedTemplate);
   client.setQueryData(
@@ -151,6 +151,24 @@ describe("TemplateVersionHistory", () => {
     expect(client.getQueryData(workspaceQueryKeys.hubTemplatesLocal())).toEqual([
       expect.objectContaining({ revision: 1, latest_revision: 2 }),
     ]);
+  });
+  it("invalidates hydrated team details instead of replacing them with the restore summary", async () => {
+    const user = userEvent.setup();
+    const teamTemplate = {
+      ...template,
+      template_type: "team",
+      team: { members: [{ id: "member-1", agent: { id: "agent-1", name: "Writer" } }] },
+    };
+    const { client } = mount(vi.fn(), teamTemplate);
+    await user.click(await screen.findByRole("button", { name: /^V1(?: · Active)?$/ }));
+    await user.click(screen.getByRole("button", { name: "Set as active version" }));
+    await user.click(screen.getByRole("button", { name: "Confirm switch to V1" }));
+    await waitFor(() =>
+      expect(client.getQueryState(workspaceQueryKeys.hubTemplate(template.id))?.isInvalidated).toBe(true),
+    );
+    expect(client.getQueryData(workspaceQueryKeys.hubTemplate(template.id))).toEqual(
+      expect.objectContaining({ team: { members: [{ id: "member-1", agent: { id: "agent-1", name: "Writer" } }] } }),
+    );
   });
   it("switches from V2 to V1 and back to V2 without losing history", async () => {
     const user = userEvent.setup();

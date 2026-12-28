@@ -114,9 +114,14 @@ func TestTeamTemplateSaveAndCreate(t *testing.T) {
 		t.Fatalf("skipped team resources = %+v", skipped)
 	}
 	h.teamSvc = team.NewService(team.WithStore(store))
-	replay, _ := create()
+	replay, replaySkipped := create()
 	if replay.ID != cloned.ID || replay.LeadAgentID != cloned.LeadAgentID {
 		t.Fatalf("retry returned a new team: %+v", replay)
+	}
+	if len(replaySkipped) != len(skipped) || len(replaySkipped) != 2 || replaySkipped[0].MemberID != skipped[0].MemberID ||
+		replaySkipped[0].MemberName != skipped[0].MemberName || len(replaySkipped[0].Resources) != len(skipped[0].Resources) ||
+		replaySkipped[0].Resources[0] != skipped[0].Resources[0] {
+		t.Fatalf("retry skipped team resources = %+v, initial = %+v", replaySkipped, skipped)
 	}
 	createdAgents, err := engine.Agents().List(t.Context(), agentengine.AgentListOptions{})
 	if err != nil || len(createdAgents) != 2 {

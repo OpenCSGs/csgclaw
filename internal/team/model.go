@@ -51,17 +51,30 @@ const (
 
 // TeamMeta is a reusable pool of agents that can execute tasks in any supported channel.
 type TeamMeta struct {
-	CreateRequestHash  string    `json:"create_request_hash,omitempty"`
-	Replayed           bool      `json:"-"`
-	ID                 string    `json:"id"`
-	Title              string    `json:"title"`
-	Description        string    `json:"description,omitempty"`
-	CollaborationGuide string    `json:"collaboration_guide,omitempty"`
-	LeadAgentID        string    `json:"lead_agent_id"`
-	MemberAgentIDs     []string  `json:"member_agent_ids,omitempty"`
-	Status             string    `json:"status"`
-	CreatedAt          time.Time `json:"created_at"`
-	UpdatedAt          time.Time `json:"updated_at"`
+	CreateRequestHash              string                         `json:"create_request_hash,omitempty"`
+	CreateSkippedResourcesByMember []TeamSkippedResourcesByMember `json:"create_skipped_resources_by_member,omitempty"`
+	Replayed                       bool                           `json:"-"`
+	ID                             string                         `json:"id"`
+	Title                          string                         `json:"title"`
+	Description                    string                         `json:"description,omitempty"`
+	CollaborationGuide             string                         `json:"collaboration_guide,omitempty"`
+	LeadAgentID                    string                         `json:"lead_agent_id"`
+	MemberAgentIDs                 []string                       `json:"member_agent_ids,omitempty"`
+	Status                         string                         `json:"status"`
+	CreatedAt                      time.Time                      `json:"created_at"`
+	UpdatedAt                      time.Time                      `json:"updated_at"`
+}
+
+// TeamSkippedResourcesByMember records template resources omitted while creating a team.
+type TeamSkippedResourcesByMember struct {
+	MemberID   string                `json:"member_id"`
+	MemberName string                `json:"member_name"`
+	Resources  []TeamSkippedResource `json:"resources"`
+}
+
+type TeamSkippedResource struct {
+	Type string `json:"type"`
+	Name string `json:"name"`
 }
 
 // MemberPresence captures runtime state derived from room members plus participant identity.

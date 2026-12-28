@@ -103,7 +103,9 @@ export function useTemplateVersions(
       updateHubTemplatesCache(queryClient, (current) =>
         current?.map((item) => (item.id === result.id ? result : item)),
       );
-      queryClient.setQueryData(workspaceQueryKeys.hubTemplate(result.id), result);
+      // Restore returns a catalog summary. Do not put it in the detail cache:
+      // team member agent profiles are hydrated by the detail endpoint.
+      void queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.hubTemplate(result.id) });
       void queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.hubWorkspaceScope(result.id) });
       void queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.hubWorkspaceFileScope(result.id) });
       onRestored?.(result);
