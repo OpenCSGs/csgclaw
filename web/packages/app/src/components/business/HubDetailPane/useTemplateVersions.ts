@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { updateHubTemplatesCache, workspaceQueryKeys } from "@/hooks/workspace/workspaceQueries";
+import { hasCompleteHubTemplateDetail } from "@/models/hubWorkspace";
 import {
   fetchTemplateVersions,
   deleteTemplateVersion,
@@ -103,9 +104,12 @@ export function useTemplateVersions(
       updateHubTemplatesCache(queryClient, (current) =>
         current?.map((item) => (item.id === result.id ? result : item)),
       );
-      // Restore returns a catalog summary. Do not put it in the detail cache:
-      // team member agent profiles are hydrated by the detail endpoint.
-      void queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.hubTemplate(result.id) });
+      if (hasCompleteHubTemplateDetail(result)) {
+        queryClient.setQueryData(workspaceQueryKeys.hubTemplate(result.id), result);
+      } else {
+        // Team restore returns a catalog summary without member agent profiles.
+        void queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.hubTemplate(result.id) });
+      }
       void queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.hubWorkspaceScope(result.id) });
       void queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.hubWorkspaceFileScope(result.id) });
       onRestored?.(result);

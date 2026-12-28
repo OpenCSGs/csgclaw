@@ -78,6 +78,19 @@ function templateIsAtLeastAsFresh(
   return candidateRevision >= currentRevision;
 }
 
+export function isAuthoritativeHubTemplateDetail(
+  detail: HubTemplate | null | undefined,
+  selected: HubTemplate | null | undefined,
+  canUseSelected: boolean,
+): boolean {
+  if (!detail?.id) return false;
+  if (!selected) return true;
+  if (detail.id !== selected.id) return false;
+  const selectedTeamRevision = selected.template_type === "team" && !canUseSelected ? selected.revision : undefined;
+  if (typeof selectedTeamRevision === "number") return detail.revision === selectedTeamRevision;
+  return templateIsAtLeastAsFresh(detail, selected) || !canUseSelected;
+}
+
 export function resolveRouteDrivenHubSelection(
   activePane: WorkspacePane,
   selection: HubSelectionState,
@@ -226,12 +239,15 @@ export function useWorkspaceHubSelection({
   // two sources and can be newer than a selected row from the other source.
   // Revision is the content version; updated_at breaks ties. A successful
   // restore writes both caches, so it does not need timestamp priority.
-  const detailMatchesSelection = hubTemplateDetailQuery.data?.id === selectedHubTemplateId;
-  const detailIsLatest =
-    detailMatchesSelection && templateIsAtLeastAsFresh(hubTemplateDetailQuery.data, selectedHubTemplate);
   // A partial catalog row (no positive revision) is not enough for the profile;
-  // keep the detail fallback even when the row was written more recently.
-  const detailIsAuthoritative = detailMatchesSelection && (detailIsLatest || !canUseSelectedHubTemplate);
+  // keep the detail fallback even when the row was written more recently. A
+  // versioned team summary is different: only its matching detail can supply
+  // member profiles, so a previous revision must not remain visible on failure.
+  const detailIsAuthoritative = isAuthoritativeHubTemplateDetail(
+    hubTemplateDetailQuery.data,
+    selectedHubTemplate,
+    canUseSelectedHubTemplate,
+  );
   const activeTemplate = detailIsAuthoritative ? hubTemplateDetailQuery.data : selectedHubTemplate;
   const workspaceVersion = JSON.stringify([
     selectedHubTemplateId,

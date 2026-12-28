@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TemplateVersionHistory } from "./TemplateVersionHistory";
 import {
+  fetchHubTemplate,
   fetchTemplateVersions,
   fetchTemplateVersionWorkspace,
   fetchTemplateVersionFile,
@@ -12,7 +13,7 @@ import {
   deleteTemplateVersion,
 } from "@/api/hub";
 import { workspaceQueryKeys, useWorkspaceHubTemplateQuery } from "@/hooks/workspace/workspaceQueries";
-import { fetchHubTemplate } from "@/api/hub";
+import type { HubTemplate } from "@/models/hubWorkspace";
 import { createTranslator } from "@/shared/i18n";
 
 vi.mock("@/api/hub", () => ({
@@ -23,12 +24,18 @@ vi.mock("@/api/hub", () => ({
   deleteTemplateVersion: vi.fn(),
   fetchHubTemplate: vi.fn(),
 }));
-const template = { id: "local.Reviewer", uid: "stable-id", revision: 2, name: "Reviewer", source: { kind: "local" } };
+const template: HubTemplate = {
+  id: "local.Reviewer",
+  uid: "stable-id",
+  revision: 2,
+  name: "Reviewer",
+  source: { kind: "local" },
+};
 const versions = [
   { revision: 1, message: "initial", created_at: "2026-10-29T01:00:00Z" },
   { revision: 2, message: "updated", created_at: "2026-10-29T02:00:00Z", author: { name: "Alice" } },
 ];
-function mount(onRestored = vi.fn(), selectedTemplate: typeof template & { team?: unknown } = template) {
+function mount(onRestored = vi.fn(), selectedTemplate: HubTemplate = template) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(workspaceQueryKeys.hubTemplate(selectedTemplate.id), selectedTemplate);
   client.setQueryData(
@@ -154,25 +161,36 @@ describe("TemplateVersionHistory", () => {
       expect.objectContaining({ revision: 1, latest_revision: 2 }),
     ]);
   });
-  it("invalidates hydrated team details instead of replacing them with the restore summary", async () => {
+  it("refetches hydrated team details after restoring a version", async () => {
     const user = userEvent.setup();
-    const teamTemplate = {
+    const teamData: NonNullable<HubTemplate["team"]> = {
+      title: "Team",
+      lead_member_id: "member-1",
+      members: [
+        {
+          id: "member-1",
+          name: "Writer",
+          path: "agents/member-1",
+          agent: { description: "Writer V2 profile" },
+        },
+      ],
+    };
+    const teamTemplate: HubTemplate = {
       ...template,
       template_type: "team",
-      team: {
-        title: "Team",
-        lead_member_id: "member-1",
-        members: [
-          { id: "member-1", name: "Writer", path: "agents/member-1", agent: { id: "agent-1", name: "Writer" } },
-        ],
-      },
+      team: teamData,
     };
     const detailV2 = {
       ...teamTemplate,
       team: {
-        ...teamTemplate.team,
+        ...teamData,
         members: [
-          { id: "member-1", name: "Writer", path: "agents/member-1", agent: { id: "agent-1", name: "Writer V2" } },
+          {
+            id: "member-1",
+            name: "Writer",
+            path: "agents/member-1",
+            agent: { description: "Writer V2 profile" },
+          },
         ],
       },
     };
@@ -180,20 +198,34 @@ describe("TemplateVersionHistory", () => {
       ...teamTemplate,
       revision: 1,
       team: {
-        ...teamTemplate.team,
+        ...teamData,
         members: [
-          { id: "member-1", name: "Writer", path: "agents/member-1", agent: { id: "agent-1", name: "Writer V1" } },
+          {
+            id: "member-1",
+            name: "Writer",
+            path: "agents/member-1",
+            agent: { description: "Writer V1 profile" },
+          },
         ],
       },
     };
+    const memberSummary = { ...teamData.members[0], agent: null };
+    vi.mocked(restoreTemplateVersion).mockResolvedValueOnce({
+      ...teamTemplate,
+      revision: 1,
+      team: { ...teamData, members: [memberSummary] },
+    });
     vi.mocked(fetchHubTemplate).mockResolvedValueOnce(detailV2).mockResolvedValueOnce(detailV1);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    client.setQueryData(workspaceQueryKeys.hubTemplate(teamTemplate.id), detailV2);
+    const teamTemplateID = teamTemplate.id ?? "";
+    client.setQueryData(workspaceQueryKeys.hubTemplate(teamTemplateID), detailV2);
     function Harness() {
-      const detail = useWorkspaceHubTemplateQuery(teamTemplate.id, { enabled: true });
+      const detail = useWorkspaceHubTemplateQuery(teamTemplateID, { enabled: true });
       return (
         <>
-          <output aria-label="Hydrated member">{detail.data?.team?.members?.[0]?.agent?.name ?? "loading"}</output>
+          <output aria-label="Hydrated member">
+            {detail.data?.team?.members?.[0]?.agent?.description ?? "loading"}
+          </output>
           <TemplateVersionHistory template={teamTemplate} locale="en" t={createTranslator("en")} />
         </>
       );
@@ -206,23 +238,12 @@ describe("TemplateVersionHistory", () => {
     await user.click(await screen.findByRole("button", { name: /^V1(?: · Active)?$/ }));
     await user.click(screen.getByRole("button", { name: "Set as active version" }));
     await user.click(screen.getByRole("button", { name: "Confirm switch to V1" }));
-    await waitFor(() => expect(screen.getByLabelText("Hydrated member")).toHaveTextContent("Writer V1"));
+    await waitFor(() => expect(screen.getByLabelText("Hydrated member")).toHaveTextContent("Writer V1 profile"));
     expect(fetchHubTemplate).toHaveBeenCalledTimes(2);
-    expect(client.getQueryData(workspaceQueryKeys.hubTemplate(template.id))).toEqual(
-      expect.objectContaining({
-        revision: 1,
-        team: {
-          members: [
-            {
-              id: "member-1",
-              name: "Writer",
-              path: "agents/member-1",
-              agent: { id: "agent-1", name: "Writer V1" },
-            },
-          ],
-        },
-      }),
-    );
+    expect(client.getQueryData(workspaceQueryKeys.hubTemplate(template.id))).toMatchObject({
+      revision: 1,
+      team: { members: [{ agent: { description: "Writer V1 profile" } }] },
+    });
   });
   it("switches from V2 to V1 and back to V2 without losing history", async () => {
     const user = userEvent.setup();
