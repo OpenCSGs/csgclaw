@@ -20,8 +20,11 @@ import (
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/channel/csgclaw/delivery"
 	"csgclaw/internal/conversationresource"
+	"csgclaw/internal/diagnostics"
 	"csgclaw/internal/identity"
 	"csgclaw/internal/im"
+	"csgclaw/internal/llm"
+	"csgclaw/internal/modelprovider"
 	agentruntime "csgclaw/internal/runtime"
 )
 
@@ -304,8 +307,10 @@ func (h *Handler) runSessionResponse(ctx context.Context, w http.ResponseWriter,
 
 	acceptUserInput := input.userInput
 	var eventStream *agentSessionEventStream
+	var modelFailure llm.TurnFailure
 	var sink agentengine.EventSink
 	if stream {
+		runCtx = modelFailure.WithContext(runCtx)
 		w.Header().Add("Vary", "Prefer")
 		if input.reasoningSummary {
 			w.Header().Set("Preference-Applied", agentSessionReasoningSummaryPreference)
@@ -391,6 +396,9 @@ func (h *Handler) runSessionResponse(ctx context.Context, w http.ResponseWriter,
 		Interaction:                 policy,
 		Input:                       turnInput,
 	}, sink)
+	if eventStream != nil && result.Status == agentengine.TurnFailed {
+		eventStream.rateLimitCode, eventStream.resetSeconds = sessionRateLimit(result.Error, modelFailure.Latest())
+	}
 	cancelled = result.Status == agentengine.TurnCanceled
 	if !acceptUserInput {
 		result.Interactions = nil
@@ -972,6 +980,8 @@ func decodeStrictAgentSessionJSON(raw json.RawMessage, dst any) error {
 }
 
 type agentSessionEventStream struct {
+	rateLimitCode string
+	resetSeconds  int64
 	writer        http.ResponseWriter
 	flusher       *http.ResponseController
 	writeMu       sync.Mutex
@@ -1431,13 +1441,50 @@ func (s *agentSessionEventStream) writeToolResult(toolID, status, output string)
 	return s.closeContentBlock()
 }
 
+func sessionRateLimit(turnErr *agentengine.TurnError, failure diagnostics.ModelRequestStatus) (string, int64) {
+	// Only known public codes may cross the session boundary. A runtime may
+	// also report a specific code directly instead of wrapping the failure.
+	known := func(code string) bool {
+		return code == "upstream_rate_limit_exceeded" || modelprovider.UpstreamStatusForErrorCode(code) == http.StatusTooManyRequests
+	}
+	if turnErr != nil && turnErr.Code != "" && turnErr.Code != agentengine.ErrorRuntimeFailed {
+		code := strings.ToLower(strings.TrimSpace(string(turnErr.Code)))
+		if !known(code) {
+			return "", 0
+		}
+		if failure.State == "failed" && failure.Code == code {
+			return code, failure.RetryAfterSeconds
+		}
+		return code, 0
+	}
+	if failure.State != "failed" || (failure.HTTPStatus != http.StatusTooManyRequests && failure.HTTPStatus != http.StatusOK) {
+		return "", 0
+	}
+	code := strings.ToLower(strings.TrimSpace(failure.Code))
+	if !known(code) {
+		if failure.HTTPStatus != http.StatusTooManyRequests {
+			return "", 0
+		}
+		code = modelprovider.FallbackUpstreamErrorCode(http.StatusTooManyRequests)
+	}
+	return code, failure.RetryAfterSeconds
+}
+
 func (s *agentSessionEventStream) writeFailure(response agentSessionResponse, cause error) {
 	s.stopHeartbeat()
 	_ = s.flushPendingText(true)
 	_ = s.closeContentBlock()
-	_ = s.write("error", map[string]any{"error": map[string]any{
+	detail := map[string]any{
 		"type": "server_error", "message": cause.Error(), "request_id": response.ID,
-	}})
+	}
+	if code := s.rateLimitCode; code != "" {
+		detail["status"], detail["code"] = http.StatusTooManyRequests, code
+		detail["message"] = modelprovider.FriendlyUpstreamErrorMessage(http.StatusTooManyRequests, code)
+		if s.resetSeconds > 0 {
+			detail["reset_seconds"] = s.resetSeconds
+		}
+	}
+	_ = s.write("error", map[string]any{"error": detail})
 	_ = s.write("message_delta", map[string]any{
 		"delta": map[string]any{"stop_reason": "error", "stop_sequence": nil},
 	})

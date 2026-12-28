@@ -168,12 +168,7 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 				return nil, readErr
 			}
 			var failure struct {
-				Error struct {
-					Code              string `json:"code"`
-					Message           string `json:"message"`
-					LastUpstreamError string `json:"last_upstream_error"`
-					ResetSeconds      int    `json:"reset_seconds"`
-				} `json:"error"`
+				Error modelErrorDetail `json:"error"`
 			}
 			decodeErr := json.Unmarshal(body, &failure)
 			if response.StatusCode == http.StatusTooManyRequests {
@@ -203,9 +198,11 @@ func (s *Service) modelRequestWithRecovery(client *http.Client, req *http.Reques
 		if !retry {
 			status.Attempt, status.MaxAttempts = attempt+1, attempts
 			if exchange != nil {
+				// Quota errors and exhausted retries can carry a wait even
+				// when the per-retry wait limit was never reached.
+				status.RetryAfterSeconds = int64(math.Ceil(retryAfter.Seconds()))
 				if waitLimitExceeded {
 					if retryAfter > maxGatewayRetryWait {
-						status.RetryAfterSeconds = int64(math.Ceil(retryAfter.Seconds()))
 						status.RetryWaitLimitSeconds = int64(maxGatewayRetryWait / time.Second)
 					} else {
 						status.RetryBudgetSeconds = budgetSeconds
@@ -292,6 +289,33 @@ func (q *gatewayRetryQueue) schedule(req *http.Request, code string, attempt int
 	}
 	q.next[key] = now.Add(delay + 250*time.Millisecond)
 	return delay, true
+}
+
+type modelErrorDetail struct {
+	Code              string `json:"code"`
+	Message           string `json:"message"`
+	LastUpstreamError string `json:"last_upstream_error"`
+	ResetSeconds      int    `json:"reset_seconds"`
+}
+
+// A Responses stream may fail after HTTP 200, with the detail in a flat
+// error event, error, or response.error.
+func streamRetryAfter(header string, data []byte) int64 {
+	var event struct {
+		modelErrorDetail
+		Error    *modelErrorDetail `json:"error"`
+		Response struct {
+			Error *modelErrorDetail `json:"error"`
+		} `json:"response"`
+	}
+	_ = json.Unmarshal(data, &event)
+	detail := &event.modelErrorDetail
+	if event.Response.Error != nil {
+		detail = event.Response.Error
+	} else if event.Error != nil {
+		detail = event.Error
+	}
+	return int64(math.Ceil(modelRetryAfter(header, detail.ResetSeconds, detail.Message, time.Now()).Seconds()))
 }
 
 func modelRetryAfter(header string, resetSeconds int, message string, now time.Time) time.Duration {

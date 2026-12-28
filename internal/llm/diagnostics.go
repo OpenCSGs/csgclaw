@@ -145,7 +145,7 @@ func (s *Service) modelRequestAttempt(client *http.Client, req *http.Request, st
 		update(resp.StatusCode, nil)
 	}
 	observeAttemptUsage(resp, stream, modelusage.RequestObserver(req.Context()), observation)
-	if finish != nil || managed {
+	if finish != nil || managed || (stream && req.Context().Value(turnFailureKey{}) != nil) {
 		resp.Body = &observedModelBody{
 			ReadCloser: resp.Body, started: start, status: resp.StatusCode, stream: strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream"),
 			update: update, finish: finish, response: resp, ctx: req.Context(), strict: managed, chat: operation == "chat/completions",
@@ -342,6 +342,9 @@ func (b *observedModelBody) complete(outcome string, err error) {
 	data, protocolFailed := b.errorEvent, b.protocolFailed
 	b.mu.Unlock()
 	status := modelRequestFailure(b.ctx, b.response, data, err)
+	if b.response != nil && status.Category == "rate_limit" {
+		status.RetryAfterSeconds = streamRetryAfter(b.response.Header.Get("Retry-After"), data)
+	}
 	if status.Category != "timeout" && status.Category != "rate_limit" {
 		status.Category = "stream_interrupted"
 		if protocolFailed && status.Code != "" && status.Source == "model" {

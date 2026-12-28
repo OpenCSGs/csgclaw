@@ -237,7 +237,7 @@ func TestRepeatedResetDoesNotMisreportTheServerWait(t *testing.T) {
 		}
 		resp.Body.Close()
 		final := ctx.Value(modelExchangeKey{}).(*modelExchange).failure.Load()
-		if final == nil || final.RetryBudgetSeconds != 90 || final.RetryWaitLimitSeconds != 0 || final.Attempt != 3 ||
+		if final == nil || final.RetryAfterSeconds != 32 || final.RetryBudgetSeconds != 90 || final.RetryWaitLimitSeconds != 0 || final.Attempt != 3 ||
 			calls != 3 || time.Since(start) < 64*time.Second || time.Since(start) > gatewayRetryBudget {
 			t.Fatalf("attempts=%d elapsed=%v failure=%+v", calls, time.Since(start), final)
 		}

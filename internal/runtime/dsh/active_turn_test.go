@@ -7,7 +7,7 @@ import (
 	"csgclaw/internal/agentengine/contract"
 )
 
-func TestActiveTurnIDRequiresMatchingLiveDSHSession(t *testing.T) {
+func TestActiveTurnRequiresMatchingLiveDSHSession(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	proc := &process{meta: runtimeMetadata{AgentID: "agent-alice"}, active: map[string]*activeTurn{
@@ -17,8 +17,9 @@ func TestActiveTurnIDRequiresMatchingLiveDSHSession(t *testing.T) {
 	rt := &Runtime{processes: map[string]*process{"rt-alice": proc}}
 	check := func(agent, session string, want contract.TurnID) {
 		t.Helper()
-		if got := rt.ActiveTurnID(agent, session); got != want {
-			t.Errorf("ActiveTurnID(%q, %q) = %q, want %q", agent, session, got, want)
+		got, turn := rt.ActiveTurn(agent, session)
+		if got != want || (want == "") != (turn == nil) || want != "" && turn != proc.active[session].ctx {
+			t.Errorf("ActiveTurn(%q, %q) = %q, want %q and its matching context", agent, session, got, want)
 		}
 	}
 	check("agent-alice", "one", "turn-one")

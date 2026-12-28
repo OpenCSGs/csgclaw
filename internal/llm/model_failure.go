@@ -31,7 +31,8 @@ func modelRequestFailure(ctx context.Context, response *http.Response, body []by
 			status.Source = "gateway"
 		}
 		switch {
-		case response.StatusCode == http.StatusTooManyRequests || temporaryRateLimit(status.Code):
+		case response.StatusCode == http.StatusTooManyRequests || temporaryRateLimit(status.Code) ||
+			(response.StatusCode == http.StatusOK && status.Code == "token_plan_quota_exceeded"):
 			status.Category = "rate_limit"
 		case response.StatusCode == http.StatusGatewayTimeout || strings.Contains(status.Code, "timeout"):
 			status.Category = "timeout"
@@ -94,6 +95,7 @@ func reportModelRequestFailure(ctx context.Context, status diagnostics.ModelRequ
 	if status.RequestID == "" || ctx.Err() != nil {
 		return
 	}
+	recordTurnFailure(ctx, status)
 	if exchange, _ := ctx.Value(modelExchangeKey{}).(*modelExchange); exchange != nil {
 		exchange.streamRetry.FinishStreamRetry(&status)
 	}

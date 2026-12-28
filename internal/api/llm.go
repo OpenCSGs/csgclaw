@@ -391,11 +391,12 @@ func (h *Handler) withDSHTurn(r *http.Request, agentID string) *http.Request {
 	if rt == nil {
 		return r
 	}
-	turn := rt.ActiveTurnID(agentID, session)
+	turn, turnCtx := rt.ActiveTurn(agentID, session)
 	if turn == "" {
 		return r
 	}
-	return r.WithContext(llm.WithNativeRequestMetadata(r.Context(), session, string(turn)))
+	ctx := llm.WithTurnFailure(r.Context(), turnCtx)
+	return r.WithContext(llm.WithNativeRequestMetadata(ctx, session, string(turn)))
 }
 
 // Codex includes stable session and turn IDs on each HTTP model request.
@@ -429,6 +430,7 @@ func (h *Handler) withAutoRouteScope(ctx context.Context, agentID, threadID, tur
 	lookup func(string, string, string) (context.Context, string, context.Context)) context.Context {
 	if lookup != nil {
 		turn, conversation, binding := lookup(agentID, threadID, turnID)
+		ctx = llm.WithTurnFailure(ctx, turn)
 		return llm.WithAutoRouteScope(ctx, turn, conversation, binding)
 	}
 	return llm.WithAutoRouteScope(ctx, nil, "", nil)

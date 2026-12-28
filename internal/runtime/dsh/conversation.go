@@ -33,9 +33,9 @@ type sessionResult struct {
 	ConfigOptions []json.RawMessage `json:"configOptions"`
 }
 
-// ActiveTurnID matches the session header on a DSH model request to the
+// ActiveTurn matches the session header on a DSH model request to the
 // prompt that owns it. A single Agent may run several sessions concurrently.
-func (r *Runtime) ActiveTurnID(agentID, sessionID string) contract.TurnID {
+func (r *Runtime) ActiveTurn(agentID, sessionID string) (contract.TurnID, context.Context) {
 	agentID = identity.CanonicalAgentID(agentID)
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -43,13 +43,13 @@ func (r *Runtime) ActiveTurnID(agentID, sessionID string) contract.TurnID {
 		proc.mu.Lock()
 		turn := proc.active[sessionID]
 		if turn != nil && proc.meta.AgentID == agentID && turn.ctx.Err() == nil {
-			id := turn.request.ID
+			id, ctx := turn.request.ID, turn.ctx
 			proc.mu.Unlock()
-			return id
+			return id, ctx
 		}
 		proc.mu.Unlock()
 	}
-	return ""
+	return "", nil
 }
 
 func (c *conversation) Run(ctx context.Context, request contract.TurnRequest, sink contract.EventSink) contract.TurnResult {
