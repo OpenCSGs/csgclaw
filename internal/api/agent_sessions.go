@@ -23,7 +23,6 @@ import (
 	"csgclaw/internal/diagnostics"
 	"csgclaw/internal/identity"
 	"csgclaw/internal/im"
-	"csgclaw/internal/llm"
 	"csgclaw/internal/modelprovider"
 	agentruntime "csgclaw/internal/runtime"
 )
@@ -307,7 +306,7 @@ func (h *Handler) runSessionResponse(ctx context.Context, w http.ResponseWriter,
 
 	acceptUserInput := input.userInput
 	var eventStream *agentSessionEventStream
-	var modelFailure llm.TurnFailure
+	var modelFailure diagnostics.TurnFailure
 	var sink agentengine.EventSink
 	if stream {
 		runCtx = modelFailure.WithContext(runCtx)
@@ -1462,7 +1461,7 @@ func sessionRateLimit(turnErr *agentengine.TurnError, failure diagnostics.ModelR
 	}
 	code := strings.ToLower(strings.TrimSpace(failure.Code))
 	if !known(code) {
-		if failure.HTTPStatus != http.StatusTooManyRequests {
+		if failure.HTTPStatus != http.StatusTooManyRequests && failure.Category != "rate_limit" {
 			return "", 0
 		}
 		code = modelprovider.FallbackUpstreamErrorCode(http.StatusTooManyRequests)

@@ -4,8 +4,47 @@ import (
 	"testing"
 
 	"csgclaw/internal/agentengine/contract"
+	"csgclaw/internal/diagnostics"
 	"csgclaw/internal/modelusage"
 )
+
+func TestNativeTurnFailureWaitsForConfirmedID(t *testing.T) {
+	for _, viaEvent := range []bool{false, true} {
+		manager := newAppServerManager(managerDeps{})
+		rt := New(Dependencies{Manager: manager})
+		live := &liveSession{spec: SessionSpec{AgentID: canonicalRuntimeAgentID("alice")}}
+		manager.sessions["runtime"] = live
+		waiter, err := live.registerAppServerTurnWaiter("thread")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result diagnostics.TurnFailure
+		live.setAppServerTurnContext("thread", waiter, result.WithContext(t.Context()))
+		for _, id := range []string{"first", "stale"} {
+			f := rt.ModelTurnFailure("alice", "thread", id)
+			f.Begin(id)
+			f.Record(diagnostics.ModelRequestStatus{RequestID: id, State: "failed", HTTPStatus: 429, Code: "queue_full", RetryAfterSeconds: 67})
+		}
+		if result.Latest().State != "" || waiter.currentTurnID() != "" {
+			t.Fatal("HTTP request established native identity")
+		}
+		if viaEvent {
+			waiter.apply(&appServerTurnResult{started: true, turnID: "first"})
+		} else {
+			waiter.setTurnID("first")
+		}
+		if rt.ModelTurnFailure("alice", "thread", "stale") != nil || rt.ModelTurnFailure("bob", "thread", "first") != nil {
+			t.Fatal("unrelated request could overwrite a confirmed turn")
+		}
+		live.clearAppServerTurnContext("thread", waiter)
+		if got := result.Latest(); got.RequestID != "first" || got.RetryAfterSeconds != 67 {
+			t.Fatalf("confirmed failure = %+v", got)
+		}
+		if rt.ModelTurnFailure("alice", "thread", "first") != nil {
+			t.Fatal("observer survived turn cleanup")
+		}
+	}
+}
 
 func TestNativeTurnModelAndUsageFindOwningRuntime(t *testing.T) {
 	manager := newAppServerManager(managerDeps{EventSink: &recordingSink{}})

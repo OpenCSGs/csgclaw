@@ -2194,8 +2194,9 @@ func (s *liveSession) removeAppServerTurnWaiter(threadID string, waiter *appServ
 }
 
 type appServerTurnContext struct {
-	waiter *appServerTurnWaiter
-	ctx    context.Context
+	waiter   *appServerTurnWaiter
+	ctx      context.Context
+	failures map[string]*diagnostics.TurnFailure // Native turn ID, guarded by liveSession.mu.
 }
 
 func (s *liveSession) setAppServerTurnContext(threadID string, waiter *appServerTurnWaiter, ctx context.Context) {
@@ -2208,7 +2209,11 @@ func (s *liveSession) setAppServerTurnContext(threadID string, waiter *appServer
 	if s.turnContexts == nil {
 		s.turnContexts = make(map[string]appServerTurnContext)
 	}
-	s.turnContexts[threadID] = appServerTurnContext{waiter: waiter, ctx: ctx}
+	active := appServerTurnContext{waiter: waiter, ctx: ctx}
+	if diagnostics.TurnFailureFrom(ctx) != nil {
+		active.failures = make(map[string]*diagnostics.TurnFailure)
+	}
+	s.turnContexts[threadID] = active
 }
 
 func (s *liveSession) clearAppServerTurnContext(threadID string, waiter *appServerTurnWaiter) {
@@ -2220,6 +2225,11 @@ func (s *liveSession) clearAppServerTurnContext(threadID string, waiter *appServ
 	threadID = strings.TrimSpace(threadID)
 	active, ok := s.turnContexts[threadID]
 	if ok && active.waiter == waiter {
+		// Only turn/start or turn/started can confirm which model requests
+		// belong to this turn. Never trust ingress headers to establish it.
+		if active.failures != nil {
+			diagnostics.TurnFailureFrom(active.ctx).ResolveNative(active.failures[waiter.currentTurnID()])
+		}
 		delete(s.turnContexts, threadID)
 	}
 }

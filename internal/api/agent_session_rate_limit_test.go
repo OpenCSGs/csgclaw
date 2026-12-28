@@ -31,6 +31,7 @@ func TestAgentSessionRateLimitSSE(t *testing.T) {
 		{"quota", "5", `{"error":{"code":"token_plan_quota_exceeded","reset_seconds":12}}`, "token_plan_quota_exceeded", 12},
 		{"no wait", "", `{"error":{"code":"token_plan_quota_exceeded","reset_seconds":0}}`, "token_plan_quota_exceeded", 0},
 		{"private code", "75", `{"error":{"code":"private-provider","message":"private-body"}}`, "rate_limit_exceeded", 75},
+		{"stream alias", "", "event: error\ndata: " + `{"type":"error","error":{"code":"too_many_requests","reset_seconds":9}}` + "\n\n", "rate_limit_exceeded", 9},
 		{"stream", "", "event: response.failed\ndata: " + `{"type":"response.failed","response":{"error":{"code":"upstream_rate_limit_exceeded","reset_seconds":8}}}` + "\n\n", "upstream_rate_limit_exceeded", 8},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -111,7 +112,7 @@ func TestSessionRateLimitNativeTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var failure llm.TurnFailure
+	var failure diagnostics.TurnFailure
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(429)

@@ -145,7 +145,7 @@ func (s *Service) modelRequestAttempt(client *http.Client, req *http.Request, st
 		update(resp.StatusCode, nil)
 	}
 	observeAttemptUsage(resp, stream, modelusage.RequestObserver(req.Context()), observation)
-	if finish != nil || managed || (stream && req.Context().Value(turnFailureKey{}) != nil) {
+	if finish != nil || managed || (stream && diagnostics.TurnFailureFrom(req.Context()) != nil) {
 		resp.Body = &observedModelBody{
 			ReadCloser: resp.Body, started: start, status: resp.StatusCode, stream: strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream"),
 			update: update, finish: finish, response: resp, ctx: req.Context(), strict: managed, chat: operation == "chat/completions",

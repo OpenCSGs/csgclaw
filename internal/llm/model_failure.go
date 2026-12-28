@@ -95,7 +95,7 @@ func reportModelRequestFailure(ctx context.Context, status diagnostics.ModelRequ
 	if status.RequestID == "" || ctx.Err() != nil {
 		return
 	}
-	recordTurnFailure(ctx, status)
+	diagnostics.TurnFailureFrom(ctx).Record(status)
 	if exchange, _ := ctx.Value(modelExchangeKey{}).(*modelExchange); exchange != nil {
 		exchange.streamRetry.FinishStreamRetry(&status)
 	}

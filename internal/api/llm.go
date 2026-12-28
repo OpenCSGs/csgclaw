@@ -395,7 +395,7 @@ func (h *Handler) withDSHTurn(r *http.Request, agentID string) *http.Request {
 	if turn == "" {
 		return r
 	}
-	ctx := llm.WithTurnFailure(r.Context(), turnCtx)
+	ctx := diagnostics.TurnFailureFrom(turnCtx).WithContext(r.Context())
 	return r.WithContext(llm.WithNativeRequestMetadata(ctx, session, string(turn)))
 }
 
@@ -414,6 +414,7 @@ func (h *Handler) withLLMDiagnostic(r *http.Request, agentID string) *http.Reque
 	}
 	if runtime := h.connectorCodexRuntime(); runtime != nil {
 		lookup = runtime.AgentRouteContext
+		ctx = runtime.ModelTurnFailure(agentID, threadID, turnID).WithContext(ctx)
 		ctx = modelusage.WithRequestObserver(ctx, func(usage *modelusage.Usage) {
 			runtime.ObserveModelResponseUsage(agentID, threadID, turnID, usage)
 		})
@@ -430,7 +431,6 @@ func (h *Handler) withAutoRouteScope(ctx context.Context, agentID, threadID, tur
 	lookup func(string, string, string) (context.Context, string, context.Context)) context.Context {
 	if lookup != nil {
 		turn, conversation, binding := lookup(agentID, threadID, turnID)
-		ctx = llm.WithTurnFailure(ctx, turn)
 		return llm.WithAutoRouteScope(ctx, turn, conversation, binding)
 	}
 	return llm.WithAutoRouteScope(ctx, nil, "", nil)

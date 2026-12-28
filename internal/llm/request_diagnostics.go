@@ -98,7 +98,7 @@ func (s *Service) withModelRequestContext(ctx context.Context, agentID string, p
 		provider = profile.Provider
 	}
 	metadata := modelRequestContext{rand.Text(), agentID, provider, profile.ModelID, input.Model}
-	beginTurnRequest(ctx, metadata.id)
+	diagnostics.TurnFailureFrom(ctx).Begin(metadata.id)
 	secrets := []string{profile.APIKey}
 	for key, value := range profile.Headers {
 		if strings.Contains(strings.ToLower(key), "key") || strings.Contains(strings.ToLower(key), "token") || strings.EqualFold(key, "Authorization") {
