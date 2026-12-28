@@ -1,6 +1,9 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { GlobalNoticeProvider, useGlobalNotice } from "@/components/ui";
+import { styleRules } from "../helpers/styleRules";
 
 function Harness() {
   const { showNotice } = useGlobalNotice();
@@ -36,5 +39,16 @@ describe("GlobalNotice", () => {
 
     await user.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByText("Install Node.js first")).not.toBeInTheDocument();
+  });
+
+  it("stays below the desktop titlebar and out of its drag region", () => {
+    const source = readFileSync(resolve("../csgclaw-ui/src/components/GlobalNotice/GlobalNotice.module.css"), "utf8");
+    const viewport = styleRules(source).find((rule) => rule.selectorText === ".global-notice-viewport");
+    const top = viewport?.style.getPropertyValue("top") ?? "";
+
+    expect(top).toContain("--app-overlay-top-inset");
+    expect(top).toMatch(/20px\s*\+/);
+    expect(top).toMatch(/--app-overlay-top-inset,\s*0px\)/);
+    expect(source).toMatch(/\.global-notice-viewport\s*\{[^}]*-webkit-app-region:\s*no-drag/);
   });
 });

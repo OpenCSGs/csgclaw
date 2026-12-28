@@ -1,7 +1,10 @@
 /*! Derived from CSGClaw. Modified for standalone csgclaw-ui distribution. */
 .global-notice-viewport {
   position: fixed;
-  top: 20px;
+  top: calc(
+    20px +
+      var(--csgclaw-ui-app-overlay-top-inset, var(--app-overlay-top-inset, 0px))
+  );
   left: 50%;
   z-index: var(--csgclaw-ui-z-tooltip);
   display: flex;
@@ -12,6 +15,8 @@
   list-style: none;
   transform: translateX(-50%);
   outline: none;
+  /* The desktop titlebar is an Electron drag region; keep the notice below it and clickable. */
+  -webkit-app-region: no-drag;
 }
 
 .global-notice {
