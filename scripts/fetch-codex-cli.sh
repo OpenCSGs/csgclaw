@@ -9,7 +9,7 @@ fi
 GOOS_TARGET="$1"
 GOARCH_TARGET="$2"
 OUTPUT_DIR="$3"
-CODEX_CLI_DOWNLOAD_BASE_URL="${CODEX_CLI_DOWNLOAD_BASE_URL:-https://csgclaw.opencsg.com/codex-cli}"
+CODEX_CLI_DOWNLOAD_BASE_URL="${CODEX_CLI_DOWNLOAD_BASE_URL:-https://github.com/openai/codex/releases/download}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PLATFORM_MAP_FILE="${SCRIPT_DIR}/codex-cli-platforms.txt"
 CODEX_CLI_VERSION="$(tr -d '\r\n' < "${SCRIPT_DIR}/codex-cli-version.txt")"
@@ -26,7 +26,7 @@ fi
 resolve_platform() {
   awk -v goos="$1" -v goarch="$2" '
     /^[[:space:]]*#/ || NF == 0 { next }
-    $1 == goos && $2 == goarch { print $3, $4, $5; found = 1; exit }
+    $1 == goos && $2 == goarch { print $3, $4; found = 1; exit }
     END { exit !found }
   ' "$PLATFORM_MAP_FILE"
 }
@@ -43,14 +43,14 @@ if ! platform="$(resolve_platform "$GOOS_TARGET" "$GOARCH_TARGET")"; then
   echo "unsupported bundled Codex CLI target: ${GOOS_TARGET}/${GOARCH_TARGET}" >&2
   exit 1
 fi
-read -r download_os download_arch archive_binary <<<"$platform"
-artifact="codex-package_${CODEX_CLI_VERSION}_${GOOS_TARGET}_${GOARCH_TARGET}.tar.gz"
+read -r release_target archive_binary <<<"$platform"
+artifact="codex-package-${release_target}.tar.gz"
 expected_checksum="$(awk -v artifact="$artifact" '$2 == artifact { print $1 }' "${SCRIPT_DIR}/codex-cli-checksums.txt")"
 if [[ ! "$expected_checksum" =~ ^[0-9a-f]{64}$ ]]; then
   echo "missing or invalid Codex CLI checksum: ${artifact}" >&2
   exit 1
 fi
-download_url="${CODEX_CLI_DOWNLOAD_BASE_URL%/}/v${CODEX_CLI_VERSION}/${artifact}"
+download_url="${CODEX_CLI_DOWNLOAD_BASE_URL%/}/rust-v${CODEX_CLI_VERSION}/${artifact}"
 
 verify_checksum() {
   local actual

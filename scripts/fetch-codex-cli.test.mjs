@@ -7,26 +7,33 @@ import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 
 const source = resolve(import.meta.dirname);
+const platforms = [
+  { goos: 'linux', goarch: 'amd64', target: 'x86_64-unknown-linux-musl', executable: 'codex' },
+  { goos: 'linux', goarch: 'arm64', target: 'aarch64-unknown-linux-musl', executable: 'codex' },
+  { goos: 'darwin', goarch: 'amd64', target: 'x86_64-apple-darwin', executable: 'codex' },
+  { goos: 'darwin', goarch: 'arm64', target: 'aarch64-apple-darwin', executable: 'codex' },
+  { goos: 'windows', goarch: 'amd64', target: 'x86_64-pc-windows-msvc', executable: 'codex.exe' },
+  { goos: 'windows', goarch: 'arm64', target: 'aarch64-pc-windows-msvc', executable: 'codex.exe' },
+];
 
-for (const platform of ['darwin', 'windows']) {
+for (const platform of platforms) {
   for (const corrupt of [false, true]) {
-    test(`${platform}: pinned download ${corrupt ? 'rejects corruption and preserves binary' : 'installs verified artifact'}`, () => {
+    test(`${platform.goos}/${platform.goarch}: pinned download ${corrupt ? 'rejects corruption and preserves binary' : 'installs verified artifact'}`, () => {
       const cache = resolve(source, '../.cache/csgclaw-dev');
       mkdirSync(cache, { recursive: true });
       const root = mkdtempSync(join(cache, 'codex-fetch-test-'));
       try {
         const scripts = join(root, 'scripts');
-        const mirror = join(root, 'mirror');
-        const release = join(mirror, 'v1.2.3');
+        const github = join(root, 'github');
+        const release = join(github, 'rust-v1.2.3');
         const output = join(root, 'bundle', 'bin');
         for (const dir of [scripts, release, output]) mkdirSync(dir, { recursive: true });
         for (const file of ['fetch-codex-cli.sh', 'codex-cli-platforms.txt']) {
           copyFileSync(join(source, file), join(scripts, file));
         }
         writeFileSync(join(scripts, 'codex-cli-version.txt'), '1.2.3\n');
-        const isWindows = platform === 'windows';
-        const executable = isWindows ? 'codex.exe' : 'codex';
-        const artifact = `codex-package_1.2.3_${platform}_arm64.tar.gz`;
+        const executable = platform.executable;
+        const artifact = `codex-package-${platform.target}.tar.gz`;
         const artifactPath = join(release, artifact);
         const content = Buffer.from('verified executable\n');
         const packageRoot = join(root, 'package');
@@ -43,11 +50,11 @@ for (const platform of ['darwin', 'windows']) {
         writeFileSync(join(scripts, 'codex-cli-checksums.txt'), `${digest}  ${artifact}\n`);
         if (corrupt) writeFileSync(artifactPath, 'corrupted download');
         writeFileSync(join(output, executable), 'previous executable');
-        const result = spawnSync('bash', [join(scripts, 'fetch-codex-cli.sh'), platform, 'arm64', output], {
-          env: { ...process.env, CODEX_CLI_DOWNLOAD_BASE_URL: pathToFileURL(mirror).href },
+        const result = spawnSync('bash', [join(scripts, 'fetch-codex-cli.sh'), platform.goos, platform.goarch, output], {
+          env: { ...process.env, CODEX_CLI_DOWNLOAD_BASE_URL: pathToFileURL(github).href },
           encoding: 'utf8',
         });
-        assert.ok(result.stdout.includes(`/v1.2.3/${artifact}`), result.stdout);
+        assert.ok(result.stdout.includes(`/rust-v1.2.3/${artifact}`), result.stdout);
         if (corrupt) {
           assert.notEqual(result.status, 0);
           assert.match(result.stderr, /checksum mismatch/);

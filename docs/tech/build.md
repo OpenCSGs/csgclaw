@@ -5,9 +5,9 @@ This document describes the repository build, test, and release commands.
 ## Bundled Codex version
 
 The bundled Codex CLI is pinned to `0.179.0` in `scripts/codex-cli-version.txt`.
-Shell, PowerShell, Docker, and release builds download the same version from `/codex-cli/v<version>/<filename>` and verify `scripts/codex-cli-checksums.txt` before installing the runtime.
-`CODEX_CLI_DOWNLOAD_BASE_URL` overrides the mirror root (default `https://csgclaw.opencsg.com/codex-cli`), not the version or checksum.
-To upgrade, upload all six official platform packages into the mirror's `v<version>/` directory, verify their SHA-256 digests against the upstream release, then update the version and checksums together in source control.
+Shell, PowerShell, Docker, and release builds download the same version from the official OpenAI Codex GitHub Release at `https://github.com/openai/codex/releases/download/rust-v<version>/<asset>` and verify `scripts/codex-cli-checksums.txt` before installing the runtime.
+`CODEX_CLI_DOWNLOAD_BASE_URL` overrides the GitHub release download root, not the version or checksum.
+To upgrade, update the pinned version and all six official release asset checksums together in source control.
 Builds install the complete official Codex package, preserving its helper binaries, metadata, and resources beside `bin/`.
 Linux command execution requires the packaged `bwrap`; copying only the main Codex executable is insufficient.
 A CSGClaw source upgrade therefore determines the bundled Codex upgrade; builds never resolve `latest`.

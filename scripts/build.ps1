@@ -901,11 +901,11 @@ function Resolve-CodexCliDownloadTarget {
             continue
         }
         $fields = $line -split "\s+"
-        if ($fields.Count -ne 5) {
+        if ($fields.Count -ne 4) {
             throw "invalid Codex CLI platform map entry: $rawLine"
         }
         if ($fields[0] -eq $Goos -and $fields[1] -eq $Goarch) {
-            return @{ Os = $fields[2]; Arch = $fields[3]; Binary = $fields[4] }
+            return @{ Target = $fields[2]; Binary = $fields[3] }
         }
     }
 
@@ -988,7 +988,7 @@ function Fetch-CodexCli {
     if ($version -notmatch '^\d+\.\d+\.\d+$') {
         throw "invalid bundled Codex CLI version: $version"
     }
-    $artifact = "codex-package_$($version)_$($Goos)_$($Goarch).tar.gz"
+    $artifact = "codex-package-$($target.Target).tar.gz"
     $checksums = @(Get-Content -LiteralPath (Join-Path $RootDir "scripts/codex-cli-checksums.txt") | ForEach-Object {
         $fields = $_.Trim() -split '\s+'
         if ($fields.Count -eq 2 -and $fields[1] -eq $artifact) { $fields[0] }
@@ -996,7 +996,7 @@ function Fetch-CodexCli {
     if ($checksums.Count -ne 1 -or $checksums[0] -notmatch '^[0-9a-f]{64}$') {
         throw "missing or invalid Codex CLI checksum: $artifact"
     }
-    $downloadUrl = "$($script:CodexCliDownloadBaseUrl.TrimEnd('/'))/v$version/$artifact"
+    $downloadUrl = "$($script:CodexCliDownloadBaseUrl.TrimEnd('/'))/rust-v$version/$artifact"
     $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("csgclaw-codex-" + [guid]::NewGuid().ToString("N"))
     Ensure-Directory -Path $tmpDir
     Ensure-Directory -Path $OutputDir
@@ -1273,7 +1273,7 @@ $script:HostGoarch = Resolve-GoEnv -Name "GOARCH"
 $script:TargetOs = Get-EnvOrDefault -Name "TARGET_OS" -Default $script:HostGoos
 $script:TargetArch = Get-EnvOrDefault -Name "TARGET_ARCH" -Default $script:HostGoarch
 $script:GoBuildTags = Get-EnvOrDefault -Name "GO_BUILD_TAGS" -Default ""
-$script:CodexCliDownloadBaseUrl = Get-EnvOrDefault -Name "CODEX_CLI_DOWNLOAD_BASE_URL" -Default "https://csgclaw.opencsg.com/codex-cli"
+$script:CodexCliDownloadBaseUrl = Get-EnvOrDefault -Name "CODEX_CLI_DOWNLOAD_BASE_URL" -Default "https://github.com/openai/codex/releases/download"
 $script:CodexCliPlatformsPath = Join-Path $RootDir "scripts/codex-cli-platforms.txt"
 $script:HostCliCmdPath = Get-EnvOrDefault -Name "HOST_CLI_CMD_PATH" -Default "./cmd/csgclaw-cli"
 

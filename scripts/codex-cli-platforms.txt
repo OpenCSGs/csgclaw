@@ -1,11 +1,11 @@
 # Canonical Codex package mapping:
-# csgclaw_goos csgclaw_goarch download_os download_arch package_binary
+# csgclaw_goos csgclaw_goarch codex_release_target package_binary
 #
 # Used by the shell, PowerShell, and Docker build paths. Release targets are
 # maintained separately in release-platforms.txt.
-linux amd64 linux amd64 codex
-linux arm64 linux arm64 codex
-darwin amd64 macos x64 codex
-darwin arm64 macos arm64 codex
-windows amd64 windows amd64 codex.exe
-windows arm64 windows arm64 codex.exe
+linux amd64 x86_64-unknown-linux-musl codex
+linux arm64 aarch64-unknown-linux-musl codex
+darwin amd64 x86_64-apple-darwin codex
+darwin arm64 aarch64-apple-darwin codex
+windows amd64 x86_64-pc-windows-msvc codex.exe
+windows arm64 aarch64-pc-windows-msvc codex.exe
