@@ -209,6 +209,9 @@ func (s *Service) browserLoginURL(login *browserLogin, meta *oauthMetadata, call
 	if meta != nil {
 		return login.authorizationURL(meta, callbackURL)
 	}
+	if callbackURL == "" {
+		return "", errors.New("SSO callback URL is required")
+	}
 	u, err := url.Parse(callbackURLWithAuthState(callbackURL, login.environment, login.returnURL, ""))
 	if err != nil {
 		return "", errors.New("invalid SSO callback URL")
@@ -218,6 +221,29 @@ func (s *Service) browserLoginURL(login *browserLogin, meta *oauthMetadata, call
 }
 
 func (login *browserLogin) authorizationURL(meta *oauthMetadata, callbackURL string) (string, error) {
+	redirectURI, err := resolveOAuthRedirectURI(callbackURL)
+	if err != nil {
+		return "", err
+	}
+	login.redirectURI = redirectURI
+	login.state = SandboxOAuthState(oauth2.GenerateVerifier())
+	login.verifier = oauth2.GenerateVerifier()
+	login.environment = EnvironmentForOpenCSGBaseURL(login.environment.OpenCSGBaseURL)
+	login.oauth = &OAuthSession{
+		ID: oauth2.GenerateVerifier(), ClientID: oauthClientID,
+		Issuer: meta.Issuer, TokenEndpoint: meta.Token, RevocationEndpoint: meta.Revoke,
+	}
+	cfg := oauthConfig(login.oauth)
+	cfg.Endpoint.AuthURL = meta.Authorize
+	cfg.RedirectURL = login.redirectURI
+	cfg.Scopes = []string{"*"}
+	return cfg.AuthCodeURL(login.state, oauth2.S256ChallengeOption(login.verifier)), nil
+}
+
+func resolveOAuthRedirectURI(callbackURL string) (string, error) {
+	if fixed, err := SandboxOAuthCallbackURL(); err != nil || fixed != "" {
+		return fixed, err
+	}
 	u, err := url.Parse(callbackURL)
 	if err != nil || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return "", errors.New("invalid OAuth callback URL")
@@ -238,19 +264,7 @@ func (login *browserLogin) authorizationURL(meta *oauthMetadata, callbackURL str
 	} else if !strings.HasSuffix(u.Path, OAuthCallbackPath) {
 		return "", errors.New("invalid OAuth callback path")
 	}
-	login.redirectURI = u.String()
-	login.state = oauth2.GenerateVerifier()
-	login.verifier = oauth2.GenerateVerifier()
-	login.environment = EnvironmentForOpenCSGBaseURL(login.environment.OpenCSGBaseURL)
-	login.oauth = &OAuthSession{
-		ID: oauth2.GenerateVerifier(), ClientID: oauthClientID,
-		Issuer: meta.Issuer, TokenEndpoint: meta.Token, RevocationEndpoint: meta.Revoke,
-	}
-	cfg := oauthConfig(login.oauth)
-	cfg.Endpoint.AuthURL = meta.Authorize
-	cfg.RedirectURL = login.redirectURI
-	cfg.Scopes = []string{"*"}
-	return cfg.AuthCodeURL(login.state, oauth2.S256ChallengeOption(login.verifier)), nil
+	return u.String(), nil
 }
 
 // IsOAuthCallback identifies success and failure responses before legacy SSO handling.

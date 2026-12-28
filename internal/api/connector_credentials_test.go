@@ -163,6 +163,62 @@ func TestConnectorGitHubOAuthAPIFlowAndCredentialAuth(t *testing.T) {
 	}
 }
 
+func TestConnectorGitHubSandboxFixedCallback(t *testing.T) {
+	t.Setenv("CSGCLAW_NAME", "sandbox-123")
+	t.Setenv("CSGHUB_AIGATEWAY_URL", "https://qa.opencsg.com/aigateway")
+	const fixed = "https://qa.opencsg.com/aigateway/v1/sandbox-oauth/callback"
+	var authorize url.Values
+	exchanges := 0
+	github := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			exchanges++
+			if err := r.ParseForm(); err != nil || r.Form.Get("redirect_uri") != fixed {
+				t.Fatal("incorrect token callback")
+			}
+			writeJSON(w, http.StatusOK, map[string]string{"access_token": "fixture", "token_type": "bearer"})
+		case "/user":
+			writeJSON(w, http.StatusOK, map[string]any{"login": "octocat", "id": 1})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(github.Close)
+	svc := connectors.NewService(connectors.NewStore(filepath.Join(t.TempDir(), "state.json")))
+	svc.HTTPClient = github.Client()
+	svc.Endpoints = connectors.Endpoints{AuthorizeURL: github.URL + "/authorize", TokenURL: github.URL + "/token", APIBaseURL: github.URL}
+	h := &Handler{}
+	h.SetConnectorService(svc)
+	routes := h.Routes()
+	request := func(method, path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Host = "sandbox.internal"
+		w := httptest.NewRecorder()
+		routes.ServeHTTP(w, r)
+		return w
+	}
+	if w := request(http.MethodPut, "/api/v1/connectors/github/config", `{"client_id":"client","client_secret":"secret"}`); w.Code != http.StatusOK {
+		t.Fatalf("config: %d %s", w.Code, w.Body.String())
+	}
+	w := request(http.MethodPost, "/api/v1/connectors/github/oauth/start", `{}`)
+	var start connectors.OAuthStartResponse
+	if w.Code != http.StatusOK || json.NewDecoder(w.Body).Decode(&start) != nil {
+		t.Fatalf("start: %d", w.Code)
+	}
+	u, err := url.Parse(start.AuthorizationURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authorize = u.Query()
+	if authorize.Get("redirect_uri") != fixed || !strings.HasPrefix(authorize.Get("state"), "sandbox-123:") {
+		t.Fatal("incorrect sandbox authorization")
+	}
+	w = request(http.MethodGet, "/oauth/callback?"+url.Values{"code": {"fixture"}, "state": {authorize.Get("state")}}.Encode(), "")
+	if w.Code != http.StatusFound || !strings.HasPrefix(w.Header().Get("Location"), "https://github.com/apps/") || exchanges != 1 {
+		t.Fatalf("callback: %d %s, exchanges %d", w.Code, w.Body.String(), exchanges)
+	}
+}
+
 func TestAgentConnectorCredentialAPIDeniesScopedRuntimes(t *testing.T) {
 	var sawTokenExchange bool
 	github := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

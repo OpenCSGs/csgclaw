@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
+	"csgclaw/internal/auth"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -333,6 +335,7 @@ func (s *Service) StartOAuth(ctx context.Context, provider string, opts OAuthSta
 	if strings.TrimSpace(oauthState.State) == "" || strings.TrimSpace(oauthState.CodeVerifier) == "" {
 		return OAuthStartResponse{}, fmt.Errorf("oauth state generator returned empty values")
 	}
+	oauthState.State = auth.SandboxOAuthState(oauthState.State)
 	state.Pending = &PendingAuth{
 		State:        oauthState.State,
 		CodeVerifier: oauthState.CodeVerifier,
@@ -351,6 +354,17 @@ func (s *Service) StartOAuth(ctx context.Context, provider string, opts OAuthSta
 	return OAuthStartResponse{Provider: ProviderGitHub, AuthorizationURL: authURL}, nil
 }
 
+// MatchesSandboxOAuthState identifies a pending GitHub grant at the shared
+// sandbox callback. The full state and callback must match the saved grant.
+func (s *Service) MatchesSandboxOAuthState(state, callbackURL string) bool {
+	if state == "" || callbackURL == "" {
+		return false
+	}
+	stored, ok, err := s.store().LoadGitHub()
+	return err == nil && ok && stored.Pending != nil && stored.Pending.CallbackURL == callbackURL &&
+		subtle.ConstantTimeCompare([]byte(stored.Pending.State), []byte(state)) == 1
+}
+
 func (s *Service) CompleteOAuth(ctx context.Context, provider string, values url.Values) (Status, error) {
 	if err := validateProvider(provider); err != nil {
 		return Status{}, err
@@ -359,11 +373,11 @@ func (s *Service) CompleteOAuth(ctx context.Context, provider string, values url
 		return Status{}, fmt.Errorf("OAuth is only supported for GitHub")
 	}
 	code := strings.TrimSpace(values.Get("code"))
-	if code == "" {
+	if len(values["code"]) != 1 || code == "" {
 		return Status{}, callbackValidationError{"oauth code is required"}
 	}
 	gotState := strings.TrimSpace(values.Get("state"))
-	if gotState == "" {
+	if len(values["state"]) != 1 || gotState == "" || values.Has("error") {
 		return Status{}, callbackValidationError{"oauth state is required"}
 	}
 	store := s.store()
@@ -375,7 +389,7 @@ func (s *Service) CompleteOAuth(ctx context.Context, provider string, values url
 		return Status{}, callbackValidationError{"oauth login was not started"}
 	}
 	pending := *state.Pending
-	if gotState != pending.State {
+	if subtle.ConstantTimeCompare([]byte(gotState), []byte(pending.State)) != 1 {
 		return Status{}, callbackValidationError{"oauth state mismatch"}
 	}
 	config := s.githubOAuthConfig(state.Config)

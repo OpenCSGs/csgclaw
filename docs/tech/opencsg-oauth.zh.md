@@ -37,6 +37,14 @@
 
 三个环境均登记 `http://127.0.0.1/oauth/callback`，省略端口。客户端授权和交换授权码时使用相同的完整回调地址，包含本地服务实际监听的端口，例如 `http://127.0.0.1:30301/oauth/callback`。原有 SSO 和 Scion 继续使用 `/api/v1/auth/callback`。应用通过 PKCE S256 交换授权码。授权范围 `*` 允许访问和操作账号的业务资源，并支持刷新登录状态。平台管理权限由服务端单独限制。
 
+## 托管沙箱固定回调
+
+设置非空 `CSGCLAW_NAME` 时，OAuth 使用沙盒所在环境的 `CSGHUB_AIGATEWAY_URL` 拼接 `/v1/sandbox-oauth/callback`。若该变量为空，使用 `CSGCLAW_LLM_BASE_URL`，并避免重复拼接 `/v1`。例如 QA 沙盒的回调为 `https://qa.opencsg.com/aigateway/v1/sandbox-oauth/callback`，即使授权目标是生产环境也保持该地址。网关地址须使用 HTTPS。
+
+授权请求的 `state` 格式为 `<CSGCLAW_NAME>:<随机 nonce>`。网关校验沙盒归属后，将原始查询参数转发到该沙盒的 `/oauth/callback`。CSGClaw 校验完整 `state`，并使用授权时相同的固定地址交换 Token。未设置沙盒名时继续使用本地回调逻辑。
+
+目标 OAuth 应用需登记对应沙盒环境的固定回调地址。GitHub 连接器需在其 OAuth 应用配置中登记该地址。旧版 SSO 仍使用原有回调流程。
+
 ## 每个环境需要确认的内容
 
 1. 平台同事确认站点、Hub、AI Gateway 域名及证书，提供已启用的 Client ID，核对应用类型、回调和权限范围。应用未启用或不存在时，浏览器会显示 `invalid_client`。回调地址不匹配时显示 `invalid_redirect_uri`。

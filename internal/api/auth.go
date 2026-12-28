@@ -144,6 +144,12 @@ func (h *Handler) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 			h.handleScionLoginCallback(w, r, state)
 			return
 		}
+		if fixed, err := auth.SandboxOAuthCallbackURL(); err == nil && fixed != "" {
+			if svc, err := h.connectorService(); err == nil && svc != nil && svc.MatchesSandboxOAuthState(state, fixed) {
+				h.handleGitHubConnectorOAuthCallback(w, r)
+				return
+			}
+		}
 	}
 	if state := auth.CallbackScionState(values); state != "" && !auth.IsOAuthCallback(values) {
 		h.handleScionLoginCallback(w, r, state)
