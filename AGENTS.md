@@ -58,8 +58,6 @@ make release
 
 ## Git And PRs
 
-- In this repository, use `scn` as the default interface for repository and change operations. Prefer `scn status`, `scn diff`, `scn log`, `scn commit`, `scn sync`, `scn land`, `scn issue`, and `scn review`; do not use `git` for these operations unless the user explicitly requests it or `scn` lacks the needed capability.
-- Before editing, record the existing `scn status` and compare against it when reporting changes. Do not describe pre-existing pending commits or changes as work made for the current task.
 - Use Conventional Commits for commit messages and PR titles.
 - Codex-generated commit messages must use the `.github/workflows/pr-message.yml` title format: `<type>[optional scope][optional !]: <description>` with an allowed lower-case type such as `feat`, `fix`, `docs`, `test`, `ci`, or `chore`.
 - Keep PR bodies compatible with `.github/workflows/pr-message.yml`: use concise GitHub Markdown, and do not include `Co-authored-by:` trailers or unresolved conflict markers.
