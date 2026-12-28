@@ -9,7 +9,8 @@ fi
 GOOS_TARGET="$1"
 GOARCH_TARGET="$2"
 OUTPUT_DIR="$3"
-CODEX_CLI_DOWNLOAD_BASE_URL="${CODEX_CLI_DOWNLOAD_BASE_URL:-https://github.com/openai/codex/releases/download}"
+CODEX_CLI_DOWNLOAD_BASE_URL="${CODEX_CLI_DOWNLOAD_BASE_URL:-https://csgclaw.opencsg.com/codex-cli}"
+CODEX_CLI_OFFICIAL_DOWNLOAD_BASE_URL="${CODEX_CLI_OFFICIAL_DOWNLOAD_BASE_URL:-https://github.com/openai/codex/releases/download}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PLATFORM_MAP_FILE="${SCRIPT_DIR}/codex-cli-platforms.txt"
 CODEX_CLI_VERSION="$(tr -d '\r\n' < "${SCRIPT_DIR}/codex-cli-version.txt")"
@@ -50,7 +51,9 @@ if [[ ! "$expected_checksum" =~ ^[0-9a-f]{64}$ ]]; then
   echo "missing or invalid Codex CLI checksum: ${artifact}" >&2
   exit 1
 fi
-download_url="${CODEX_CLI_DOWNLOAD_BASE_URL%/}/rust-v${CODEX_CLI_VERSION}/${artifact}"
+mirror_artifact="codex-package_${CODEX_CLI_VERSION}_${GOOS_TARGET}_${GOARCH_TARGET}.tar.gz"
+download_url="${CODEX_CLI_DOWNLOAD_BASE_URL%/}/v${CODEX_CLI_VERSION}/${mirror_artifact}"
+official_download_url="${CODEX_CLI_OFFICIAL_DOWNLOAD_BASE_URL%/}/rust-v${CODEX_CLI_VERSION}/${artifact}"
 
 verify_checksum() {
   local actual
@@ -82,7 +85,10 @@ archive_path="$tmpdir/codex.tar.gz"
 extract_dir="$tmpdir/extract"
 mkdir -p "$extract_dir"
 echo "fetching bundled Codex CLI ${download_url}"
-curl -fsSL --retry 3 "$download_url" -o "$archive_path"
+if ! curl -fsSL --connect-timeout 5 --max-time 5 "$download_url" -o "$archive_path"; then
+  echo "Codex CLI mirror failed or timed out; falling back to ${official_download_url}" >&2
+  curl -fsSL --retry 3 "$official_download_url" -o "$archive_path"
+fi
 verify_checksum "$archive_path"
 tar -xzf "$archive_path" -C "$extract_dir"
 

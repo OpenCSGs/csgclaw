@@ -51,7 +51,7 @@ ARG VERSION=dev
 ARG COMMIT=unknown
 ARG BUILD_TIME=unknown
 ARG VERSION_PKG=csgclaw/internal/version
-ARG CODEX_CLI_DOWNLOAD_BASE_URL=https://github.com/openai/codex/releases/download
+ARG CODEX_CLI_DOWNLOAD_BASE_URL=https://csgclaw.opencsg.com/codex-cli
 
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath \

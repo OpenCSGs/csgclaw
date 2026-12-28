@@ -915,10 +915,11 @@ function Resolve-CodexCliDownloadTarget {
 function Invoke-CodexCliDownload {
     param(
         [Parameter(Mandatory = $true)][string]$Uri,
-        [Parameter(Mandatory = $true)][string]$OutputPath
+        [Parameter(Mandatory = $true)][string]$OutputPath,
+        [int]$MaxAttempts = 3,
+        [int]$TimeoutSec = 120
     )
 
-    $maxAttempts = 3
     $partialPath = "$OutputPath.download"
     $previousProgressPreference = $ProgressPreference
     try {
@@ -926,12 +927,12 @@ function Invoke-CodexCliDownload {
         # for large release binaries. Keep the setting local to this download.
         $ProgressPreference = "SilentlyContinue"
 
-        for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+        for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
             if (Test-Path -LiteralPath $partialPath) {
                 Remove-Item -LiteralPath $partialPath -Force
             }
             try {
-                Invoke-WebRequest -Uri $Uri -OutFile $partialPath -UseBasicParsing -ErrorAction Stop
+                Invoke-WebRequest -Uri $Uri -OutFile $partialPath -UseBasicParsing -TimeoutSec $TimeoutSec -ErrorAction Stop
                 if (-not (Test-Path -LiteralPath $partialPath -PathType Leaf) -or (Get-Item -LiteralPath $partialPath).Length -eq 0) {
                     throw "downloaded Codex CLI file is empty"
                 }
@@ -939,10 +940,10 @@ function Invoke-CodexCliDownload {
                 return
             }
             catch {
-                if ($attempt -eq $maxAttempts) {
-                    throw "download bundled Codex CLI after $maxAttempts attempts: $($_.Exception.Message)"
+                if ($attempt -eq $MaxAttempts) {
+                    throw "download bundled Codex CLI after $MaxAttempts attempts: $($_.Exception.Message)"
                 }
-                Write-Warning "Codex CLI download attempt $attempt of $maxAttempts failed: $($_.Exception.Message); retrying"
+                Write-Warning "Codex CLI download attempt $attempt of $MaxAttempts failed: $($_.Exception.Message); retrying"
                 Start-Sleep -Seconds (2 * $attempt)
             }
         }
@@ -996,17 +997,25 @@ function Fetch-CodexCli {
     if ($checksums.Count -ne 1 -or $checksums[0] -notmatch '^[0-9a-f]{64}$') {
         throw "missing or invalid Codex CLI checksum: $artifact"
     }
-    $downloadUrl = "$($script:CodexCliDownloadBaseUrl.TrimEnd('/'))/rust-v$version/$artifact"
+    $mirrorArtifact = "codex-package_$($version)_$($Goos)_$($Goarch).tar.gz"
+    $mirrorUrl = "$($script:CodexCliDownloadBaseUrl.TrimEnd('/'))/v$version/$mirrorArtifact"
+    $officialDownloadUrl = "$($script:CodexCliOfficialDownloadBaseUrl.TrimEnd('/'))/rust-v$version/$artifact"
     $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("csgclaw-codex-" + [guid]::NewGuid().ToString("N"))
     Ensure-Directory -Path $tmpDir
     Ensure-Directory -Path $OutputDir
 
     try {
-        Write-Host "fetching bundled Codex CLI $downloadUrl"
+        Write-Host "fetching bundled Codex CLI $mirrorUrl"
         $archivePath = Join-Path $tmpDir "codex.tar.gz"
         $extractDir = Join-Path $tmpDir "extract"
         Ensure-Directory -Path $extractDir
-        Invoke-CodexCliDownload -Uri $downloadUrl -OutputPath $archivePath
+        try {
+            Invoke-CodexCliDownload -Uri $mirrorUrl -OutputPath $archivePath -MaxAttempts 1 -TimeoutSec 5
+        }
+        catch {
+            Write-Warning "Codex CLI mirror failed or timed out; falling back to $officialDownloadUrl"
+            Invoke-CodexCliDownload -Uri $officialDownloadUrl -OutputPath $archivePath
+        }
         Assert-CodexCliChecksum -Path $archivePath -Expected $checksums[0]
         $tar = Get-CommandPathOrNull "tar"
         if ($null -eq $tar) {
@@ -1273,7 +1282,8 @@ $script:HostGoarch = Resolve-GoEnv -Name "GOARCH"
 $script:TargetOs = Get-EnvOrDefault -Name "TARGET_OS" -Default $script:HostGoos
 $script:TargetArch = Get-EnvOrDefault -Name "TARGET_ARCH" -Default $script:HostGoarch
 $script:GoBuildTags = Get-EnvOrDefault -Name "GO_BUILD_TAGS" -Default ""
-$script:CodexCliDownloadBaseUrl = Get-EnvOrDefault -Name "CODEX_CLI_DOWNLOAD_BASE_URL" -Default "https://github.com/openai/codex/releases/download"
+$script:CodexCliDownloadBaseUrl = Get-EnvOrDefault -Name "CODEX_CLI_DOWNLOAD_BASE_URL" -Default "https://csgclaw.opencsg.com/codex-cli"
+$script:CodexCliOfficialDownloadBaseUrl = Get-EnvOrDefault -Name "CODEX_CLI_OFFICIAL_DOWNLOAD_BASE_URL" -Default "https://github.com/openai/codex/releases/download"
 $script:CodexCliPlatformsPath = Join-Path $RootDir "scripts/codex-cli-platforms.txt"
 $script:HostCliCmdPath = Get-EnvOrDefault -Name "HOST_CLI_CMD_PATH" -Default "./cmd/csgclaw-cli"
 
