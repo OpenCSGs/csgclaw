@@ -12,7 +12,13 @@ function createHarness(loadError?: Error) {
   const failures: Error[] = [];
 
   class TestWindow extends EventEmitter {
-    readonly webContents = new EventEmitter();
+    readonly history: string[] = [];
+    readonly webContents = Object.assign(new EventEmitter(), {
+      setWindowOpenHandler() {},
+      navigationHistory: {
+        clear: () => this.history.splice(0, this.history.length - 1),
+      },
+    });
     destroyed = false;
     minimized = false;
     visible = false;
@@ -48,7 +54,11 @@ function createHarness(loadError?: Error) {
     }
     async loadURL(url: string) {
       if (loadError) throw loadError;
+      // Let open() run before a pending startup navigation commits.
+      await Promise.resolve();
       this.url = url;
+      this.history.push(url);
+      this.webContents.emit("did-navigate", {}, url);
       this.emit("ready-to-show");
     }
   }
@@ -74,7 +84,6 @@ function createHarness(loadError?: Error) {
       windowChromeOptions: () => ({}),
     },
     "./nativeBrowser": { NativeBrowserManager: class {} },
-    "./navigationPolicy": { installNavigationPolicy() {} },
   };
   const loaded = { exports: {} as { WindowManager: typeof WindowManager } };
   const filename = path.join(__dirname, "windowManager.js");
@@ -119,8 +128,24 @@ test("activation during startup focuses one local loading view until the backend
   assert.equal(windows.length, 1);
   assert.ok(manager.browser);
   assert.equal(windows[0]?.url, "http://127.0.0.1:18080/");
+  assert.deepEqual(windows[0]?.history, ["http://127.0.0.1:18080/"]);
   assert.equal(windows[0]?.visible, true);
   assert.deepEqual(failures, []);
+});
+
+test("a late startup commit cannot leave the loading view in workspace history", async () => {
+  const { manager, windows } = createHarness();
+  const origin = "http://127.0.0.1:18080";
+  manager.showStartup("zh-CN");
+  assert.deepEqual(windows[0]?.history, []);
+  manager.setConnection(origin, "test-session-token");
+  await manager.open();
+
+  const window = windows[0]!;
+  assert.deepEqual(window.history, [`${origin}/`]);
+  await window.loadURL(`${origin}/agents`);
+  await manager.open();
+  assert.deepEqual(window.history, [`${origin}/`, `${origin}/agents`]);
 });
 
 test("activation restores the window and reopens it after destruction", async () => {

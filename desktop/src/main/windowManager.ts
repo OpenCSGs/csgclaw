@@ -10,7 +10,7 @@ import {
   type NativeImage,
   type Session,
 } from "electron";
-import { installNavigationPolicy } from "./navigationPolicy";
+import { installNavigationPolicy, isAllowedInternalURL } from "./navigationPolicy";
 import { isWindowsDesktop, windowsAppIconPath } from "./platform";
 import { installPermissionPolicy } from "./permissionPolicy";
 import { WindowsTaskbarIcon } from "./windowsTaskbar";
@@ -92,8 +92,18 @@ export class WindowManager {
       this.showAndFocus();
       return this.window;
     }
-    this.starting = false;
     const window = this.window ?? this.createWindow();
+    if (this.starting) {
+      // The startup data: URL may still commit before the workspace does.
+      const { webContents } = window;
+      const clearStartupHistory = (_event: Electron.Event, url: string) => {
+        if (!isAllowedInternalURL(url, this.allowedOrigin)) return;
+        webContents.off("did-navigate", clearStartupHistory);
+        webContents.navigationHistory.clear();
+      };
+      webContents.on("did-navigate", clearStartupHistory);
+      this.starting = false;
+    }
     installNavigationPolicy(window, this.allowedOrigin);
     const browser = new NativeBrowserManager(window, () => this.allowedOrigin);
     await window.loadURL(`${this.allowedOrigin}/`);
