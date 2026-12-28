@@ -32,6 +32,7 @@ describe("tasks API", () => {
 
     await createTeamRequest({
       request_id: "same-create",
+      template_id: "local.research-team",
       lead_agent_id: "u-manager",
       member_agent_ids: ["u-worker"],
       title: "release",
@@ -48,6 +49,7 @@ describe("tasks API", () => {
     const body = JSON.parse(String(init?.body));
     expect(body).toMatchObject({
       request_id: "same-create",
+      template_id: "local.research-team",
       lead_agent_id: "u-manager",
       member_agent_ids: ["u-worker"],
       title: "release",

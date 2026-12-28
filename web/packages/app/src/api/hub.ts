@@ -80,6 +80,21 @@ export function publishAgentTemplateRequest(
   return post<HubTemplate>(HUB_TEMPLATES_PATH, payload);
 }
 
+export function saveTeamTemplateRequest(
+  teamID: string,
+  name: string,
+  displayName: string,
+  description: string,
+): Promise<HubTemplate> {
+  return post<HubTemplate>(HUB_TEMPLATES_PATH, {
+    team_id: teamID,
+    registry: "local",
+    name,
+    display_name: displayName,
+    description,
+  });
+}
+
 export function publishHubTemplateToCommunityRequest(
   templateID: string,
   includeMemory = false,

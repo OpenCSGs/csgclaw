@@ -839,6 +839,101 @@ func TestRemoteStorePublishUsesSharedCodeTemplateProtocolForCommunityRuntimes(t 
 	}
 }
 
+func TestRemoteStorePublishTeamTemplate(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	workspace := t.TempDir()
+	const instructions = "Use the research checklist.\n"
+	if err := os.WriteFile(filepath.Join(workspace, "AGENTS.md"), []byte(instructions), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	memberPath := "agents/member-01"
+	if err := WriteAgentTemplateSnapshot(filepath.Join(root, filepath.FromSlash(memberPath)), PublishSpec{
+		Name: "member-01", RuntimeKind: "dsh", WorkspaceRef: WorkspaceRef{Kind: WorkspaceKindDir, Path: workspace},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	memories := filepath.Join(root, filepath.FromSlash(memberPath), localMemoriesDirName)
+	if err := os.Mkdir(memories, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(memories, "memory_summary.md"), []byte("private memory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bundle := PublishSpec{
+		Name: "research-team", TemplateType: TemplateTypeTeam,
+		Team: &TeamTemplate{
+			Title: "Research team", LeadMemberID: "member-01",
+			Members: []TeamTemplateMember{{ID: "member-01", Name: "Research lead", Role: "lead", Path: memberPath}},
+		},
+		WorkspaceRef: WorkspaceRef{Kind: WorkspaceKindDir, Path: root},
+	}
+	local := NewLocalStore(t.TempDir())
+	saved, err := local.SaveAgent(ctx, PublishSpec{
+		Name: bundle.Name, TemplateType: bundle.TemplateType, Team: bundle.Team, WorkspaceRef: bundle.WorkspaceRef,
+		SourceAgentID: "team-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var uploaded []remoteCommitFile
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/codes":
+			_, _ = io.WriteString(w, `{"data":{"path":"alice/research-team","default_branch":"main"}}`)
+		case "/api/v1/codes/alice/research-team/preupload/main":
+			respondTemplatePreupload(t, w, r)
+		case "/api/v1/codes/alice/research-team/commit/main":
+			var commit struct{ Files []remoteCommitFile }
+			if err := json.NewDecoder(r.Body).Decode(&commit); err != nil {
+				t.Error(err)
+				http.Error(w, "invalid commit", http.StatusBadRequest)
+				return
+			}
+			uploaded = append(uploaded, commit.Files...)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	svc, err := NewService(config.HubConfig{Registries: []config.HubRegistryConfig{
+		{Name: "local", Kind: RegistryKindLocal, Path: local.root, Enabled: true},
+		{Name: "official", Kind: RegistryKindRemote, URL: server.URL, Enabled: true},
+	}}, func(reg config.HubRegistryConfig) (Store, error) {
+		if reg.Name == "official" {
+			return NewAuthenticatedRemoteStore(server.URL, "fixture-token", "alice"), nil
+		}
+		return local, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	published, err := svc.PublishTemplate(ctx, "local."+saved.ID, "official", true, saved.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if published.TemplateType != TemplateTypeTeam || published.Team == nil || published.Team.LeadMemberID != "member-01" {
+		t.Fatalf("published template = %+v", published)
+	}
+	files := map[string]string{}
+	for _, file := range uploaded {
+		content, err := base64.StdEncoding.DecodeString(file.Content)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[file.Path] = string(content)
+	}
+	if files[memberPath+"/instructions/AGENTS.md"] != instructions ||
+		!strings.Contains(files["agent.toml"], "template_type = 'team'") ||
+		!strings.Contains(files[memberPath+"/agent.toml"], "runtime_kind = 'dsh'") {
+		t.Fatalf("committed files = %+v", files)
+	}
+	if _, ok := files[memberPath+"/memories/memory_summary.md"]; ok {
+		t.Fatal("team member memory was committed")
+	}
+}
+
 func TestAppendRemoteTemplateRepositoriesPreservesMetadataFromDuplicate(t *testing.T) {
 	t.Parallel()
 

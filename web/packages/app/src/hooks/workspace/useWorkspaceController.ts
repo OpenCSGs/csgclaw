@@ -755,10 +755,25 @@ export function useWorkspaceController(): WorkspaceController {
   );
 
   const openCreateAgentModal = agent.openCreateAgentModal;
+  const createAgentTeam = agent.createAgentTeam;
   const requireOpenCSGAuthentication = openCSGAuthGuard.requireAuthentication;
   const openCreateAgentFromTemplate = useCallback(
-    (template: HubTemplate) => openCreateAgentModal(template),
-    [openCreateAgentModal],
+    async (template: HubTemplate) => {
+      if (template.template_type === "team") {
+        const templateID = template.id;
+        if (!templateID) return;
+        const title = typeof template.team?.title === "string" ? template.team.title : undefined;
+        try {
+          const created = await createAgentTeam({ template_id: templateID, title });
+          if (created) navigatePane({ type: WorkspacePaneTypes.team, id: created.id }, rooms);
+        } catch {
+          // createAgentTeam reports an error in the template view.
+        }
+        return;
+      }
+      openCreateAgentModal(template);
+    },
+    [createAgentTeam, navigatePane, openCreateAgentModal, rooms],
   );
   const selectModelProviderWithAuthentication = useCallback(
     (item: ModelProvider | null | undefined, options?: { requireAuthentication?: boolean }): boolean => {
@@ -1167,6 +1182,7 @@ export function useWorkspaceController(): WorkspaceController {
       teamActionBusy: agent.agentViewProps.teamActionBusy,
       teamActionError: agent.agentViewProps.teamActionError,
       onStartCollaboration: (team) => navigate(pathForNewTeamTask(team.id)),
+      onSaveAsTemplate: agent.saveTeamAsTemplate,
       onManageMembers: agent.openManageTeamMembers,
       onUpdateDescription: agent.updateTeamDescription,
       onUpdateGuide: agent.updateTeamGuide,

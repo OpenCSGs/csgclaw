@@ -3,7 +3,7 @@ import { EntityField, EntityAvatar, EntityPane } from "@/components/business/Ent
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { AgentAvatarContent, RoomAvatar } from "@/components/business";
-import { Edit3, MessageSquarePlus, Trash2, UserPlus, Users } from "lucide-react";
+import { BookmarkPlus, Edit3, MessageSquarePlus, Trash2, UserPlus, Users } from "lucide-react";
 import { AgentDetailSidePanel, AgentProfileHeader } from "@/components/business/AgentDetails";
 import {
   StatusBadge,
@@ -48,6 +48,7 @@ export type TeamDetailPaneProps = {
   onDeleteTeam?: (team: WorkspaceTeam) => void | Promise<boolean>;
   onStartCollaboration?: (team: WorkspaceTeam) => void;
   onManageMembers?: (team: WorkspaceTeam) => void;
+  onSaveAsTemplate?: (team: WorkspaceTeam) => Promise<boolean> | boolean;
   onUpdateGuide?: (team: WorkspaceTeam, guide: string) => Promise<boolean>;
   onUpdateDescription?: (team: WorkspaceTeam, description: string) => Promise<boolean>;
   agentDetailPanelProps?: AgentDetailSidePanelProps | null;
@@ -73,6 +74,7 @@ export function TeamDetailPane({
   onStartCollaboration,
   onDeleteTeam = () => {},
   onManageMembers = () => {},
+  onSaveAsTemplate,
   onUpdateDescription,
   onUpdateGuide,
   agentDetailPanelProps,
@@ -214,6 +216,17 @@ export function TeamDetailPane({
               <Button variant="primary" size="md" disabled={teamActionBusy} onClick={() => onStartCollaboration(team)}>
                 <MessageSquarePlus size={16} aria-hidden="true" />
                 {t("teamStartCollaboration")}
+              </Button>
+            ) : null}
+            {onSaveAsTemplate ? (
+              <Button
+                variant="secondaryGray"
+                size="md"
+                disabled={teamActionBusy}
+                onClick={() => void onSaveAsTemplate(team)}
+              >
+                <BookmarkPlus size={16} aria-hidden="true" />
+                {t("teamSaveTemplate")}
               </Button>
             ) : null}
             <Button variant="secondaryGray" size="md" disabled={teamActionBusy} onClick={() => onManageMembers(team)}>

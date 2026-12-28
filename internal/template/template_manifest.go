@@ -3,6 +3,7 @@ package template
 import (
 	"fmt"
 	"maps"
+	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -31,6 +32,8 @@ func ValidatePublishTemplateName(name string) error {
 }
 
 type templateManifest struct {
+	TemplateType   string                        `toml:"template_type,omitempty"`
+	Team           *TeamTemplate                 `toml:"team,omitempty"`
 	UID            string                        `toml:"template_uid,omitempty"`
 	Revision       int                           `toml:"revision,omitempty"`
 	SchemaVersion  string                        `toml:"schema_version,omitempty"`
@@ -38,7 +41,7 @@ type templateManifest struct {
 	Avatar         string                        `toml:"avatar,omitempty"`
 	DisplayName    string                        `toml:"display_name,omitempty"`
 	Description    string                        `toml:"description,omitempty"`
-	RuntimeKind    string                        `toml:"runtime_kind"`
+	RuntimeKind    string                        `toml:"runtime_kind,omitempty"`
 	Version        string                        `toml:"version,omitempty"`
 	Image          templateImageSection          `toml:"image"`
 	RuntimeOptions map[string]any                `toml:"runtime_options,omitempty"`
@@ -68,6 +71,23 @@ func manifestImageEnv(image templateImageSection) []apitypes.ImageEnvContract {
 		return nil
 	}
 	return items
+}
+
+func imageEnvManifestItems(items []apitypes.ImageEnvContract) []templateImageEnvItem {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]templateImageEnvItem, 0, len(items))
+	for _, item := range items {
+		name := strings.TrimSpace(item.Name)
+		if name == "" {
+			continue
+		}
+		out = append(out, templateImageEnvItem{
+			Name: name, Required: item.Required, Secret: item.Secret, Default: strings.TrimSpace(item.Default),
+		})
+	}
+	return out
 }
 
 func normalizeImageEnvContracts(raw []templateImageEnvItem) []apitypes.ImageEnvContract {
@@ -119,6 +139,15 @@ func validateManifest(manifest templateManifest) error {
 	if manifest.Name == "" {
 		return ErrTemplateNameRequired
 	}
+	if strings.TrimSpace(manifest.TemplateType) == "" {
+		manifest.TemplateType = TemplateTypeAgent
+	}
+	if manifest.TemplateType == TemplateTypeTeam {
+		return validateTeamTemplate(manifest.Team)
+	}
+	if manifest.TemplateType != TemplateTypeAgent {
+		return fmt.Errorf("unsupported template_type %q", manifest.TemplateType)
+	}
 	manifest.RuntimeKind = normalizeTemplateRuntimeKind(manifest.RuntimeKind)
 	if !isSupportedTemplateRuntimeKind(manifest.RuntimeKind) {
 		return fmt.Errorf("%w: %s", ErrRuntimeKindRequired, manifest.RuntimeKind)
@@ -139,6 +168,53 @@ func validateManifest(manifest templateManifest) error {
 	if _, err := parseManifestUpdatedAt(manifest.UpdatedAt); err != nil {
 		return err
 	}
+	return nil
+}
+
+func validateTeamTemplate(teamTemplate *TeamTemplate) error {
+	if teamTemplate == nil {
+		return fmt.Errorf("team template metadata is required")
+	}
+	teamTemplate.Title = strings.TrimSpace(teamTemplate.Title)
+	teamTemplate.LeadMemberID = strings.TrimSpace(teamTemplate.LeadMemberID)
+	if teamTemplate.Title == "" {
+		return fmt.Errorf("team.title is required")
+	}
+	if teamTemplate.LeadMemberID == "" {
+		return fmt.Errorf("team.lead_member_id is required")
+	}
+	if len(teamTemplate.Members) == 0 {
+		return fmt.Errorf("team.members must not be empty")
+	}
+	ids := make(map[string]struct{}, len(teamTemplate.Members))
+	paths := make(map[string]struct{}, len(teamTemplate.Members))
+	leadFound := false
+	for index, member := range teamTemplate.Members {
+		member.ID = strings.TrimSpace(member.ID)
+		member.Name = strings.TrimSpace(member.Name)
+		member.Path = strings.TrimSpace(member.Path)
+		if member.ID == "" || member.Name == "" || member.Path == "" {
+			return fmt.Errorf("team.members[%d] requires id, name and path", index)
+		}
+		if !strings.HasPrefix(member.Path, "agents/") || path.Clean(member.Path) != member.Path || strings.ContainsAny(member.Path, "\\:\x00") {
+			return fmt.Errorf("team.members[%d].path is unsafe", index)
+		}
+		if _, ok := ids[member.ID]; ok {
+			return fmt.Errorf("duplicate team member id %q", member.ID)
+		}
+		pathKey := strings.ToLower(member.Path)
+		if _, ok := paths[pathKey]; ok {
+			return fmt.Errorf("duplicate team member path %q", member.Path)
+		}
+		ids[member.ID] = struct{}{}
+		paths[pathKey] = struct{}{}
+		leadFound = leadFound || member.ID == teamTemplate.LeadMemberID
+		teamTemplate.Members[index] = member
+	}
+	if !leadFound {
+		return fmt.Errorf("team.lead_member_id does not match a team member")
+	}
+	teamTemplate.Description = strings.TrimSpace(teamTemplate.Description)
 	return nil
 }
 

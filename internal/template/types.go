@@ -7,6 +7,9 @@ import (
 )
 
 const (
+	TemplateTypeAgent = "agent"
+	TemplateTypeTeam  = "team"
+
 	RegistryKindBuiltin = "builtin"
 	RegistryKindLocal   = "local"
 	RegistryKindRemote  = "remote"
@@ -16,6 +19,8 @@ const (
 )
 
 type Template struct {
+	TemplateType   string
+	Team           *TeamTemplate
 	Recommended    bool `json:"recommended"`
 	VersionCount   int
 	LatestRevision int
@@ -73,6 +78,8 @@ type WorkspaceRef struct {
 }
 
 type PublishSpec struct {
+	TemplateType     string
+	Team             *TeamTemplate
 	RequireExactName bool
 	ReplaceRemote    bool
 	RemotePath       string
@@ -91,9 +98,36 @@ type PublishSpec struct {
 	RuntimeKind      string
 	Version          string
 	Image            string
+	ImageEnv         []apitypes.ImageEnvContract
 	RuntimeOptions   map[string]any
 	ModelConfig      *apitypes.TemplateModelConfig
 	WorkspaceRef     WorkspaceRef
 	MCPServers       map[string]any
 	UpdatedAt        time.Time
+}
+
+// TeamTemplate describes member agent snapshots stored under a team template's
+// workspace. Each member path contains a regular agent template layout.
+type TeamTemplate struct {
+	Title              string               `json:"title" toml:"title"`
+	Description        string               `json:"description,omitempty" toml:"description,omitempty"`
+	CollaborationGuide string               `json:"collaboration_guide,omitempty" toml:"collaboration_guide,omitempty"`
+	LeadMemberID       string               `json:"lead_member_id" toml:"lead_member_id"`
+	Members            []TeamTemplateMember `json:"members" toml:"members"`
+}
+
+type TeamTemplateMember struct {
+	ID   string `json:"id" toml:"id"`
+	Name string `json:"name" toml:"name"`
+	Role string `json:"role,omitempty" toml:"role,omitempty"`
+	Path string `json:"path" toml:"path"`
+}
+
+func cloneTeamTemplate(value *TeamTemplate) *TeamTemplate {
+	if value == nil {
+		return nil
+	}
+	clone := *value
+	clone.Members = append([]TeamTemplateMember(nil), value.Members...)
+	return &clone
 }

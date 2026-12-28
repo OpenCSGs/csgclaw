@@ -103,7 +103,11 @@ func buildRemoteTemplateFiles(spec PublishSpec, maxFileBytes int64) (map[string]
 		return nil, err
 	}
 	if spec.WorkspaceRef.Kind == WorkspaceKindDir {
-		if err := writeTemplateLayout(spec.WorkspaceRef, root, spec.RuntimeKind, spec.MCPServers, spec.IncludeMemory); err != nil {
+		if spec.TemplateType == TemplateTypeTeam {
+			if err := writeTeamMemberSnapshots(spec, root); err != nil {
+				return nil, err
+			}
+		} else if err := writeTemplateLayout(spec.WorkspaceRef, root, spec.RuntimeKind, spec.MCPServers, spec.IncludeMemory); err != nil {
 			return nil, err
 		}
 	}

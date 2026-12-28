@@ -48,6 +48,7 @@ type Service struct {
 
 type CreateTeamInput struct {
 	RequestID          string `json:"request_id,omitempty"`
+	RequestScope       string
 	ID                 string
 	Title              string
 	Description        string
@@ -307,7 +308,11 @@ func (s *Service) CreateTeam(input CreateTeamInput) (TeamMeta, error) {
 		if len(requestID) > 128 {
 			return TeamMeta{}, errors.New("request_id too long")
 		}
-		key = fmt.Sprintf("%x", sha256.Sum256([]byte(leadAgentID+"\x00"+requestID)))
+		scope := input.RequestScope
+		if scope == "" {
+			scope = leadAgentID
+		}
+		key = teamCreateRequestKey(scope, requestID)
 		for _, previous := range s.teams {
 			if previous.CreateRequestHash != key {
 				continue
@@ -356,6 +361,27 @@ func (s *Service) CreateTeam(input CreateTeamInput) (TeamMeta, error) {
 		return TeamMeta{}, err
 	}
 	return cloneTeamMeta(meta), nil
+}
+
+func teamCreateRequestKey(scope, requestID string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(scope+"\x00"+requestID)))
+}
+
+func (s *Service) FindCreateRequest(scope, requestID string) (TeamMeta, bool) {
+	requestID = strings.TrimSpace(requestID)
+	if requestID == "" {
+		return TeamMeta{}, false
+	}
+	key := teamCreateRequestKey(scope, requestID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, meta := range s.teams {
+		if meta.CreateRequestHash == key {
+			meta.Replayed = true
+			return cloneTeamMeta(meta), true
+		}
+	}
+	return TeamMeta{}, false
 }
 
 func (s *Service) GetTeam(teamID string) (TeamMeta, bool) {

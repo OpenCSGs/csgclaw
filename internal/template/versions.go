@@ -79,11 +79,18 @@ func (s *LocalStore) SaveAgent(ctx context.Context, spec PublishSpec) (Template,
 	if spec.SourceAgentID == "" {
 		return Template{}, fmt.Errorf("source agent id is required")
 	}
+	templateType := strings.TrimSpace(spec.TemplateType)
+	if templateType == "" {
+		templateType = TemplateTypeAgent
+	}
 	items, err := s.List(ctx)
 	if err != nil {
 		return Template{}, err
 	}
 	for _, item := range items {
+		if (item.TemplateType == TemplateTypeTeam) != (templateType == TemplateTypeTeam) {
+			continue
+		}
 		state, err := readVersionState(s.templateRoot(item.ID))
 		if err != nil {
 			return Template{}, err
@@ -105,8 +112,9 @@ func (s *LocalStore) SaveAgent(ctx context.Context, spec PublishSpec) (Template,
 	}
 	current, err := s.Get(ctx, normalized.ID)
 	if err == nil {
-		if current.SourceAgentID != "" && current.SourceAgentID != normalized.SourceAgentID {
-			return Template{}, fmt.Errorf("%w: template %q is associated with another agent", ErrTemplateAlreadyExists, normalized.ID)
+		if (current.TemplateType == TemplateTypeTeam) != (normalized.TemplateType == TemplateTypeTeam) ||
+			(current.SourceAgentID != "" && current.SourceAgentID != normalized.SourceAgentID) {
+			return Template{}, fmt.Errorf("%w: template %q belongs to another source", ErrTemplateAlreadyExists, normalized.ID)
 		}
 	} else if !errors.Is(err, ErrTemplateNotFound) && !errors.Is(err, os.ErrNotExist) {
 		return Template{}, err

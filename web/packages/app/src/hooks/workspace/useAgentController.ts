@@ -49,6 +49,7 @@ import { patchCsgclawUserRequest } from "@/api/participants";
 import {
   publishAgentTemplateRequest,
   publishHubTemplateToCommunityRequest,
+  saveTeamTemplateRequest,
   type AgentTemplatePublishTarget,
 } from "@/api/hub";
 import type { HubTemplate } from "@/models/hubWorkspace";
@@ -2967,14 +2968,41 @@ export function useAgentController({
     setTeamActionError("");
     try {
       const created = await createTeamRequest({ ...payload, request_id: id });
-      await Promise.allSettled([teamsQuery.refetch(), refreshWorkspaceBootstrap()]);
+      await Promise.allSettled([
+        teamsQuery.refetch(),
+        refreshWorkspaceBootstrap(),
+        ...(payload.template_id ? [refreshAgents()] : []),
+      ]);
       teamAttempt.current = null;
       return created;
     } catch (err) {
-      setTeamActionError(errorMessage(err, t("teamActionFailed")));
+      const message = localizeAPIError(err, t, t("teamActionFailed"));
+      setTeamActionError(message);
+      if (payload.template_id) {
+        showNotice({ message, closeLabel: t("close"), tone: "warning" });
+      }
       throw err;
     } finally {
       attempt.pending = false;
+      setTeamActionBusy(false);
+    }
+  }
+
+  async function saveTeamAsTemplate(item: WorkspaceTeam): Promise<boolean> {
+    if (!item?.id || teamActionBusy) return false;
+    setTeamActionBusy(true);
+    setTeamActionError("");
+    try {
+      const suffix = String(item.id).replace(/[^A-Za-z0-9_-]/g, "-");
+      const name = `team-${suffix.slice(0, 19)}`;
+      const saved = await saveTeamTemplateRequest(item.id, name, item.title, item.description ?? "");
+      await refreshHubTemplates(saved);
+      showNotice({ message: t("teamTemplateSaved"), closeLabel: t("close"), tone: "info" });
+      return true;
+    } catch (err) {
+      setTeamActionError(errorMessage(err, t("teamActionFailed")));
+      return false;
+    } finally {
       setTeamActionBusy(false);
     }
   }
@@ -3481,7 +3509,7 @@ export function useAgentController({
             agentDraft,
             onAgentDraftChange: setAgentDraft,
             onAgentModelsReset: resetAgentModels,
-            hubTemplates,
+            hubTemplates: hubTemplates.filter((template) => template.template_type !== "team"),
             bootstrapConfig: agentModalBootstrapConfig || bootstrapConfig,
             managerAgent,
             agentModels: agentModelOptions.map((option) => option.modelID),
@@ -3536,6 +3564,8 @@ export function useAgentController({
           onCreate: editingTeam ? saveTeamMembers : createTeam,
         }
       : null,
+    createAgentTeam,
+    saveTeamAsTemplate,
   };
 }
 

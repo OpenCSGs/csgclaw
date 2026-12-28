@@ -100,7 +100,7 @@ import templateResourceStyles from "./TemplateResource.module.css";
 import { JSONConfigEditor } from "./JSONConfigEditor";
 
 const EMPTY_WORKSPACE_ENTRIES: readonly WorkspaceEntry[] = [];
-type TemplateDetailTabID = "profile" | "instructions" | "memory" | "skills" | "mcp" | "versions";
+type TemplateDetailTabID = "profile" | "members" | "instructions" | "memory" | "skills" | "mcp" | "versions";
 type MCPCreateMode = "manual" | "remote";
 type SkillFilterTabID = "all" | "remote" | "local";
 type TemplateFilterTabID = TemplateGroup;
@@ -181,6 +181,280 @@ function firstTemplateSectionFile(
     }
   }
   return files[0] || "";
+}
+
+function TeamTemplateOverview({
+  template,
+  templateUsername,
+  locale,
+  t,
+}: {
+  template: HubTemplate;
+  templateUsername?: string;
+  locale: LocaleCode;
+  t: TranslateFn;
+}) {
+  const team = template.team;
+  const lead = team?.members.find((member) => member.id === team.lead_member_id);
+  return (
+    <TemplateProfilePanel
+      selectedTemplate={template}
+      templateUsername={templateUsername}
+      locale={locale}
+      t={t}
+      showRuntimeSection={false}
+      intro={
+        <section className={styles["hub-team-template-overview"]}>
+          <div>
+            <h3>{t("teamTemplateOverview")}</h3>
+            <p>{team?.description || template.description || t("teamTemplateNoDescription")}</p>
+          </div>
+          {team?.collaboration_guide ? (
+            <div className={styles["hub-team-template-guide"]}>
+              <strong>{t("teamGuideTab")}</strong>
+              <p>{team.collaboration_guide}</p>
+            </div>
+          ) : null}
+          <div className={styles["hub-team-template-meta"]}>
+            <span>{t("teamTemplateMembers")}</span>
+            <strong>{team?.members.length ?? 0}</strong>
+            <span>{t("teamTemplateLead")}</span>
+            <strong>{lead?.name || "—"}</strong>
+          </div>
+        </section>
+      }
+    />
+  );
+}
+
+function TeamTemplateMembersPanel({
+  template,
+  templateUsername,
+  locale,
+  selectedMemberID,
+  onSelectMember,
+  workspaceEntries,
+  selectedWorkspacePath,
+  workspaceFile,
+  workspaceFileLoading,
+  workspaceFileError,
+  onToggleWorkspaceDir,
+  onSelectWorkspaceFile,
+  t,
+}: {
+  template: HubTemplate;
+  templateUsername?: string;
+  locale: LocaleCode;
+  selectedMemberID: string;
+  onSelectMember: (id: string) => void;
+  workspaceEntries: readonly WorkspaceEntry[];
+  selectedWorkspacePath: string;
+  workspaceFile: WorkspaceFile | null;
+  workspaceFileLoading: boolean;
+  workspaceFileError: string;
+  onToggleWorkspaceDir?: (path: string) => void | Promise<void>;
+  onSelectWorkspaceFile: (path: string) => void;
+  t: TranslateFn;
+}) {
+  const members = template.team?.members ?? [];
+  const selectedMember = members.find((member) => member.id === selectedMemberID) ?? members[0];
+  const memberTemplate: HubTemplate | null = selectedMember?.agent
+    ? {
+        id: `${template.id}/${selectedMember.id}`,
+        namespace: template.namespace,
+        name: selectedMember.name,
+        display_name: selectedMember.name,
+        avatar: selectedMember.agent.avatar,
+        description: selectedMember.agent.description,
+        runtime_kind: selectedMember.agent.runtime_kind,
+        image: selectedMember.agent.image,
+        image_env: selectedMember.agent.image_env,
+        runtime_options: selectedMember.agent.runtime_options,
+        model_config: selectedMember.agent.model_config,
+        source: template.source,
+        updated_at: template.updated_at,
+      }
+    : null;
+  const [activeMemberTab, setActiveMemberTab] = useState<"profile" | "instructions" | "memory" | "skills" | "mcp">(
+    "profile",
+  );
+  const memberRoot = selectedMember?.path.replace(/\\/g, "/").replace(/\/$/, "") ?? "";
+  const memberEntries = workspaceEntries
+    .filter((entry) => entry.path.startsWith(`${memberRoot}/`))
+    .map((entry) => {
+      const path = entry.path.slice(memberRoot.length + 1);
+      return { ...entry, path, name: path.split("/").at(-1) || path, depth: Math.max(0, (entry.depth ?? 1) - 2) };
+    });
+  const selectedRelativePath = selectedWorkspacePath.startsWith(`${memberRoot}/`)
+    ? selectedWorkspacePath.slice(memberRoot.length + 1)
+    : "";
+  const activeMemberSection =
+    activeMemberTab === "mcp" ? "mcps" : activeMemberTab === "memory" ? "memories" : activeMemberTab;
+  const memberSectionPrefix = activeMemberTab === "profile" ? "" : `${activeMemberSection}/`;
+  const visibleMemberEntries = memberEntries
+    .filter((entry) =>
+      activeMemberTab === "profile" ? !entry.path.includes("/") : entry.path.startsWith(memberSectionPrefix),
+    )
+    .map((entry) => {
+      const path = activeMemberTab === "profile" ? entry.path : entry.path.slice(memberSectionPrefix.length);
+      return { ...entry, path, name: path.split("/").at(-1) || path, depth: Math.max(0, (entry.depth ?? 0) - 1) };
+    });
+  const visibleSelectedPath = selectedRelativePath.startsWith(memberSectionPrefix)
+    ? activeMemberTab === "profile"
+      ? selectedRelativePath
+      : selectedRelativePath.slice(memberSectionPrefix.length)
+    : "";
+  const selectedFileBelongsToTab =
+    activeMemberTab === "profile"
+      ? !selectedRelativePath.includes("/")
+      : selectedRelativePath.startsWith(memberSectionPrefix);
+  const visibleFile = selectedFileBelongsToTab && workspaceFile?.path === selectedWorkspacePath ? workspaceFile : null;
+
+  useEffect(() => {
+    if (!selectedMember || !memberRoot) return;
+    const targetPath = activeMemberTab === "profile" ? memberRoot : `${memberRoot}/${activeMemberSection}`;
+    void (async () => {
+      let directory = "";
+      for (const segment of targetPath.split("/")) {
+        directory = directory ? `${directory}/${segment}` : segment;
+        await onToggleWorkspaceDir?.(directory);
+      }
+    })();
+    if (activeMemberTab === "profile") {
+      if (!selectedWorkspacePath.startsWith(`${memberRoot}/`)) {
+        onSelectWorkspaceFile(`${memberRoot}/agent.toml`);
+      }
+      return;
+    }
+    const sectionPath = `${memberRoot}/${activeMemberSection}`;
+    if (!selectedWorkspacePath.startsWith(`${sectionPath}/`)) {
+      const firstFile = workspaceEntries.find(
+        (entry) => entry.type === "file" && entry.path.startsWith(`${sectionPath}/`),
+      );
+      if (firstFile) onSelectWorkspaceFile(firstFile.path);
+    }
+  }, [
+    activeMemberSection,
+    activeMemberTab,
+    memberRoot,
+    onSelectWorkspaceFile,
+    onToggleWorkspaceDir,
+    selectedMember,
+    selectedWorkspacePath,
+    workspaceEntries,
+  ]);
+
+  function chooseMember(id: string) {
+    const member = members.find((item) => item.id === id);
+    if (!member) return;
+    onSelectMember(id);
+    setActiveMemberTab("profile");
+  }
+
+  return (
+    <section className={styles["hub-team-template-members"]}>
+      <aside className={styles["hub-team-template-member-list"]} aria-label={t("teamTemplateMembers")}>
+        {members.map((member) => {
+          const active = selectedMember?.id === member.id;
+          return (
+            <button
+              key={member.id}
+              type="button"
+              className={classNames(styles["hub-team-template-member"], active && "active")}
+              aria-pressed={active}
+              onClick={() => chooseMember(member.id)}
+            >
+              <strong>{member.name}</strong>
+              <span>{member.role === "lead" ? t("teamTemplateRoleLead") : t("teamTemplateRoleMember")}</span>
+            </button>
+          );
+        })}
+      </aside>
+      {selectedMember ? (
+        <div className={styles["hub-team-template-member-detail"]}>
+          <header>
+            <div>
+              <h3>{selectedMember.name}</h3>
+              <p>{selectedMember.role === "lead" ? t("teamTemplateRoleLead") : t("teamTemplateRoleMember")}</p>
+            </div>
+            <StatusBadge kind="tag">{t("teamTemplateSnapshot")}</StatusBadge>
+          </header>
+          <nav className={styles["hub-team-template-member-tabs"]} aria-label={t("agentProfileSectionNavLabel")}>
+            {[
+              { id: "profile" as const, label: t("agentProfileTab") },
+              { id: "instructions" as const, label: t("agentInstructions") },
+              { id: "memory" as const, label: t("agentMemoryTab") },
+              { id: "skills" as const, label: t("agentProfileSkillsTab") },
+              { id: "mcp" as const, label: t("agentAppsTab") },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                aria-current={activeMemberTab === tab.id ? "location" : undefined}
+                className={classNames(styles["hub-team-template-member-tab"], activeMemberTab === tab.id && "active")}
+                onClick={() => setActiveMemberTab(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </nav>
+          {activeMemberTab === "profile" && memberTemplate ? (
+            <TemplateProfilePanel
+              selectedTemplate={memberTemplate}
+              templateUsername={templateUsername}
+              locale={locale}
+              t={t}
+              showHeading
+              allowInterpretation={false}
+            />
+          ) : (
+            <div className={styles["hub-team-template-snapshot"]}>
+              <WorkspaceFileTree
+                entries={visibleMemberEntries}
+                emptyText={t("teamTemplateSnapshotEmpty")}
+                loadingText={t("resourcesLoading")}
+                selectedPath={visibleSelectedPath}
+                onToggleDir={(path) =>
+                  onToggleWorkspaceDir?.(
+                    activeMemberTab === "profile"
+                      ? `${memberRoot}/${path}`
+                      : `${memberRoot}/${activeMemberSection}/${path}`,
+                  )
+                }
+                onSelectFile={(path) =>
+                  onSelectWorkspaceFile(
+                    activeMemberTab === "profile"
+                      ? `${memberRoot}/${path}`
+                      : `${memberRoot}/${activeMemberSection}/${path}`,
+                  )
+                }
+              />
+              <div className={styles["hub-team-template-file-preview"]}>
+                {workspaceFileLoading ? (
+                  <p>{t("resourcesLoading")}</p>
+                ) : workspaceFileError ? (
+                  <p>{workspaceFileError}</p>
+                ) : visibleFile ? (
+                  <>
+                    <strong>{selectedRelativePath}</strong>
+                    {visibleFile.binary ? (
+                      <p>{t("resourcesWorkspaceBinary")}</p>
+                    ) : (
+                      <pre>{visibleFile.content || ""}</pre>
+                    )}
+                  </>
+                ) : (
+                  <p>{t("teamTemplateSelectMemberFile")}</p>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <p>{t("teamTemplateSnapshotEmpty")}</p>
+      )}
+    </section>
+  );
 }
 
 function parseSkillMarkdownSummary(content: string): Pick<TemplateSkillSummary, "description"> {
@@ -1067,6 +1341,7 @@ export function HubDetailPane({
     [selectedMCPServer?.config],
   );
   const [activeTemplateTab, setActiveTemplateTab] = useState<TemplateDetailTabID>("profile");
+  const [selectedTeamMemberID, setSelectedTeamMemberID] = useState("");
   const templateSection =
     activeTemplateTab === "mcp" ? "mcps" : activeTemplateTab === "memory" ? "memories" : activeTemplateTab;
   const templateSectionWorkspaceEntries = useMemo(
@@ -1124,41 +1399,63 @@ export function HubDetailPane({
     setKnowledgeBaseDeleteDialogOpen(false);
   }, [knowledgeBases?.selected?.id]);
   const templateTabs = useMemo(
-    () => [
-      { id: "profile" as const, label: t("agentProfileTab") },
-      { id: "instructions" as const, label: t("agentInstructions") },
-      ...(templateMemoryEnabled ? [{ id: "memory" as const, label: t("agentMemoryTab") }] : []),
-      {
-        id: "skills" as const,
-        label: t("agentProfileSkillsTab"),
-        count: templateSkillCount > 0 ? templateSkillCount : undefined,
-      },
-      {
-        id: "mcp" as const,
-        label: t("agentAppsTab"),
-        count: templateMCPServers.length > 0 ? templateMCPServers.length : undefined,
-      },
-      ...(selectedTemplate?.source?.kind === "local"
+    () =>
+      selectedTemplate?.template_type === "team"
         ? [
+            { id: "profile" as const, label: t("teamTemplateOverview") },
             {
-              id: "versions" as const,
-              label: t("templateVersionsTab"),
-              count: selectedTemplate.version_count ?? 1,
+              id: "members" as const,
+              label: t("teamTemplateMembers"),
+              count: selectedTemplate.team?.members.length ?? 0,
             },
+            ...(selectedTemplate.source?.kind === "local"
+              ? [
+                  {
+                    id: "versions" as const,
+                    label: t("templateVersionsTab"),
+                    count: selectedTemplate.version_count ?? 1,
+                  },
+                ]
+              : []),
           ]
-        : []),
-    ],
+        : [
+            { id: "profile" as const, label: t("agentProfileTab") },
+            { id: "instructions" as const, label: t("agentInstructions") },
+            ...(templateMemoryEnabled ? [{ id: "memory" as const, label: t("agentMemoryTab") }] : []),
+            {
+              id: "skills" as const,
+              label: t("agentProfileSkillsTab"),
+              count: templateSkillCount > 0 ? templateSkillCount : undefined,
+            },
+            {
+              id: "mcp" as const,
+              label: t("agentAppsTab"),
+              count: templateMCPServers.length > 0 ? templateMCPServers.length : undefined,
+            },
+            ...(selectedTemplate?.source?.kind === "local"
+              ? [
+                  {
+                    id: "versions" as const,
+                    label: t("templateVersionsTab"),
+                    count: selectedTemplate.version_count ?? 1,
+                  },
+                ]
+              : []),
+          ],
     [
       t,
       templateMCPServers.length,
       templateMemoryEnabled,
       templateSkillCount,
+      selectedTemplate?.template_type,
+      selectedTemplate?.team?.members.length,
       selectedTemplate?.source?.kind,
       selectedTemplate?.version_count,
     ],
   );
   useEffect(() => {
     setActiveTemplateTab("profile");
+    setSelectedTeamMemberID("");
   }, [selectedTemplateId]);
   useEffect(() => {
     const directories = new Set<string>(["skills"]);
@@ -1705,12 +2002,14 @@ export function HubDetailPane({
                           <h2>{hubTemplateFullName(selectedTemplate)}</h2>
                           <div className={styles["hub-inspector-badge-row"]}>
                             <StatusBadge kind="tag" className={"template-runtime-badge"}>
-                              {selectedTemplate.runtime_kind || selectedTemplate.workspace?.kind
-                                ? formatRuntimeKindLabel(
-                                    selectedTemplate.runtime_kind || selectedTemplate.workspace?.kind,
-                                    t,
-                                  )
-                                : "-"}
+                              {selectedTemplate.template_type === "team"
+                                ? t("templateTypeTeam")
+                                : selectedTemplate.runtime_kind || selectedTemplate.workspace?.kind
+                                  ? formatRuntimeKindLabel(
+                                      selectedTemplate.runtime_kind || selectedTemplate.workspace?.kind,
+                                      t,
+                                    )
+                                  : "-"}
                             </StatusBadge>
                             <StatusBadge kind="tag" className={"template-source-badge"}>
                               <span className={"template-source-badge-dot"} aria-hidden="true"></span>
@@ -1727,10 +2026,20 @@ export function HubDetailPane({
                       <Button
                         variant="primary"
                         size="md"
-                        title={t("iaTemplateCreateAgentHint")}
+                        title={t(
+                          selectedTemplate.template_type === "team"
+                            ? "teamCreateFromTemplate"
+                            : "iaTemplateCreateAgentHint",
+                        )}
                         onClick={() => onCreateFromTemplate?.(selectedTemplate)}
                       >
-                        <span>{t("iaTemplateCreateAgent")}</span>
+                        <span>
+                          {t(
+                            selectedTemplate.template_type === "team"
+                              ? "teamCreateFromTemplate"
+                              : "iaTemplateCreateAgent",
+                          )}
+                        </span>
                       </Button>
                       {hasCloudTemplateWithSameName && templatesURL ? (
                         <LinkButton
@@ -1805,7 +2114,31 @@ export function HubDetailPane({
               {activeTemplateTab === "versions" && selectedTemplate.source?.kind === "local" ? (
                 <TemplateVersionHistory key={selectedTemplate.id} template={selectedTemplate} t={t} locale={locale} />
               ) : null}
-              {activeTemplateTab === "versions" ? null : activeTemplateTab === "profile" ? (
+              {activeTemplateTab === "versions" ? null : activeTemplateTab === "members" &&
+                selectedTemplate.template_type === "team" ? (
+                <TeamTemplateMembersPanel
+                  template={selectedTemplate}
+                  templateUsername={templateUsername}
+                  locale={locale}
+                  selectedMemberID={selectedTeamMemberID}
+                  onSelectMember={setSelectedTeamMemberID}
+                  workspaceEntries={workspaceEntries}
+                  selectedWorkspacePath={selectedWorkspacePath}
+                  workspaceFile={workspaceFile}
+                  workspaceFileLoading={workspaceFileLoading}
+                  workspaceFileError={workspaceFileError}
+                  onToggleWorkspaceDir={onToggleWorkspaceDir}
+                  onSelectWorkspaceFile={onSelectWorkspaceFile}
+                  t={t}
+                />
+              ) : activeTemplateTab === "profile" && selectedTemplate.template_type === "team" ? (
+                <TeamTemplateOverview
+                  template={selectedTemplate}
+                  templateUsername={templateUsername}
+                  locale={locale}
+                  t={t}
+                />
+              ) : activeTemplateTab === "profile" ? (
                 <TemplateProfilePanel
                   selectedTemplate={selectedTemplate}
                   templateUsername={templateUsername}
@@ -2528,7 +2861,31 @@ export function HubDetailPane({
                 {activeTemplateTab === "versions" && selectedTemplate.source?.kind === "local" ? (
                   <TemplateVersionHistory key={selectedTemplate.id} template={selectedTemplate} t={t} locale={locale} />
                 ) : null}
-                {activeTemplateTab === "versions" ? null : activeTemplateTab === "profile" ? (
+                {activeTemplateTab === "versions" ? null : activeTemplateTab === "members" &&
+                  selectedTemplate.template_type === "team" ? (
+                  <TeamTemplateMembersPanel
+                    template={selectedTemplate}
+                    templateUsername={templateUsername}
+                    locale={locale}
+                    selectedMemberID={selectedTeamMemberID}
+                    onSelectMember={setSelectedTeamMemberID}
+                    workspaceEntries={workspaceEntries}
+                    selectedWorkspacePath={selectedWorkspacePath}
+                    workspaceFile={workspaceFile}
+                    workspaceFileLoading={workspaceFileLoading}
+                    workspaceFileError={workspaceFileError}
+                    onToggleWorkspaceDir={onToggleWorkspaceDir}
+                    onSelectWorkspaceFile={onSelectWorkspaceFile}
+                    t={t}
+                  />
+                ) : activeTemplateTab === "profile" && selectedTemplate.template_type === "team" ? (
+                  <TeamTemplateOverview
+                    template={selectedTemplate}
+                    templateUsername={templateUsername}
+                    locale={locale}
+                    t={t}
+                  />
+                ) : activeTemplateTab === "profile" ? (
                   <TemplateProfilePanel
                     selectedTemplate={selectedTemplate}
                     templateUsername={templateUsername}
@@ -2762,13 +3119,17 @@ export function HubDetailPane({
                   <Button
                     variant="primary"
                     size="md"
-                    title={t("iaTemplateCreateAgentHint")}
+                    title={t(
+                      selectedTemplate.template_type === "team"
+                        ? "teamCreateFromTemplate"
+                        : "iaTemplateCreateAgentHint",
+                    )}
                     onClick={() => {
                       setTemplateDetailDialogOpen(false);
                       void onCreateFromTemplate?.(selectedTemplate);
                     }}
                   >
-                    {t("iaTemplateCreateAgent")}
+                    {t(selectedTemplate.template_type === "team" ? "teamCreateFromTemplate" : "iaTemplateCreateAgent")}
                   </Button>
                 }
               </DialogFooter>

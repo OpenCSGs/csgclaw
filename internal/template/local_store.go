@@ -95,9 +95,12 @@ func (s *LocalStore) Get(_ context.Context, id string) (Template, error) {
 	if err != nil {
 		return Template{}, fmt.Errorf("validate local hub manifest %q: %w", id, err)
 	}
-	runtimeOptions, err := normalizeTemplateRuntimeOptions(manifest.RuntimeKind, manifest.RuntimeOptions)
-	if err != nil {
-		return Template{}, fmt.Errorf("validate local hub manifest %q runtime options: %w", id, err)
+	var runtimeOptions map[string]any
+	if manifest.TemplateType != TemplateTypeTeam {
+		runtimeOptions, err = normalizeTemplateRuntimeOptions(manifest.RuntimeKind, manifest.RuntimeOptions)
+		if err != nil {
+			return Template{}, fmt.Errorf("validate local hub manifest %q runtime options: %w", id, err)
+		}
 	}
 	state, err := readVersionState(s.templateRoot(id))
 	if err != nil {
@@ -115,6 +118,8 @@ func (s *LocalStore) Get(_ context.Context, id string) (Template, error) {
 		return Template{}, fmt.Errorf("validate local hub manifest %q model config: %w", id, err)
 	}
 	return Template{
+		TemplateType:   manifest.TemplateType,
+		Team:           cloneTeamTemplate(manifest.Team),
 		LatestRevision: latestRevision,
 		VersionCount:   max(1, len(state.Versions)),
 		Publications:   state.Publications,
@@ -144,6 +149,17 @@ func (s *LocalStore) FetchWorkspace(_ context.Context, id string) (WorkspaceRef,
 		return WorkspaceRef{}, err
 	}
 	root := s.templateRoot(id)
+	if manifest.TemplateType == TemplateTypeTeam {
+		dst, err := mkdirHubWorkspaceTemp("csgclaw-team-template-workspace-*")
+		if err != nil {
+			return WorkspaceRef{}, err
+		}
+		if err := copyWorkspaceTree(filepath.Join(root, "agents"), filepath.Join(dst, "agents")); err != nil {
+			_ = os.RemoveAll(dst)
+			return WorkspaceRef{}, err
+		}
+		return WorkspaceRef{Kind: WorkspaceKindDir, Path: dst, Temporary: true}, nil
+	}
 	if !templateLayoutExists(root) && !legacyTemplateWorkspaceExists(root) {
 		return WorkspaceRef{}, nil
 	}
@@ -231,7 +247,11 @@ func (s *LocalStore) Publish(_ context.Context, spec PublishSpec) (Template, err
 		return Template{}, err
 	}
 	if normalized.WorkspaceRef.Kind == WorkspaceKindDir {
-		if err := writeTemplateLayout(normalized.WorkspaceRef, tmpDir, normalized.RuntimeKind, normalized.MCPServers, normalized.IncludeMemory); err != nil {
+		if normalized.TemplateType == TemplateTypeTeam {
+			if err := writeTeamMemberSnapshots(normalized, tmpDir); err != nil {
+				return Template{}, err
+			}
+		} else if err := writeTemplateLayout(normalized.WorkspaceRef, tmpDir, normalized.RuntimeKind, normalized.MCPServers, normalized.IncludeMemory); err != nil {
 			return Template{}, err
 		}
 	}
@@ -309,17 +329,24 @@ func (s *LocalStore) loadTemplate(id string) (string, templateManifest, error) {
 }
 
 func (s *LocalStore) writeManifest(path string, spec PublishSpec) error {
+	templateType := strings.TrimSpace(spec.TemplateType)
+	if templateType == "" {
+		templateType = TemplateTypeAgent
+	}
 	manifest := templateManifest{
-		UID:         spec.UID,
-		Revision:    spec.Revision,
-		Name:        spec.Name,
-		DisplayName: spec.DisplayName,
-		Avatar:      spec.Avatar,
-		Description: spec.Description,
-		RuntimeKind: normalizeTemplateRuntimeKind(spec.RuntimeKind),
-		Version:     spec.Version,
+		TemplateType: templateType,
+		Team:         cloneTeamTemplate(spec.Team),
+		UID:          spec.UID,
+		Revision:     spec.Revision,
+		Name:         spec.Name,
+		DisplayName:  spec.DisplayName,
+		Avatar:       spec.Avatar,
+		Description:  spec.Description,
+		RuntimeKind:  normalizeTemplateRuntimeKind(spec.RuntimeKind),
+		Version:      spec.Version,
 		Image: templateImageSection{
 			Ref: spec.Image,
+			Env: imageEnvManifestItems(spec.ImageEnv),
 		},
 		RuntimeOptions: cloneTemplateRuntimeOptions(spec.RuntimeOptions),
 		ModelConfig:    spec.ModelConfig,
@@ -334,6 +361,81 @@ func (s *LocalStore) writeManifest(path string, spec PublishSpec) error {
 		return fmt.Errorf("write local hub manifest: %w", err)
 	}
 	return nil
+}
+
+// WriteAgentTemplateSnapshot writes an agent template into a package subdirectory.
+// Team packages use this to keep each member's full template layout self-contained.
+func WriteAgentTemplateSnapshot(root string, spec PublishSpec) error {
+	spec.TemplateType = TemplateTypeAgent
+	spec.IncludeMemory = false
+	normalized, err := normalizePublishSpec(spec)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return err
+	}
+	if err := (&LocalStore{}).writeManifest(filepath.Join(root, localManifestFileName), normalized); err != nil {
+		return err
+	}
+	if normalized.WorkspaceRef.Kind == WorkspaceKindDir {
+		return writeTemplateLayout(normalized.WorkspaceRef, root, normalized.RuntimeKind, normalized.MCPServers, normalized.IncludeMemory)
+	}
+	return nil
+}
+
+func writeTeamMemberSnapshots(spec PublishSpec, root string) error {
+	for _, member := range spec.Team.Members {
+		path := filepath.FromSlash(member.Path)
+		snapshot, err := ReadAgentTemplateSnapshot(filepath.Join(spec.WorkspaceRef.Path, path))
+		if err == nil {
+			err = WriteAgentTemplateSnapshot(filepath.Join(root, path), snapshot)
+		}
+		if err != nil {
+			return fmt.Errorf("prepare team member %q: %w", member.ID, err)
+		}
+	}
+	return nil
+}
+
+// ReadAgentTemplateSnapshot loads a regular agent snapshot embedded in a team
+// template package so it can be materialized through the ordinary agent flow.
+func ReadAgentTemplateSnapshot(root string) (PublishSpec, error) {
+	root = filepath.Clean(strings.TrimSpace(root))
+	if root == "." || root == "" {
+		return PublishSpec{}, ErrWorkspaceDirRequired
+	}
+	_, manifest, err := loadManifestFS(os.DirFS(filepath.Dir(root)), templateManifestFSPath(root), "team member")
+	if err != nil {
+		return PublishSpec{}, err
+	}
+	if manifest.TemplateType != "" && manifest.TemplateType != TemplateTypeAgent {
+		return PublishSpec{}, fmt.Errorf("team member snapshot must have template_type %q", TemplateTypeAgent)
+	}
+	servers, err := readTemplateMCPServers(os.DirFS(root), filepath.ToSlash(filepath.Join(localMCPsDirName, localMCPFileName)))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return PublishSpec{}, err
+	}
+	return PublishSpec{
+		TemplateType:   TemplateTypeAgent,
+		ID:             manifest.Name,
+		Name:           manifest.Name,
+		DisplayName:    manifest.DisplayName,
+		Avatar:         manifest.Avatar,
+		Description:    manifest.Description,
+		RuntimeKind:    normalizeTemplateRuntimeKind(manifest.RuntimeKind),
+		Version:        manifest.Version,
+		Image:          manifestImageRef(manifest.Image),
+		ImageEnv:       manifestImageEnv(manifest.Image),
+		RuntimeOptions: cloneTemplateRuntimeOptions(manifest.RuntimeOptions),
+		ModelConfig:    manifest.ModelConfig,
+		WorkspaceRef: WorkspaceRef{
+			Kind:       WorkspaceKindDir,
+			Path:       filepath.Join(root, localInstructionsDirName),
+			SkillsPath: filepath.Join(root, localSkillsDirName),
+		},
+		MCPServers: servers,
+	}, nil
 }
 
 func normalizePublishSpec(spec PublishSpec) (PublishSpec, error) {
@@ -353,6 +455,43 @@ func normalizePublishSpec(spec PublishSpec) (PublishSpec, error) {
 	if spec.Name == "" {
 		return PublishSpec{}, ErrTemplateNameRequired
 	}
+	spec.TemplateType = strings.TrimSpace(spec.TemplateType)
+	if spec.TemplateType == "" {
+		spec.TemplateType = TemplateTypeAgent
+	}
+	if spec.TemplateType == TemplateTypeTeam {
+		spec.Team = cloneTeamTemplate(spec.Team)
+		if err := validateTeamTemplate(spec.Team); err != nil {
+			return PublishSpec{}, err
+		}
+		if spec.WorkspaceRef.Kind == "" {
+			spec.WorkspaceRef.Kind = WorkspaceKindDir
+		}
+		if spec.WorkspaceRef.Kind != WorkspaceKindDir || strings.TrimSpace(spec.WorkspaceRef.Path) == "" {
+			return PublishSpec{}, ErrWorkspaceDirRequired
+		}
+		info, err := os.Stat(spec.WorkspaceRef.Path)
+		if err != nil {
+			return PublishSpec{}, fmt.Errorf("stat team template workspace: %w", err)
+		}
+		if !info.IsDir() {
+			return PublishSpec{}, ErrWorkspaceDirRequired
+		}
+		if spec.UpdatedAt.IsZero() {
+			spec.UpdatedAt = time.Now().UTC()
+		} else {
+			spec.UpdatedAt = spec.UpdatedAt.UTC()
+		}
+		return spec, nil
+	}
+	if spec.TemplateType != TemplateTypeAgent {
+		return PublishSpec{}, fmt.Errorf("unsupported template_type %q", spec.TemplateType)
+	}
+	imageEnv := imageEnvManifestItems(spec.ImageEnv)
+	if err := validateImageEnvContracts(imageEnv); err != nil {
+		return PublishSpec{}, err
+	}
+	spec.ImageEnv = manifestImageEnv(templateImageSection{Env: imageEnv})
 	spec.RuntimeKind = normalizeTemplateRuntimeKind(spec.RuntimeKind)
 	spec.Version = strings.TrimSpace(spec.Version)
 	spec.Image = strings.TrimSpace(spec.Image)

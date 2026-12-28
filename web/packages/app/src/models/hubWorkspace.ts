@@ -27,6 +27,12 @@ export function canPublishHubTemplateToCommunity(template: HubTemplate | null | 
   if (!isDeletableHubTemplate(template)) {
     return false;
   }
+  if (
+    String(template?.template_type ?? "")
+      .trim()
+      .toLowerCase() === "team"
+  )
+    return true;
   return canPublishCommunityTemplateRuntime(template?.runtime_kind || template?.workspace?.kind);
 }
 
@@ -43,6 +49,12 @@ export function isHubTemplateMemoryEnabled(template: HubTemplate | null | undefi
 }
 
 export function isVisibleInHubTemplateList(template: HubTemplate | null | undefined): boolean {
+  if (
+    String(template?.template_type ?? "")
+      .trim()
+      .toLowerCase() === "team"
+  )
+    return true;
   const sourceKind = String(template?.source?.kind ?? "")
     .trim()
     .toLowerCase();
@@ -75,6 +87,32 @@ export function hubTemplateErrorCode(error: unknown): string {
 }
 
 export type HubTemplate = AgentTemplateLike & {
+  template_type?: "agent" | "team" | string;
+  team?: {
+    title: string;
+    description?: string;
+    collaboration_guide?: string;
+    lead_member_id: string;
+    members: Array<{
+      id: string;
+      name: string;
+      role?: string;
+      path: string;
+      agent?: {
+        avatar?: string;
+        description?: string;
+        runtime_kind?: string;
+        image?: string;
+        image_env?: Array<{ name: string; required?: boolean; secret?: boolean; default?: string }>;
+        runtime_options?: Record<string, unknown>;
+        model_config?: {
+          model_id?: string;
+          auto_profile?: string;
+          reasoning_effort?: string;
+        } | null;
+      } | null;
+    }>;
+  } | null;
   tags?: string[] | null;
   recommended?: boolean;
   uid?: string;

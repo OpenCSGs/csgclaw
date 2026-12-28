@@ -317,6 +317,8 @@ func (s *Service) PublishTemplate(ctx context.Context, id, registry string, incl
 		}
 	}
 	published, err := s.Publish(ctx, PublishSpec{
+		TemplateType:   item.TemplateType,
+		Team:           cloneTeamTemplate(item.Team),
 		ReplaceRemote:  item.Source.Kind == RegistryKindLocal,
 		RemotePath:     remotePath,
 		Registry:       registry,
@@ -331,6 +333,7 @@ func (s *Service) PublishTemplate(ctx context.Context, id, registry string, incl
 		RuntimeKind:    item.RuntimeKind,
 		Version:        item.Version,
 		Image:          item.Image,
+		ImageEnv:       append([]apitypes.ImageEnvContract(nil), item.ImageEnv...),
 		RuntimeOptions: cloneTemplateRuntimeOptions(item.RuntimeOptions),
 		ModelConfig:    item.ModelConfig,
 		WorkspaceRef:   workspace,

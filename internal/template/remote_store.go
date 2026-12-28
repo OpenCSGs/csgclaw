@@ -119,6 +119,8 @@ type remoteAgentTemplateMetadata struct {
 // The catalog is a list-time summary; the manifest remains the source of truth
 // for the detail page.
 type remoteAgentFile struct {
+	TemplateType   string                        `json:"template_type"`
+	Team           *TeamTemplate                 `json:"team"`
 	UID            string                        `json:"template_uid"`
 	Revision       int                           `json:"revision"`
 	SchemaVersion  string                        `json:"schema_version"`
@@ -326,6 +328,24 @@ func parseRemoteAgentFile(raw json.RawMessage) (*remoteAgentFile, error) {
 }
 
 func (s *RemoteStore) templateFromCatalog(id string, repository remoteCodeRepository, file *remoteAgentFile) (Template, error) {
+	if strings.EqualFold(strings.TrimSpace(file.TemplateType), TemplateTypeTeam) {
+		if err := validateTeamTemplate(file.Team); err != nil {
+			return Template{}, fmt.Errorf("%w: validate catalog team template: %w", errInvalidRemoteTemplate, err)
+		}
+		return Template{
+			TemplateType: TemplateTypeTeam,
+			Team:         cloneTeamTemplate(file.Team),
+			ID:           remoteTemplateName(id),
+			Namespace:    strings.SplitN(id, "/", 2)[0],
+			Name:         firstNonEmptyTemplateValue(file.Name, remoteTemplateName(id), repository.Nickname, repository.Name),
+			DisplayName:  firstNonEmptyTemplateValue(file.DisplayName, file.Name, remoteTemplateName(id)),
+			Description:  firstNonEmptyTemplateValue(file.Description, repository.Description),
+			Metadata:     repository.Metadata,
+			Recommended:  repository.Recommended,
+			WorkspaceRef: WorkspaceRef{Kind: WorkspaceKindDir},
+			UpdatedAt:    repository.UpdatedAt,
+		}, nil
+	}
 	runtimeKind := normalizeTemplateRuntimeKind(file.RuntimeKind)
 	if !isSupportedTemplateRuntimeKind(runtimeKind) {
 		return Template{}, fmt.Errorf("%w: unsupported runtime kind %q", errInvalidRemoteTemplate, file.RuntimeKind)
@@ -353,6 +373,7 @@ func (s *RemoteStore) templateFromCatalog(id string, repository remoteCodeReposi
 	displayName := firstNonEmptyTemplateValue(file.DisplayName, file.Name, remoteTemplateName(id))
 	description := firstNonEmptyTemplateValue(file.Description, repository.Description)
 	return Template{
+		TemplateType:   TemplateTypeAgent,
 		ID:             remoteTemplateName(id),
 		Namespace:      strings.SplitN(id, "/", 2)[0],
 		Avatar:         strings.TrimSpace(file.Avatar),
@@ -504,6 +525,21 @@ func (s *RemoteStore) getTemplate(ctx context.Context, id string, repository rem
 	if updatedAt.IsZero() {
 		updatedAt = repository.UpdatedAt
 	}
+	if manifest.TemplateType == TemplateTypeTeam {
+		return Template{
+			TemplateType: TemplateTypeTeam,
+			Team:         cloneTeamTemplate(manifest.Team),
+			ID:           remoteTemplateName(id),
+			Namespace:    strings.SplitN(id, "/", 2)[0],
+			Name:         firstNonEmptyTemplateValue(manifest.Name, repository.Nickname, repository.Name),
+			DisplayName:  firstNonEmptyTemplateValue(manifest.DisplayName, repository.Nickname),
+			Description:  firstNonEmptyTemplateValue(manifest.Description, repository.Description),
+			Metadata:     repository.Metadata,
+			Recommended:  repository.Recommended,
+			WorkspaceRef: WorkspaceRef{Kind: WorkspaceKindDir},
+			UpdatedAt:    updatedAt,
+		}, nil
+	}
 	description := strings.TrimSpace(manifest.Description)
 	if description == "" {
 		description = strings.TrimSpace(repository.Description)
@@ -529,6 +565,7 @@ func (s *RemoteStore) getTemplate(ctx context.Context, id string, repository rem
 		return Template{}, fmt.Errorf("%w: validate remote hub manifest %q model config: %w", errInvalidRemoteTemplate, id, err)
 	}
 	return Template{
+		TemplateType:   TemplateTypeAgent,
 		ID:             remoteTemplateName(id),
 		Namespace:      namespace,
 		Name:           name,
@@ -587,6 +624,24 @@ func (s *RemoteStore) FetchWorkspace(ctx context.Context, id string) (WorkspaceR
 		return WorkspaceRef{}, err
 	}
 	defer os.RemoveAll(root)
+	_, manifest, err := loadManifestFS(os.DirFS(filepath.Dir(root)), templateManifestFSPath(root), "remote template")
+	if errors.Is(err, ErrTemplateNotFound) && legacyTemplateWorkspaceExists(root) {
+		return materializeLegacyTemplateWorkspace(root)
+	}
+	if err != nil {
+		return WorkspaceRef{}, err
+	}
+	if manifest.TemplateType == TemplateTypeTeam {
+		dst, err := mkdirHubWorkspaceTemp("csgclaw-team-template-workspace-*")
+		if err != nil {
+			return WorkspaceRef{}, err
+		}
+		if err := copyWorkspaceTree(filepath.Join(root, "agents"), filepath.Join(dst, "agents")); err != nil {
+			_ = os.RemoveAll(dst)
+			return WorkspaceRef{}, err
+		}
+		return WorkspaceRef{Kind: WorkspaceKindDir, Path: dst, Temporary: true}, nil
+	}
 	return materializeTemplateDir(root, "")
 }
 
@@ -957,7 +1012,7 @@ func (s *RemoteStore) Publish(ctx context.Context, spec PublishSpec) (Template, 
 	if err != nil {
 		return Template{}, err
 	}
-	if !CanPublishCommunityTemplateRuntime(normalized.RuntimeKind) {
+	if normalized.TemplateType != TemplateTypeTeam && !CanPublishCommunityTemplateRuntime(normalized.RuntimeKind) {
 		return Template{}, fmt.Errorf("runtime_kind %q cannot be published to the community", normalized.RuntimeKind)
 	}
 	files, err := buildRemoteTemplateFiles(normalized, remotePublishMaxFileBytes)
@@ -1003,6 +1058,8 @@ func (s *RemoteStore) Publish(ctx context.Context, spec PublishSpec) (Template, 
 		return Template{}, err
 	}
 	return Template{
+		TemplateType:   normalized.TemplateType,
+		Team:           cloneTeamTemplate(normalized.Team),
 		ID:             id,
 		Namespace:      s.username,
 		Name:           normalized.Name,
@@ -1014,6 +1071,7 @@ func (s *RemoteStore) Publish(ctx context.Context, spec PublishSpec) (Template, 
 		UID:            normalized.UID,
 		Revision:       normalized.Revision,
 		Image:          normalized.Image,
+		ImageEnv:       append([]apitypes.ImageEnvContract(nil), normalized.ImageEnv...),
 		RuntimeOptions: cloneTemplateRuntimeOptions(normalized.RuntimeOptions),
 		ModelConfig:    normalized.ModelConfig,
 		WorkspaceRef:   WorkspaceRef{Kind: WorkspaceKindDir},

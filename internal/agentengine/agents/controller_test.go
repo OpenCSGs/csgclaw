@@ -6802,6 +6802,39 @@ func TestResolveTemplateCreateSpecSkipsUnavailableManagedMCP(t *testing.T) {
 	}
 }
 
+type teamTemplateCreateServiceStub struct {
+	templateService
+	item hub.Template
+}
+
+func (s teamTemplateCreateServiceStub) Get(context.Context, string) (hub.Template, error) {
+	return s.item, nil
+}
+
+func TestResolveTemplateCreateSpecRejectsTeamTemplate(t *testing.T) {
+	teamItem := hub.Template{
+		ID: "research-team", Name: "research-team", RuntimeKind: RuntimeNameCodex, TemplateType: hub.TemplateTypeTeam,
+		Team: &hub.TeamTemplate{
+			Title: "Research", LeadMemberID: "member-01",
+			Members: []hub.TeamTemplateMember{{ID: "member-01", Name: "Lead", Role: "lead", Path: "agents/member-01"}},
+		},
+	}
+	svc, err := NewController(testModelConfig(), config.ServerConfig{}, "manager-image:1", "")
+	if err != nil {
+		t.Fatalf("NewController() error = %v", err)
+	}
+	_, cleanup, err := svc.resolveTemplateCreateSpecWithService(context.Background(), CreateAgentSpec{
+		Name: "research-team", FromTemplate: "local.research-team",
+	}, teamTemplateCreateServiceStub{item: teamItem})
+	if cleanup != nil {
+		cleanup()
+		t.Fatal("team template unexpectedly created an agent workspace")
+	}
+	if err == nil || !strings.Contains(err.Error(), "must be created as a team") {
+		t.Fatalf("resolveTemplateCreateSpec() error = %v, want team-specific rejection", err)
+	}
+}
+
 func TestResolveCodexTemplateCreateSpecSeparatesBaseFromProfileInstructions(t *testing.T) {
 	hubSvc := mustNewLocalTemplateHubService(t, "codex-worker", hub.Template{
 		ID:             "codex-worker",
@@ -8855,6 +8888,8 @@ func mustNewLocalTemplateHubServiceWithMCP(t *testing.T, id string, item hub.Tem
 	}
 	if _, err := store.Publish(context.Background(), hub.PublishSpec{
 		ID:             id,
+		TemplateType:   item.TemplateType,
+		Team:           item.Team,
 		IncludeMemory:  includeMemory,
 		Name:           item.Name,
 		Description:    item.Description,

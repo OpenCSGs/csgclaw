@@ -119,6 +119,7 @@ type Handler struct {
 	appPlatformAgents            map[string]string
 	agentRuntimes                *runtimecatalog.Service
 	teamAdapters                 *team.AdapterRegistry
+	teamTemplateCreateMu         sync.Mutex
 	teamPlanJobsMu               sync.Mutex
 	teamPlanJobs                 map[string]struct{}
 	skillUpdatesMu               sync.Mutex
@@ -2107,6 +2108,17 @@ func (h *Handler) handleHubTemplates(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, fmt.Sprintf("decode request: %v", err), http.StatusBadRequest)
 			return
 		}
+		if appRequestAgentID(r) != "" {
+			isTeamTemplate := strings.TrimSpace(req.TeamID) != ""
+			if id := strings.TrimSpace(req.TemplateID); id != "" {
+				item, lookupErr := hubSvc.Get(r.Context(), id)
+				isTeamTemplate = isTeamTemplate || (lookupErr == nil && item.TemplateType == hub.TemplateTypeTeam)
+			}
+			if isTeamTemplate {
+				writeCodedAPIError(w, http.StatusForbidden, "agent_access_denied", "Team templates require a user request")
+				return
+			}
+		}
 		var authStatus auth.Status
 		if strings.TrimSpace(req.Registry) == config.DefaultOfficialHubRegistryName {
 			authStatus, err = appAuthStatus(r)
@@ -2127,6 +2139,36 @@ func (h *Handler) handleHubTemplates(w http.ResponseWriter, r *http.Request) {
 				item, err = hubSvc.PublishTemplate(r.Context(), req.TemplateID, req.Registry, req.IncludeMemory, *req.ExpectedRevision)
 			} else {
 				item, err = hubSvc.PublishTemplate(r.Context(), req.TemplateID, req.Registry, req.IncludeMemory)
+			}
+		} else if strings.TrimSpace(req.TeamID) != "" {
+			var spec hub.PublishSpec
+			var cleanup func()
+			spec, cleanup, err = h.teamTemplatePublishSpec(req.TeamID, req.Name, req.DisplayName, req.Description)
+			if cleanup != nil {
+				defer cleanup()
+			}
+			if err == nil {
+				spec.Registry = req.Registry
+				spec.RequireExactName = req.RequireExactName
+				spec.CommitMessage = req.CommitMessage
+				spec.Author, err = templateVersionAuthor(r)
+			}
+			if err == nil {
+				err = hub.ValidatePublishTemplateName(spec.Name)
+			}
+			if err == nil {
+				if req.Registry == "local" || req.Registry == "" {
+					item, err = hubSvc.SaveAgentTemplate(r.Context(), spec)
+				} else if req.Registry == config.DefaultOfficialHubRegistryName {
+					spec.Registry = config.DefaultHubPublishRegistry
+					item, err = hubSvc.SaveAgentTemplate(r.Context(), spec)
+					if err == nil {
+						savedTemplateID = item.ID
+						item, err = hubSvc.PublishTemplate(r.Context(), item.ID, req.Registry, false)
+					}
+				} else {
+					item, err = hubSvc.Publish(r.Context(), spec)
+				}
 			}
 		} else {
 			var spec hub.PublishSpec
@@ -2264,6 +2306,81 @@ func validateAgentTemplatePublishTarget(spec hub.PublishSpec, registry string) e
 	return nil
 }
 
+func (h *Handler) teamTemplatePublishSpec(teamID string, name string, displayName *string, description *string) (hub.PublishSpec, func(), error) {
+	if h.teamSvc == nil || h.workspace == nil {
+		return hub.PublishSpec{}, nil, fmt.Errorf("team template service is not configured")
+	}
+	meta, ok := h.teamSvc.GetTeam(strings.TrimSpace(teamID))
+	if !ok {
+		return hub.PublishSpec{}, nil, fmt.Errorf("team %q not found", strings.TrimSpace(teamID))
+	}
+	if err := hub.ValidatePublishTemplateName(name); err != nil {
+		return hub.PublishSpec{}, nil, err
+	}
+	root, err := os.MkdirTemp("", "csgclaw-team-template-*")
+	if err != nil {
+		return hub.PublishSpec{}, nil, err
+	}
+	cleanup := func() { _ = os.RemoveAll(root) }
+	ids := make([]string, 0, len(meta.MemberAgentIDs)+1)
+	ids = append(ids, meta.LeadAgentID)
+	ids = append(ids, meta.MemberAgentIDs...)
+	seen := make(map[string]struct{}, len(ids))
+	teamTemplate := &hub.TeamTemplate{
+		Title:              firstNonEmptyString(meta.Title, strings.TrimSpace(name)),
+		Description:        meta.Description,
+		CollaborationGuide: meta.CollaborationGuide,
+		Members:            make([]hub.TeamTemplateMember, 0, len(ids)),
+	}
+	for index, agentID := range ids {
+		agentID = agent.CanonicalID(strings.TrimSpace(agentID))
+		if agentID == "" {
+			continue
+		}
+		if _, exists := seen[agentID]; exists {
+			continue
+		}
+		seen[agentID] = struct{}{}
+		spec, err := h.workspace.HubPublishSpec(agentID, false)
+		if err != nil {
+			cleanup()
+			return hub.PublishSpec{}, nil, err
+		}
+		memberID := fmt.Sprintf("member-%02d", index+1)
+		memberPath := "agents/" + memberID
+		spec.ID, spec.Name = memberID, memberID
+		if err := hub.WriteAgentTemplateSnapshot(filepath.Join(root, filepath.FromSlash(memberPath)), spec); err != nil {
+			cleanup()
+			return hub.PublishSpec{}, nil, err
+		}
+		memberRole := "member"
+		if index == 0 {
+			memberRole = "lead"
+			teamTemplate.LeadMemberID = memberID
+		}
+		teamTemplate.Members = append(teamTemplate.Members, hub.TeamTemplateMember{
+			ID: memberID, Name: firstNonEmptyString(spec.DisplayName, memberID), Role: memberRole, Path: memberPath,
+		})
+	}
+	if description != nil {
+		teamTemplate.Description = strings.TrimSpace(*description)
+	}
+	templateDisplayName := strings.TrimSpace(meta.Title)
+	if displayName != nil {
+		templateDisplayName = strings.TrimSpace(*displayName)
+	}
+	return hub.PublishSpec{
+		TemplateType:  hub.TemplateTypeTeam,
+		Team:          teamTemplate,
+		ID:            strings.TrimSpace(name),
+		Name:          strings.TrimSpace(name),
+		DisplayName:   firstNonEmptyString(templateDisplayName, strings.TrimSpace(name)),
+		Description:   teamTemplate.Description,
+		SourceAgentID: strings.TrimSpace(teamID),
+		WorkspaceRef:  hub.WorkspaceRef{Kind: hub.WorkspaceKindDir, Path: root},
+	}, cleanup, nil
+}
+
 func (h *Handler) filterHubTemplatesForConfiguredProvider(items []hub.Template) ([]hub.Template, error) {
 	if strings.TrimSpace(h.configPath) == "" {
 		return items, nil
@@ -2278,6 +2395,10 @@ func (h *Handler) filterHubTemplatesForConfiguredProvider(items []hub.Template) 
 
 	filtered := make([]hub.Template, 0, len(items))
 	for _, item := range items {
+		if item.TemplateType == hub.TemplateTypeTeam {
+			filtered = append(filtered, item)
+			continue
+		}
 		runtimeName := agentruntime.NormalizeRuntimeName(item.RuntimeKind)
 		if strings.EqualFold(strings.TrimSpace(item.Role), hub.TemplateRoleWorker) &&
 			(runtimeName == agentruntime.NameCodex || runtimeName == agentruntime.NameDSH) {
@@ -2320,7 +2441,7 @@ func (h *Handler) handleHubTemplateByResolvedID(w http.ResponseWriter, r *http.R
 			http.Error(w, err.Error(), status)
 			return
 		}
-		presented, err := h.presentHubTemplateDetail(r.Context(), item)
+		presented, err := h.presentHubTemplateDetail(r.Context(), hubSvc, item)
 		if err != nil {
 			status := http.StatusInternalServerError
 			if errors.Is(err, os.ErrNotExist) {
@@ -2361,6 +2482,10 @@ func presentHubTemplates(items []hub.Template) []apitypes.HubTemplate {
 }
 
 func presentHubTemplate(item hub.Template) apitypes.HubTemplate {
+	templateType := strings.TrimSpace(item.TemplateType)
+	if templateType == "" {
+		templateType = hub.TemplateTypeAgent
+	}
 	presented := apitypes.HubTemplate{
 		Recommended:    item.Recommended,
 		LatestRevision: item.LatestRevision,
@@ -2377,6 +2502,8 @@ func presentHubTemplate(item hub.Template) apitypes.HubTemplate {
 		Description:    item.Description,
 		Role:           item.Role,
 		RuntimeKind:    bootstrapRuntimeKind(item.RuntimeKind),
+		TemplateType:   templateType,
+		Team:           presentHubTeamTemplate(item.Team),
 		Version:        item.Version,
 		Image:          item.Image,
 		ImageEnv:       append([]apitypes.ImageEnvContract(nil), item.ImageEnv...),
@@ -2405,6 +2532,25 @@ func presentHubTemplate(item hub.Template) apitypes.HubTemplate {
 		presented.Metadata = &apitypes.HubTemplateMetadata{SensitiveCheck: &apitypes.HubTemplateSensitiveCheck{
 			Status: check.Status, FailureDetails: failures,
 		}}
+	}
+	return presented
+}
+
+func presentHubTeamTemplate(item *hub.TeamTemplate) *apitypes.HubTeamTemplate {
+	if item == nil {
+		return nil
+	}
+	presented := &apitypes.HubTeamTemplate{
+		Title:              item.Title,
+		Description:        item.Description,
+		CollaborationGuide: item.CollaborationGuide,
+		LeadMemberID:       item.LeadMemberID,
+		Members:            make([]apitypes.HubTeamTemplateMember, 0, len(item.Members)),
+	}
+	for _, member := range item.Members {
+		presented.Members = append(presented.Members, apitypes.HubTeamTemplateMember{
+			ID: member.ID, Name: member.Name, Role: member.Role, Path: member.Path,
+		})
 	}
 	return presented
 }

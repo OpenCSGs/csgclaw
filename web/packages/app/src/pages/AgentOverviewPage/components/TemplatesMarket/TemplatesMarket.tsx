@@ -95,7 +95,7 @@ function TemplateCard({
           {t(categoryLabelKeys[category])}
         </StatusBadge>
         <StatusBadge kind="tag" className={styles.badge}>
-          {formatRuntimeKindLabel(template.runtime_kind, t)}
+          {template.template_type === "team" ? t("templateTypeTeam") : formatRuntimeKindLabel(template.runtime_kind, t)}
         </StatusBadge>
         {tags.map((tag) => (
           <StatusBadge key={tag} kind="tag" className={styles.badge}>
@@ -108,7 +108,7 @@ function TemplateCard({
           {t("templatesMarketDetail")}
         </Button>
         <Button size="sm" variant="primary" onClick={onUse}>
-          {t("templatesMarketCreate")}
+          {t(template.template_type === "team" ? "templatesMarketCreateTeam" : "templatesMarketCreate")}
         </Button>
       </footer>
     </article>

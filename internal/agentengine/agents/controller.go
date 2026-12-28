@@ -1063,6 +1063,9 @@ func (s *Controller) resolveTemplateCreateSpecWithService(
 		}
 		return CreateAgentSpec{}, nil, err
 	}
+	if item.TemplateType == hub.TemplateTypeTeam || item.Team != nil {
+		return CreateAgentSpec{}, nil, fmt.Errorf("team template %q must be created as a team", templateRef)
+	}
 	if usedDefault {
 		if err := validateDefaultTemplateCompatibility(expectedRole, spec, item, templateRef); err != nil {
 			if errors.Is(err, errDefaultTemplateRuntimeMismatch) {

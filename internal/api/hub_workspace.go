@@ -6,10 +6,12 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"csgclaw/internal/apitypes"
 	hub "csgclaw/internal/template"
+	"csgclaw/internal/utils"
 )
 
 func (h *Handler) handleHubTemplateWorkspaceFileWrite(w http.ResponseWriter, r *http.Request, id string) {
@@ -42,8 +44,38 @@ func (h *Handler) handleHubTemplateWorkspaceFileWrite(w http.ResponseWriter, r *
 	writeJSON(w, http.StatusOK, file)
 }
 
-func (h *Handler) presentHubTemplateDetail(ctx context.Context, item hub.Template) (apitypes.HubTemplate, error) {
-	return presentHubTemplate(item), nil
+func (h *Handler) presentHubTemplateDetail(ctx context.Context, hubSvc *hub.Service, item hub.Template) (apitypes.HubTemplate, error) {
+	presented := presentHubTemplate(item)
+	if hubSvc == nil || item.TemplateType != hub.TemplateTypeTeam || item.Team == nil {
+		return presented, nil
+	}
+	workspace, err := hubSvc.FetchWorkspace(ctx, item.ID)
+	if err != nil {
+		return presented, nil
+	}
+	if workspace.Temporary && strings.TrimSpace(workspace.Path) != "" {
+		defer func() { _ = os.RemoveAll(workspace.Path) }()
+	}
+	if presented.Team == nil {
+		return presented, nil
+	}
+	for index := range presented.Team.Members {
+		member := &presented.Team.Members[index]
+		snapshot, err := hub.ReadAgentTemplateSnapshot(filepath.Join(workspace.Path, filepath.FromSlash(member.Path)))
+		if err != nil {
+			continue
+		}
+		member.Agent = &apitypes.HubTeamMemberAgentProfile{
+			Avatar:         snapshot.Avatar,
+			Description:    snapshot.Description,
+			RuntimeKind:    bootstrapRuntimeKind(snapshot.RuntimeKind),
+			Image:          snapshot.Image,
+			ImageEnv:       append([]apitypes.ImageEnvContract(nil), snapshot.ImageEnv...),
+			RuntimeOptions: utils.CloneAnyMap(snapshot.RuntimeOptions),
+			ModelConfig:    snapshot.ModelConfig,
+		}
+	}
+	return presented, nil
 }
 
 func (h *Handler) handleHubTemplateWorkspaceByID(w http.ResponseWriter, r *http.Request) {

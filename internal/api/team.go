@@ -2,16 +2,24 @@ package api
 
 import (
 	"context"
+	"csgclaw/internal/agentengine"
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/im"
+	"csgclaw/internal/mcp"
 	"csgclaw/internal/participant"
 	"csgclaw/internal/team"
+	hub "csgclaw/internal/template"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+
+	"csgclaw/internal/identity"
+	"github.com/google/uuid"
 )
 
 func (h *Handler) handleListTeams(w http.ResponseWriter, r *http.Request) {
@@ -49,6 +57,23 @@ func (h *Handler) handleCreateTeam(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("decode request: %v", err), http.StatusBadRequest)
 		return
 	}
+	if strings.TrimSpace(req.TemplateID) != "" {
+		if appRequestAgentID(r) != "" {
+			writeCodedAPIError(w, http.StatusForbidden, "agent_access_denied", "Creating from a team template requires a user request")
+			return
+		}
+		created, err := h.createTeamFromTemplate(r, req)
+		if err != nil {
+			writeTeamError(w, err)
+			return
+		}
+		resp := apiTeamWithPresenter(created, h.newTeamIdentityPresenter())
+		if !created.Replayed {
+			h.publishTeamEvent(im.EventTypeTeamCreated, resp)
+		}
+		writeJSON(w, http.StatusCreated, resp)
+		return
+	}
 	leadAgentID, memberAgentIDs, err := h.resolveCreateTeamAgents(req)
 	if err != nil {
 		writeTeamError(w, err)
@@ -71,6 +96,122 @@ func (h *Handler) handleCreateTeam(w http.ResponseWriter, r *http.Request) {
 		h.publishTeamEvent(im.EventTypeTeamCreated, resp)
 	}
 	writeJSON(w, http.StatusCreated, resp)
+}
+
+func (h *Handler) createTeamFromTemplate(r *http.Request, req apitypes.CreateTeamRequest) (team.TeamMeta, error) {
+	if h.agentEngine == nil || h.teamSvc == nil {
+		return team.TeamMeta{}, fmt.Errorf("team template creation is unavailable")
+	}
+	if len(strings.TrimSpace(req.RequestID)) > 128 {
+		return team.TeamMeta{}, fmt.Errorf("request_id too long")
+	}
+	h.teamTemplateCreateMu.Lock()
+	defer h.teamTemplateCreateMu.Unlock()
+	requestScope := "team-template:" + strings.TrimSpace(req.TemplateID)
+	if previous, ok := h.teamSvc.FindCreateRequest(requestScope, req.RequestID); ok {
+		if title := strings.TrimSpace(req.Title); title != "" && title != previous.Title {
+			return team.TeamMeta{}, fmt.Errorf("team creation request already used with different team data")
+		}
+		if description := strings.TrimSpace(req.Description); description != "" && description != previous.Description {
+			return team.TeamMeta{}, fmt.Errorf("team creation request already used with different team data")
+		}
+		return previous, nil
+	}
+	hubSvc, err := h.hubServiceForRequest(r)
+	if err != nil || hubSvc == nil {
+		if err == nil {
+			err = fmt.Errorf("hub template service is not configured")
+		}
+		return team.TeamMeta{}, err
+	}
+	item, err := hubSvc.Get(r.Context(), strings.TrimSpace(req.TemplateID))
+	if err != nil {
+		return team.TeamMeta{}, err
+	}
+	if item.TemplateType != hub.TemplateTypeTeam || item.Team == nil {
+		return team.TeamMeta{}, fmt.Errorf("template %q is not a team template", req.TemplateID)
+	}
+	workspace, err := hubSvc.FetchWorkspace(r.Context(), item.ID)
+	if err != nil {
+		return team.TeamMeta{}, err
+	}
+	if workspace.Temporary && strings.TrimSpace(workspace.Path) != "" {
+		defer func() { _ = os.RemoveAll(workspace.Path) }()
+	}
+	ctx := agentengine.WithLocalTemplateService(r.Context(), hubSvc)
+	var skippedMCPs []mcp.SkippedTemplateResource
+	ctx = agentengine.WithTemplateMCPAvailability(ctx, h.mcp, &skippedMCPs)
+	agents := h.agentEngine.Agents()
+	createdIDs := make([]string, 0, len(item.Team.Members))
+	cleanupCreated := func() {
+		for index := len(createdIDs) - 1; index >= 0; index-- {
+			_ = agents.Delete(context.Background(), createdIDs[index])
+		}
+	}
+	memberIDs := make(map[string]string, len(item.Team.Members))
+	for _, member := range item.Team.Members {
+		memberRoot := filepath.Join(workspace.Path, filepath.FromSlash(member.Path))
+		spec, err := hub.ReadAgentTemplateSnapshot(memberRoot)
+		if err != nil {
+			cleanupCreated()
+			return team.TeamMeta{}, err
+		}
+		suffix := uuid.NewString()[:8]
+		name := "team-member-" + suffix
+		spec.ID = name
+		spec.Name = name
+		spec.DisplayName = member.Name
+		spec.Registry = "local"
+		saved, err := hubSvc.Publish(r.Context(), spec)
+		if err != nil {
+			cleanupCreated()
+			return team.TeamMeta{}, err
+		}
+		original := []rune(member.Name)
+		prefix := strings.TrimSpace(string(original[:min(len(original), identity.MaxMentionNameRunes-len(suffix)-1)]))
+		memberName := prefix + "-" + suffix
+		create := engineCreateRequest(agent.CreateRequest{Spec: agent.CreateAgentSpec{
+			Name: memberName, Description: spec.Description, Role: agent.RoleWorker,
+			RuntimeKind: spec.RuntimeKind, FromTemplate: saved.ID,
+		}})
+		create.ActorID = h.agentMutationActor(r)
+		created, err := agents.Create(ctx, create)
+		_ = hubSvc.Delete(context.WithoutCancel(ctx), saved.ID)
+		if err != nil {
+			cleanupCreated()
+			return team.TeamMeta{}, err
+		}
+		createdIDs = append(createdIDs, created.ID)
+		memberIDs[member.ID] = created.ID
+	}
+	leadAgentID := memberIDs[item.Team.LeadMemberID]
+	if leadAgentID == "" {
+		cleanupCreated()
+		return team.TeamMeta{}, fmt.Errorf("team template lead member is missing")
+	}
+	workerIDs := make([]string, 0, len(createdIDs)-1)
+	for _, createdID := range createdIDs {
+		if createdID != leadAgentID {
+			workerIDs = append(workerIDs, createdID)
+		}
+	}
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		title = item.Team.Title
+	}
+	description := strings.TrimSpace(req.Description)
+	if description == "" {
+		description = item.Team.Description
+	}
+	created, err := h.teamSvc.CreateTeam(team.CreateTeamInput{
+		RequestID: req.RequestID, RequestScope: requestScope, Title: title, Description: description,
+		CollaborationGuide: item.Team.CollaborationGuide, LeadAgentID: leadAgentID, MemberAgentIDs: workerIDs,
+	})
+	if err != nil {
+		cleanupCreated()
+		return team.TeamMeta{}, err
+	}
+	return created, nil
 }
 
 func (h *Handler) resolveCreateTeamAgents(req apitypes.CreateTeamRequest) (string, []string, error) {
