@@ -11,7 +11,8 @@ import {
   restoreTemplateVersion,
   deleteTemplateVersion,
 } from "@/api/hub";
-import { workspaceQueryKeys } from "@/hooks/workspace/workspaceQueries";
+import { workspaceQueryKeys, useWorkspaceHubTemplateQuery } from "@/hooks/workspace/workspaceQueries";
+import { fetchHubTemplate } from "@/api/hub";
 import { createTranslator } from "@/shared/i18n";
 
 vi.mock("@/api/hub", () => ({
@@ -20,6 +21,7 @@ vi.mock("@/api/hub", () => ({
   fetchTemplateVersionFile: vi.fn(),
   restoreTemplateVersion: vi.fn(),
   deleteTemplateVersion: vi.fn(),
+  fetchHubTemplate: vi.fn(),
 }));
 const template = { id: "local.Reviewer", uid: "stable-id", revision: 2, name: "Reviewer", source: { kind: "local" } };
 const versions = [
@@ -157,17 +159,69 @@ describe("TemplateVersionHistory", () => {
     const teamTemplate = {
       ...template,
       template_type: "team",
-      team: { members: [{ id: "member-1", agent: { id: "agent-1", name: "Writer" } }] },
+      team: {
+        title: "Team",
+        lead_member_id: "member-1",
+        members: [
+          { id: "member-1", name: "Writer", path: "agents/member-1", agent: { id: "agent-1", name: "Writer" } },
+        ],
+      },
     };
-    const { client } = mount(vi.fn(), teamTemplate);
+    const detailV2 = {
+      ...teamTemplate,
+      team: {
+        ...teamTemplate.team,
+        members: [
+          { id: "member-1", name: "Writer", path: "agents/member-1", agent: { id: "agent-1", name: "Writer V2" } },
+        ],
+      },
+    };
+    const detailV1 = {
+      ...teamTemplate,
+      revision: 1,
+      team: {
+        ...teamTemplate.team,
+        members: [
+          { id: "member-1", name: "Writer", path: "agents/member-1", agent: { id: "agent-1", name: "Writer V1" } },
+        ],
+      },
+    };
+    vi.mocked(fetchHubTemplate).mockResolvedValueOnce(detailV2).mockResolvedValueOnce(detailV1);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(workspaceQueryKeys.hubTemplate(teamTemplate.id), detailV2);
+    function Harness() {
+      const detail = useWorkspaceHubTemplateQuery(teamTemplate.id, { enabled: true });
+      return (
+        <>
+          <output aria-label="Hydrated member">{detail.data?.team?.members?.[0]?.agent?.name ?? "loading"}</output>
+          <TemplateVersionHistory template={teamTemplate} locale="en" t={createTranslator("en")} />
+        </>
+      );
+    }
+    render(
+      <QueryClientProvider client={client}>
+        <Harness />
+      </QueryClientProvider>,
+    );
     await user.click(await screen.findByRole("button", { name: /^V1(?: · Active)?$/ }));
     await user.click(screen.getByRole("button", { name: "Set as active version" }));
     await user.click(screen.getByRole("button", { name: "Confirm switch to V1" }));
-    await waitFor(() =>
-      expect(client.getQueryState(workspaceQueryKeys.hubTemplate(template.id))?.isInvalidated).toBe(true),
-    );
+    await waitFor(() => expect(screen.getByLabelText("Hydrated member")).toHaveTextContent("Writer V1"));
+    expect(fetchHubTemplate).toHaveBeenCalledTimes(2);
     expect(client.getQueryData(workspaceQueryKeys.hubTemplate(template.id))).toEqual(
-      expect.objectContaining({ team: { members: [{ id: "member-1", agent: { id: "agent-1", name: "Writer" } }] } }),
+      expect.objectContaining({
+        revision: 1,
+        team: {
+          members: [
+            {
+              id: "member-1",
+              name: "Writer",
+              path: "agents/member-1",
+              agent: { id: "agent-1", name: "Writer V1" },
+            },
+          ],
+        },
+      }),
     );
   });
   it("switches from V2 to V1 and back to V2 without losing history", async () => {
