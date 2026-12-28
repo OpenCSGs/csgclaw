@@ -1913,6 +1913,13 @@ delta. The stream is established and `message_start` is flushed before the agent
 finishes. Stream failures emit `error`, `message_delta` with `stop_reason: error`,
 and `message_stop`.
 
+If a turn fails because the input leaves no room for generation or the
+requested input and output exceed the model's context window, the JSON
+response is HTTP 400 with `error.code` set to `context_length_exceeded`.
+An established stream carries the same code in its `error` event and keeps
+HTTP 200. Check the effective context limit before changing any deployment
+settings. A generic `invalid_request_error` does not establish overflow.
+
 If the turn ends in a model rate limit, the established stream keeps HTTP 200.
 The `error` event retains its existing fields and adds `error.status` (429),
 `error.code` and, when known, `error.reset_seconds` (positive whole seconds).

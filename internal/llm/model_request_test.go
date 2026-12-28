@@ -23,6 +23,27 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+func TestContextLimitDiagnosticsRespectHTTPStatus(t *testing.T) {
+	ctx := context.WithValue(t.Context(), modelExchangeKey{}, &modelExchange{id: "fixture", openCSG: true})
+	body := []byte(`{"error":{"code":400,"message":"This model's maximum context length is 8192 tokens. However, your request has 8193 input tokens."}}`)
+	for _, tc := range []struct {
+		status int
+		code   string
+	}{
+		{http.StatusOK, modelprovider.ContextLengthExceeded},
+		{http.StatusBadRequest, modelprovider.ContextLengthExceeded},
+		{http.StatusUnprocessableEntity, modelprovider.ContextLengthExceeded},
+		{http.StatusRequestEntityTooLarge, modelprovider.RequestTooLarge},
+		{http.StatusTooManyRequests, ""},
+		{http.StatusInternalServerError, ""},
+	} {
+		got := modelRequestFailure(ctx, &http.Response{StatusCode: tc.status}, body, nil)
+		if got.Code != tc.code {
+			t.Errorf("HTTP %d: got %q, want %q", tc.status, got.Code, tc.code)
+		}
+	}
+}
+
 func TestRateLimitFeedbackUsesEvidenceFromTheErrorCode(t *testing.T) {
 	for _, test := range []struct {
 		code, source string

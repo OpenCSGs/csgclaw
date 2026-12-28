@@ -16,6 +16,26 @@ import (
 	"csgclaw/internal/apitypes"
 )
 
+func TestContextLimitDuringAutomaticCompaction(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		code contract.ErrorCode
+	}{
+		{errCompactionContextLimit, "context_length_exceeded"},
+		{errContextCompaction, "context_compaction_failed"},
+		{context.Canceled, contract.ErrorCanceled},
+	} {
+		prompt := resultFromContext(t.Context(), tc.err)
+		event := (&ConversationAdapter{}).handleEvent(t.Context(), contract.TurnRequest{}, nil,
+			promptFailedEvent("runtime", "thread", tc.err), &conversationOutput{}, nil)
+		for _, result := range []*contract.TurnResult{&prompt, event} {
+			if result == nil || result.Error == nil || result.Error.Code != tc.code {
+				t.Fatalf("want %s for %v, got %+v", tc.code, tc.err, result)
+			}
+		}
+	}
+}
+
 func TestCodexTerminalErrorsSurviveBothCompletionPaths(t *testing.T) {
 	for _, code := range []contract.ErrorCode{contract.ErrorRuntimeExited, contract.ErrorRuntimeInterrupted} {
 		err := &contract.TurnError{Code: code, Message: "native diagnostic"}

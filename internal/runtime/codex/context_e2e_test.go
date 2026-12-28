@@ -23,7 +23,7 @@ import (
 
 // Exercises the bundled process, real Responses transport and event subscription.
 func TestContextUsageBundledCodexE2E(t *testing.T) {
-	for _, mode := range []string{"diagnostics", "usage", "unsent_cold_resume", "missing_used_rollout", "manual_compact", "auto_compact", "overflow", "cold_resume", "default_cold_resume", "luna_history", "sol61_history", "sol61_auto_compact", "auto_compact_failure", "output_budget"} {
+	for _, mode := range []string{"diagnostics", "usage", "unsent_cold_resume", "missing_used_rollout", "manual_compact", "auto_compact", "overflow", "persistent_overflow", "cold_resume", "default_cold_resume", "luna_history", "sol61_history", "sol61_auto_compact", "auto_compact_failure", "output_budget"} {
 		t.Run(mode, func(t *testing.T) { testContextBundledCodex(t, mode) })
 	}
 }
@@ -91,7 +91,7 @@ func testContextBundledCodex(t *testing.T, mode string) {
 		if strings.Count(string(input), "CSG_CONTEXT_SENTINEL") > 1 {
 			t.Errorf("user input duplicated in request: %s", input)
 		}
-		if mode == "overflow" && n == 1 {
+		if (mode == "overflow" && n == 1) || mode == "persistent_overflow" {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(400)
 			fmt.Fprint(w, `{"error":{"code":"context_length_exceeded","type":"invalid_request_error","message":"This model context window has been exceeded"}}`)
@@ -198,6 +198,13 @@ func testContextBundledCodex(t *testing.T, mode string) {
 		diagnostic = store.Begin("room", "source", "", "alice", "turn")
 		diagnostic.Running()
 		ctx = diagnostics.WithRecord(ctx, diagnostic)
+	}
+	if mode == "persistent_overflow" {
+		err := rt.Prompt(ctx, h.RuntimeID, thread, "Hello")
+		if !isContextWindowError(err) || requests.Load() < 2 {
+			t.Fatalf("expected overflow after recovery, requests=%d, error=%v", requests.Load(), err)
+		}
+		return
 	}
 	if err := rt.Prompt(ctx, h.RuntimeID, thread, "CSG_CONTEXT_SENTINEL Reply done."); err != nil {
 		t.Fatal(err)

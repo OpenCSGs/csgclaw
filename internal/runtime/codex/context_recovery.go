@@ -5,12 +5,17 @@ import (
 	"csgclaw/internal/diagnostics"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"csgclaw/internal/activity"
 )
 
 var errContextCompaction = errors.New("Conversation compaction failed. Your history is preserved. Retry or choose a model with a larger context window.")
+
+// Keep a failed compaction distinct from a regular turn overflow so it
+// cannot start another recovery attempt.
+var errCompactionContextLimit = fmt.Errorf("%w (context limit exceeded)", errContextCompaction)
 
 type contextWindowError struct{}
 
@@ -30,16 +35,21 @@ func contextErrorInfo(value any) bool {
 		var decoded map[string]any
 		return json.Unmarshal([]byte(v), &decoded) == nil && contextErrorInfo(decoded)
 	case map[string]any:
-		for _, key := range []string{"code", "codexErrorInfo", "error", "message"} {
-			if contextErrorInfo(v[key]) {
-				return true
-			}
+		if code, ok := v["code"].(string); ok && code != "" {
+			return contextErrorInfo(code)
 		}
-		for key := range v {
+		if contextErrorInfo(v["codexErrorInfo"]) || contextErrorInfo(v["error"]) {
+			return true
+		}
+		for key, value := range v {
 			if strings.EqualFold(key, "contextWindowExceeded") {
-				return true
+				_, object := value.(map[string]any)
+				return value == true || object
 			}
 		}
+		// Older runtimes wrap the provider's JSON error in message.
+		message, _ := v["message"].(string)
+		return strings.HasPrefix(strings.TrimSpace(message), "{") && contextErrorInfo(message)
 	}
 	return false
 }
@@ -113,6 +123,9 @@ func (m *appServerManager) recoverContext(ctx context.Context, live *liveSession
 	if _, err := m.waitAppServerTurn(ctx, live, *waiter); err != nil {
 		if ctx.Err() != nil {
 			return PromptResponse{}, ctx.Err()
+		}
+		if errors.Is(err, errCompactionContextLimit) {
+			return PromptResponse{}, &contextWindowError{}
 		}
 		return PromptResponse{}, errContextCompaction
 	}

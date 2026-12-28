@@ -945,6 +945,58 @@ func TestAgentSessionResponsesStreamsTerminalErrorShape(t *testing.T) {
 	}
 }
 
+func TestAgentSessionResponsesContextLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		failure agentengine.TurnError
+	}{
+		{"runtime", agentengine.TurnError{Code: "context_length_exceeded", Message: "private runtime diagnostic"}},
+		{"proxy", agentengine.TurnError{Code: agentengine.ErrorRuntimeFailed, Message: `{"error":{"code":"context_length_exceeded","message":"private diagnostic"}}`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			engine := &fakeSessionEngine{run: func(context.Context, string, agentengine.TurnRequest, agentengine.EventSink) agentengine.TurnResult {
+				return agentengine.TurnResult{Status: agentengine.TurnFailed, Error: &tc.failure}
+			}}
+			handler, _, _, _ := newAgentSessionTestHandler(t, []agent.Agent{sessionCodexAgent("agent-alpha", "Alpha")}, engine, "")
+			plain := performAgentSessionRequest(t, handler, "agent-alpha", "json-limit", map[string]any{"input": "hello"})
+			var envelope agentSessionErrorEnvelope
+			if err := json.Unmarshal(plain.Body.Bytes(), &envelope); err != nil {
+				t.Fatal(err)
+			}
+			if plain.Code != http.StatusBadRequest || envelope.Error.Code != "context_length_exceeded" ||
+				envelope.Error.Type != "invalid_request_error" || strings.Contains(plain.Body.String(), "private") {
+				t.Fatalf("unexpected response: %d %s", plain.Code, plain.Body)
+			}
+			stream := performAgentSessionRequest(t, handler, "agent-alpha", "sse-limit", map[string]any{"input": "hello", "stream": true})
+			body := stream.Body.String()
+			if stream.Code != http.StatusOK || strings.Contains(body, "private") || !strings.Contains(body, envelope.Error.Message) {
+				t.Fatalf("unexpected stream: %d %s", stream.Code, body)
+			}
+			for _, part := range []string{"event: error\n", `"code":"context_length_exceeded"`, `"request_id":"`, `"stop_reason":"error"`, "event: message_stop\n"} {
+				_, rest, ok := strings.Cut(body, part)
+				if !ok {
+					t.Fatalf("missing or out of order %q in %s", part, stream.Body)
+				}
+				body = rest
+			}
+		})
+	}
+}
+
+func TestSessionContextLimitOverridesEarlierRateLimit(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	stream := newAgentSessionEventStream(recorder)
+	stream.rateLimitCode, stream.resetSeconds = "queue_full", 60
+	stream.writeFailure(agentSessionResponse{ID: "test"}, &agentengine.TurnError{
+		Code: agentengine.ErrorRuntimeFailed, Message: `{"error":{"code":"context_length_exceeded"}}`,
+	})
+	body := recorder.Body.String()
+	if strings.Count(body, "event: error\n") != 1 || !strings.Contains(body, `"code":"context_length_exceeded"`) ||
+		strings.Contains(body, "queue_full") || strings.Contains(body, "reset_seconds") || strings.Contains(body, `"status":429`) {
+		t.Fatalf("unexpected error stream: %s", body)
+	}
+}
+
 func TestAgentSessionEventStreamEmitsAndStopsHeartbeat(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	stream := newAgentSessionEventStream(recorder)

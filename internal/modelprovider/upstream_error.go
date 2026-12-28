@@ -15,6 +15,7 @@ const EncryptedReasoningInputUnsupported = "unsupported_encrypted_reasoning_inpu
 const WebSearchHistoryUnsupported = "unsupported_web_search_history"
 const AutoRoutingTooManyTools = "auto_routing_too_many_tools"
 const RequestTooLarge = "request_too_large"
+const ContextLengthExceeded = "context_length_exceeded"
 
 type UpstreamRequestError struct {
 	Operation string
@@ -97,10 +98,16 @@ func FallbackUpstreamErrorCode(status int) string {
 	}
 }
 
-// UpstreamErrorCodeForResponse uses an explicit provider code first and only
-// infers insufficient_balance when the response body actually says so.
+// ReportedUpstreamErrorCode omits status-based fallback codes so diagnostics
+// can distinguish a missing provider code. HTTP 200 can carry SSE errors.
+func ReportedUpstreamErrorCode(status int, body []byte) string {
+	inferContext := status == http.StatusOK || status == http.StatusBadRequest || status == http.StatusUnprocessableEntity
+	code, _ := upstreamError(body, inferContext)
+	return code
+}
+
 func UpstreamErrorCodeForResponse(status int, body []byte) string {
-	if code := UpstreamErrorCode(body); code != "" {
+	if code := ReportedUpstreamErrorCode(status, body); code != "" {
 		return code
 	}
 	if status == http.StatusPaymentRequired && bodyIndicatesInsufficientBalance(body) {
@@ -124,23 +131,27 @@ func UpstreamErrorCode(body []byte) string {
 // UpstreamError reports whether a payload contains an upstream error even
 // when the provider omits its optional error code.
 func UpstreamError(body []byte) (code string, ok bool) {
+	return upstreamError(body, true)
+}
+
+func upstreamError(body []byte, inferContext bool) (code string, ok bool) {
 	var payload map[string]any
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return "", false
 	}
 	if response, ok := payload["response"].(map[string]any); ok {
 		if value, exists := response["error"]; exists && value != nil {
-			return errorCodeFromValue(value), true
+			return errorCodeFromValue(value, inferContext), true
 		}
 	}
 	if value, exists := payload["error"]; exists && value != nil {
-		return errorCodeFromValue(value), true
+		return errorCodeFromValue(value, inferContext), true
 	}
-	code = errorCodeFromValue(payload)
+	code = errorCodeFromValue(payload, inferContext && payload["type"] == "error")
 	return code, code != ""
 }
 
-func errorCodeFromValue(value any) string {
+func errorCodeFromValue(value any, inferContext bool) string {
 	errObj, ok := value.(map[string]any)
 	if !ok {
 		return ""
@@ -148,6 +159,9 @@ func errorCodeFromValue(value any) string {
 	message := strings.ToLower(strings.TrimSpace(stringValue(errObj["message"])))
 	param := stringValue(errObj["param"])
 	code := strings.TrimSpace(stringValue(errObj["code"]))
+	if inferContext && vllmContextExceeded(errObj["code"], message) {
+		return ContextLengthExceeded
+	}
 	if message == "encrypted content is not supported. (parameter=input)" ||
 		param == "input" && strings.TrimSuffix(message, ".") == "encrypted content is not supported" {
 		return EncryptedReasoningInputUnsupported
@@ -179,7 +193,7 @@ func UpstreamStatusForErrorCode(code string) int {
 		return http.StatusForbidden
 	case "model_not_found", "cluster_not_found", "not_found":
 		return http.StatusNotFound
-	case "invalid_request_error", "context_length_exceeded", "unsupported_feature", "unsupported_model", "model_task_mismatch",
+	case "invalid_request_error", ContextLengthExceeded, "unsupported_feature", "unsupported_model", "model_task_mismatch",
 		ToolReasoningUnsupported, ReasoningEffortUnsupported, EncryptedReasoningInputUnsupported, WebSearchHistoryUnsupported, AutoRoutingTooManyTools:
 		return http.StatusBadRequest
 	default:
@@ -238,7 +252,7 @@ func FriendlyUpstreamErrorMessage(status int, code string) string {
 		return "The request did not pass the safety check. Change the content and try again."
 	case "insufficient_permissions", "permission_denied", "forbidden":
 		return "This account does not have permission for this operation. Contact an administrator."
-	case "context_length_exceeded":
+	case ContextLengthExceeded:
 		return "The conversation exceeds this model's context length. Shorten it or start a new conversation."
 	case "not_found":
 		return "The requested resource does not exist or has expired. Check it and try again."

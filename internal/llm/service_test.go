@@ -1532,6 +1532,13 @@ func TestCompactUpstreamErrorResponseUsesFriendlyMessages(t *testing.T) {
 			want:   "The model service balance is insufficient. Add funds or contact an administrator.",
 		},
 		{
+			name:   "context limit without a string code",
+			status: http.StatusBadRequest,
+			body:   `{"error":{"code":400,"type":"BadRequestError","message":"This model's maximum context length is 8192 tokens. However, your request has 9100 input tokens. Private diagnostic."}}`,
+			code:   "context_length_exceeded",
+			want:   "The conversation exceeds this model's context length. Shorten it or start a new conversation.",
+		},
+		{
 			name:   "string validation error",
 			status: http.StatusBadRequest,
 			body:   `{"error":"Model cannot be empty: parser stack"}`,
@@ -1672,6 +1679,33 @@ func TestRewriteResponsesEventStreamMapsFailedEventToSafeError(t *testing.T) {
 	}
 	if strings.Contains(got, "secret-name") || strings.Contains(got, "no route") {
 		t.Fatalf("output leaks upstream details: %q", got)
+	}
+}
+
+func TestRewriteResponsesEventStreamContextLimit(t *testing.T) {
+	input := `event: response.failed
+data: {"type":"response.failed","response":{"error":{"code":400,"message":"This model's maximum context length is 8192 tokens. However, your request has 9100 input tokens. Private diagnostic."}}}
+
+`
+	var output strings.Builder
+	if err := rewriteResponsesEventStream(&output, strings.NewReader(input)); err != nil {
+		t.Fatal(err)
+	}
+	if got := output.String(); !strings.Contains(got, `"code":"context_length_exceeded"`) || strings.Contains(got, "Private diagnostic") {
+		t.Fatalf("unexpected error event: %s", got)
+	}
+}
+
+func TestDataOnlyContextLimit(t *testing.T) {
+	const content = `data: {"delta":"Hello","error":null}`
+	const failure = `data: {"error":{"code":400,"message":"This model's maximum context length is 8192 tokens. However, your request has 9100 input tokens. Private diagnostic."}}`
+	var output strings.Builder
+	if err := rewriteResponsesEventStream(&output, strings.NewReader(content+"\n\n"+failure+"\n\n")); err != nil {
+		t.Fatal(err)
+	}
+	got := output.String()
+	if !strings.Contains(got, content) || !strings.Contains(got, `"code":"context_length_exceeded"`) || strings.Contains(got, "Private diagnostic") {
+		t.Fatalf("unexpected data-only response: %s", got)
 	}
 }
 

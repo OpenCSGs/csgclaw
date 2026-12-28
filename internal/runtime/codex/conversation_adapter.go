@@ -719,11 +719,11 @@ func resultFromContext(ctx context.Context, err error) contract.TurnResult {
 	if errors.As(err, &terminal) {
 		return contract.TurnResult{Status: contract.TurnFailed, Error: terminal}
 	}
+	if errors.Is(err, errCompactionContextLimit) || isContextWindowError(err) || err.Error() == (&contextWindowError{}).Error() {
+		return failedResult(modelprovider.ContextLengthExceeded, (&contextWindowError{}).Error())
+	}
 	if errors.Is(err, errContextCompaction) {
 		return failedResult(contract.ErrorCode("context_compaction_failed"), err.Error())
-	}
-	if isContextWindowError(err) || err.Error() == (&contextWindowError{}).Error() {
-		return failedResult(contract.ErrorCode("context_length_exceeded"), err.Error())
 	}
 	return failedCodexTurn(contract.ErrorRuntimeFailed, err.Error())
 }

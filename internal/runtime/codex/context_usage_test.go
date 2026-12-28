@@ -34,12 +34,22 @@ func TestContextUsageUsesLastAndRejectsStaleTurns(t *testing.T) {
 	}
 }
 func TestContextErrorClassification(t *testing.T) {
-	for _, value := range []any{"contextWindowExceeded", map[string]any{"message": `{"error":{"code":"context_length_exceeded"}}`}} {
+	for _, value := range []any{
+		"contextWindowExceeded",
+		map[string]any{"codexErrorInfo": map[string]any{"contextWindowExceeded": map[string]any{}}},
+		map[string]any{"message": `{"error":{"code":"context_length_exceeded"}}`},
+	} {
 		if !contextErrorInfo(value) {
 			t.Fatalf("missed %v", value)
 		}
 	}
-	for _, value := range []any{"unauthorized", "context window", map[string]any{"code": "invalid_request_error", "httpStatusCode": 400}} {
+	for _, value := range []any{
+		"unauthorized", "context window",
+		map[string]any{"code": "invalid_request_error", "httpStatusCode": 400},
+		map[string]any{"contextWindowExceeded": false},
+		map[string]any{"message": "context_length_exceeded"},
+		map[string]any{"code": "invalid_request_error", "message": `{"error":{"code":"context_length_exceeded"}}`},
+	} {
 		if contextErrorInfo(value) {
 			t.Fatalf("misclassified %v", value)
 		}

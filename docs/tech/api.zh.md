@@ -1844,6 +1844,11 @@ runtime 会降级为一个文本 delta。Agent 完成前，连接已建立并先
 `message_start`。流式失败依次返回 `error`、带 `stop_reason: error` 的
 `message_delta` 和 `message_stop`。
 
+如果输入已占满模型上下文，或输入与请求的输出长度之和超过上下文上限，
+且本轮最终因超限失败，JSON 响应返回 HTTP 400，`error.code` 为
+`context_length_exceeded`。已建立的流保持 HTTP 200，在 `error` 事件中返回相同错误码。
+调整部署参数前请核对实际上下文上限。仅凭 `invalid_request_error` 无法判断是否超限。
+
 若本轮因模型限流失败，已建立的流保持 HTTP 200。`error` 事件保留原有字段，
 新增 `error.status`（429）和 `error.code`。有明确等待时间时，返回正整数
 `error.reset_seconds`，单位为秒。

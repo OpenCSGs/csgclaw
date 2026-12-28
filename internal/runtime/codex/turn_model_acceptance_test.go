@@ -178,6 +178,46 @@ func TestAppServerAcceptedStartRetainsContextModel(t *testing.T) {
 	}
 }
 
+func TestContextLimitDuringRecovery(t *testing.T) {
+	for _, code := range []string{"context_length_exceeded", "invalid_request_error"} {
+		t.Run(code, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newModelAcceptanceFixture(t)
+				done := make(chan error, 1)
+				go func() {
+					_, err := f.manager.Prompt(context.Background(), SessionHandle{RuntimeID: "runtime"}, PromptRequest{
+						SessionID: "thread", Prompt: []PromptContentBlock{{Text: &PromptTextBlock{Text: "hello"}}}, Model: &f.selected,
+					})
+					done <- err
+				}()
+				request := f.receive(t, "turn/start")
+				f.live.appClient.handleMessage(appServerWireMessage{ID: request.ID, Result: json.RawMessage(`{"turn":{"id":"initial"}}`)})
+				synctest.Wait()
+				f.live.notifyAppServerTurn("thread", appServerTurnResult{turnID: "initial", err: &contextWindowError{}})
+				request = f.receive(t, "thread/compact/start")
+				f.live.appClient.handleMessage(appServerWireMessage{ID: request.ID, Result: json.RawMessage(`{}`)})
+				f.live.notifyAppServerTurn("thread", appServerTurnResult{turnID: "compact", started: true})
+				f.manager.handleRawTurnCompleted("runtime", f.live, "thread", map[string]any{
+					"turn": map[string]any{"id": "compact", "status": "failed", "error": map[string]any{"code": code}},
+				}, nil)
+				synctest.Wait()
+				select {
+				case err := <-done:
+					if code == "context_length_exceeded" && !isContextWindowError(err) ||
+						code == "invalid_request_error" && !errors.Is(err, errContextCompaction) {
+						t.Fatalf("unexpected recovery failure: %v", err)
+					}
+				default:
+					t.Fatal("failed compaction did not terminate the turn")
+				}
+				if len(f.requests) != 0 || f.snapshot(t, "model-b", 64000).Compacting {
+					t.Fatal("failed compaction retried or left an active compaction")
+				}
+			})
+		})
+	}
+}
+
 func TestAppServerRejectedRecoveryPreservesAcceptedContextModel(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newModelAcceptanceFixture(t)

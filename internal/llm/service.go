@@ -732,12 +732,19 @@ func classifyResponsesSSEBlock(block []string) (code string, preamble bool) {
 	}
 	data := []byte(strings.Join(dataLines, "\n"))
 	var payload struct {
-		Type string `json:"type"`
+		Type  string          `json:"type"`
+		Error json.RawMessage `json:"error"`
 	}
 	if json.Unmarshal(data, &payload) == nil && strings.TrimSpace(payload.Type) != "" {
 		eventType = strings.TrimSpace(payload.Type)
 	}
 	switch eventType {
+	case "":
+		// The gateway can forward a data-only error without an event name.
+		if len(payload.Error) > 0 && modelprovider.UpstreamErrorCode(data) == modelprovider.ContextLengthExceeded {
+			return modelprovider.ContextLengthExceeded, false
+		}
+		return "", len(dataLines) == 0
 	case "response.failed", "error":
 		code = modelprovider.UpstreamErrorCode(data)
 		if code == "" {

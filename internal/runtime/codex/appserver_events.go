@@ -249,12 +249,16 @@ func (m *appServerManager) handleRawTurnCompleted(runtimeID string, live *liveSe
 		} else {
 			result.err = fmt.Errorf("%s", errMsg)
 		}
-		if wasCompacting {
+		turn, _ := params["turn"].(map[string]any)
+		details, _ := turn["error"].(map[string]any)
+		overflow := contextErrorInfo(details)
+		switch {
+		case wasCompacting && overflow:
+			result.err = errCompactionContextLimit
+		case wasCompacting:
 			result.err = errContextCompaction
-		} else if turn, _ := params["turn"].(map[string]any); turn != nil {
-			if details, _ := turn["error"].(map[string]any); details != nil && contextErrorInfo(details) {
-				result.err = &contextWindowError{}
-			}
+		case overflow:
+			result.err = &contextWindowError{}
 		}
 	}
 	turn, _ := params["turn"].(map[string]any)

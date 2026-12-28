@@ -22,7 +22,7 @@ func modelRequestFailure(ctx context.Context, response *http.Response, body []by
 	if response != nil {
 		status.GatewayRequestID = diagnostics.ProtectText(upstreamRequestID(response.Header))
 		status.HTTPStatus = response.StatusCode
-		status.Code = strings.ToLower(modelprovider.UpstreamErrorCode(body))
+		status.Code = strings.ToLower(modelprovider.ReportedUpstreamErrorCode(response.StatusCode, body))
 		if status.Code == "" && response.StatusCode == http.StatusRequestEntityTooLarge {
 			status.Code = modelprovider.RequestTooLarge
 		}

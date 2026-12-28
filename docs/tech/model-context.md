@@ -55,6 +55,31 @@ Its managed compaction patch sets `thresholdRatio: 0.75` and `maxOverflowRetries
 The Agent runtime option `auto_compact` accepts `enabled` (default) or `disabled`.
 The small managed ACP bridge forwards DSH's existing compaction lifecycle events; it does not implement a second compaction mechanism.
 
+## Reporting context limits to session clients
+
+The provider adapter preserves explicit context errors and recognizes vLLM
+validation errors before the proxy replaces their text with a safe message.
+For missing or generic request codes, only use a known validation format
+whose token counts confirm that the input leaves no generation room or
+that the requested input and output exceed the effective window. An HTTP
+400 alone, a token budget alone, or the advertised capacity cannot establish
+this. The limit may come from the model or a deployment override such as
+`max-model-len`. The error cannot establish which setting caused it.
+
+Keep the existing runtime recovery policy. If the turn ultimately fails
+with `context_length_exceeded`, the session endpoint reports that code in
+a JSON 400 or in the existing SSE error event after streaming has started.
+Use a safe message and preserve the session's request ID, stream termination
+order and attachment handling. Other failures retain their current mappings.
+Do not derive a context error from arbitrary user or tool text.
+
+The mapping is local to each request. It needs no additional requests,
+shared state, permission changes, stored data or migration. Older clients
+can still display the error message. Reverting the mapping restores the
+previous generic response. Tests must cover both transports, successful
+responses, input and combined token boundaries, unrelated validation errors,
+and the absence of provider diagnostics in the new error responses.
+
 ## Context usage
 
 The existing participant work status carries `context_usage` separately from tools and thoughts.

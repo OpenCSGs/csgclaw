@@ -599,6 +599,10 @@ func (h *Handler) writeSessionTurnError(w http.ResponseWriter, ctx context.Conte
 		writeAgentSessionError(w, http.StatusServiceUnavailable, "agent_response_failed", "agent response failed", nil, inputs...)
 		return
 	}
+	if isSessionContextLimit(err) {
+		writeAgentSessionError(w, http.StatusBadRequest, modelprovider.ContextLengthExceeded, sessionContextLimitMessage(), nil, inputs...)
+		return
+	}
 	switch err.Code {
 	case agentengine.ErrorInteractionPending:
 		writeSessionInputError(w, errSessionAuthorization)
@@ -617,6 +621,21 @@ func (h *Handler) writeSessionTurnError(w http.ResponseWriter, ctx context.Conte
 	default:
 		writeAgentSessionError(w, http.StatusServiceUnavailable, "agent_response_failed", err.Message, nil, inputs...)
 	}
+}
+
+func isSessionContextLimit(err error) bool {
+	switch agentengine.ErrorCodeOf(err) {
+	case modelprovider.ContextLengthExceeded:
+		return true
+	case agentengine.ErrorRuntimeFailed:
+		// Some runtimes return the proxy's JSON error body as the failure message.
+		return modelprovider.UpstreamErrorCode([]byte(err.Error())) == modelprovider.ContextLengthExceeded
+	}
+	return false
+}
+
+func sessionContextLimitMessage() string {
+	return modelprovider.FriendlyUpstreamErrorMessage(http.StatusBadRequest, modelprovider.ContextLengthExceeded)
 }
 
 func turnResultError(result agentengine.TurnResult) error {
@@ -1476,7 +1495,11 @@ func (s *agentSessionEventStream) writeFailure(response agentSessionResponse, ca
 	detail := map[string]any{
 		"type": "server_error", "message": cause.Error(), "request_id": response.ID,
 	}
-	if code := s.rateLimitCode; code != "" {
+	if isSessionContextLimit(cause) {
+		detail["type"] = "invalid_request_error"
+		detail["code"] = modelprovider.ContextLengthExceeded
+		detail["message"] = sessionContextLimitMessage()
+	} else if code := s.rateLimitCode; code != "" {
 		detail["status"], detail["code"] = http.StatusTooManyRequests, code
 		detail["message"] = modelprovider.FriendlyUpstreamErrorMessage(http.StatusTooManyRequests, code)
 		if s.resetSeconds > 0 {
