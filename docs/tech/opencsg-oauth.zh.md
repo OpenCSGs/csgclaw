@@ -34,9 +34,9 @@
 }
 ```
 
-工作区登录省略 `scope`。请先升级到支持 `ScopesAgentDefault` 的 StarHub Server，再使用上面的登记示例。新服务端对省略 `allowed_scopes` 或已登记 `["*"]` 的 `csgclaw` 应用默认授予 `ScopesAgentDefault`，管理员明确设置的更小权限范围仍然生效。旧服务端省略 `allowed_scopes` 时仍会授予 `*`。
+工作区登录和 CSGScion 连接器登录都省略 `scope`，各自使用独立的 OAuth 会话。请先升级到支持 `ScopesAgentDefault` 的 StarHub Server，再使用上面的登记示例。新服务端对省略 `allowed_scopes` 或已登记 `["*"]` 的 `csgclaw` 应用默认授予 `ScopesAgentDefault`，管理员明确设置的更小权限范围仍然生效。旧服务端省略 `allowed_scopes` 时仍会授予 `*`。
 
-为各环境的桌面端登记 `http://127.0.0.1/oauth/callback`，省略端口。客户端授权和交换授权码时使用相同的完整回调地址，包含本地服务实际监听的端口，例如 `http://127.0.0.1:30301/oauth/callback`。旧版 SSO 使用 `/api/v1/auth/callback`。CSGScion 连接器向生产 OpenCSG 单独申请 `user:read`，桌面端和本地浏览器通过 `/oauth/callback` 接收回调。应用通过 PKCE S256 交换授权码。
+为各环境的桌面端登记 `http://127.0.0.1/oauth/callback`，省略端口。客户端授权和交换授权码时使用相同的完整回调地址，包含本地服务实际监听的端口，例如 `http://127.0.0.1:30301/oauth/callback`。旧版 SSO 使用 `/api/v1/auth/callback`。CSGScion 连接器向生产 OpenCSG 发起授权，通过 `/oauth/callback` 接收回调。连接器使用这次授权的访问令牌换取 Scion 凭证，随后请求撤销该 OAuth 会话。应用通过 PKCE S256 交换授权码。
 
 ## 托管沙箱固定回调
 

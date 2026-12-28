@@ -29,7 +29,7 @@ func (s *Service) BeginExternalOAuth(ctx context.Context, callbackURL string) (*
 		return nil, "", errors.New("OpenCSG OAuth is unavailable")
 	}
 	login := &browserLogin{environment: env}
-	loginURL, err := login.authorizationURL(meta, callbackURL, "user:read")
+	loginURL, err := login.authorizationURL(meta, callbackURL)
 	if err != nil {
 		return nil, "", err
 	}

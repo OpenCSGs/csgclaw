@@ -70,8 +70,8 @@ func testExternalOAuthGrant(t *testing.T, redirectURI string) {
 		t.Fatal(err)
 	}
 	authorize = u.Query()
-	if scopes := authorize["scope"]; len(scopes) != 1 || scopes[0] != "user:read" {
-		t.Fatalf("connector scope = %q, want user:read", scopes)
+	if authorize.Get("client_id") != "csgclaw" || authorize.Has("scope") {
+		t.Fatal("connector must use the registered csgclaw scopes")
 	}
 	if authorize.Get("redirect_uri") != redirectURI {
 		t.Fatalf("unexpected authorization callback %q", authorize.Get("redirect_uri"))
