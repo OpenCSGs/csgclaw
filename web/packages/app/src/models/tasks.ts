@@ -73,6 +73,11 @@ export type WorkspaceTeam = {
   status: string;
   created_at: string;
   updated_at: string;
+  skipped_resources_by_member?: Array<{
+    member_id: string;
+    member_name: string;
+    resources: Array<{ type: string; name: string }>;
+  }>;
 };
 
 export type WorkspaceTaskGroup = {
@@ -136,6 +141,27 @@ export function normalizeTeam(input: unknown): WorkspaceTeam | null {
     status: text(item.status) || "active",
     created_at: text(item.created_at),
     updated_at: text(item.updated_at),
+    skipped_resources_by_member: Array.isArray(item.skipped_resources_by_member)
+      ? item.skipped_resources_by_member
+          .map((rawMember) => {
+            if (!rawMember || typeof rawMember !== "object") return null;
+            const member = rawMember as Record<string, unknown>;
+            return {
+              member_id: text(member.member_id),
+              member_name: text(member.member_name),
+              resources: Array.isArray(member.resources)
+                ? member.resources
+                    .map((rawResource) => {
+                      if (!rawResource || typeof rawResource !== "object") return null;
+                      const resource = rawResource as Record<string, unknown>;
+                      return { type: text(resource.type), name: text(resource.name) };
+                    })
+                    .filter((resource): resource is { type: string; name: string } => Boolean(resource))
+                : [],
+            };
+          })
+          .filter((member): member is NonNullable<typeof member> => Boolean(member))
+      : undefined,
   };
 }
 

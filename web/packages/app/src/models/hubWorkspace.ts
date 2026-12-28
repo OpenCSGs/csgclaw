@@ -138,6 +138,11 @@ export type HubTemplate = AgentTemplateLike & {
   } | null;
 };
 
+export function hasCompleteHubTemplateDetail(template: HubTemplate | null | undefined): boolean {
+  if (!template?.id || typeof template.revision !== "number" || template.revision < 1) return false;
+  return template.template_type !== "team" || Boolean(template.team?.members?.every((member) => member.agent));
+}
+
 export type HubTemplateMetadata = {
   sensitive_check?: {
     status?: string | null;

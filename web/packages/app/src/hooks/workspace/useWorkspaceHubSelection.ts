@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { errorMessage } from "@/api/client";
 import { fetchHubWorkspace, fetchHubWorkspaceFile, updateHubWorkspaceFile } from "@/api/hub";
 import { hasSkillName, isOfficialSkill, isPersonalSkill } from "@/models/skillhub";
-import { mergeHubTemplateDetail, type HubWorkspaceFile } from "@/models/hubWorkspace";
+import { hasCompleteHubTemplateDetail, mergeHubTemplateDetail, type HubWorkspaceFile } from "@/models/hubWorkspace";
 import { resolveHubListSelection } from "@/models/hubSelection";
 import { WorkspacePaneTypes } from "@/models/routing";
 import { flattenWorkspaceDirectoryListings } from "@/models/workspace";
@@ -192,9 +192,7 @@ export function useWorkspaceHubSelection({
   );
   // A catalog summary is enough for the profile only when it carries the
   // revision metadata that keys the workspace. Partial entries still fetch detail.
-  const canUseSelectedHubTemplate = Boolean(
-    selectedHubTemplate?.id && typeof selectedHubTemplate?.revision === "number" && selectedHubTemplate.revision > 0,
-  );
+  const canUseSelectedHubTemplate = hasCompleteHubTemplateDetail(selectedHubTemplate);
   const selectedHubSkill = useMemo(
     () => resolveHubListSelection(skills, selectedHubSkillName, (item) => item.name),
     [selectedHubSkillName, skills],

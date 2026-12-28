@@ -6,7 +6,12 @@ import { deleteSkillRequest, fetchSkills, installRemoteSkillRequest, uploadSkill
 import { skillUpdatesQueryKey, useSkillUpdatePrompt, useSkillUpdatesQuery } from "./useSkillUpdates";
 import type { SkillUpdateInfo, SkillUpdateMode } from "@/models/skillUpdates";
 import { hasDifferentSkillOrigin } from "@/models/skillUpdates";
-import { hubTemplateFullName, isDeletableHubTemplate, isVisibleInHubTemplateList } from "@/models/hubWorkspace";
+import {
+  hasCompleteHubTemplateDetail,
+  hubTemplateFullName,
+  isDeletableHubTemplate,
+  isVisibleInHubTemplateList,
+} from "@/models/hubWorkspace";
 import type { HubTemplate } from "@/models/hubWorkspace";
 import { isReadonlySkill, remoteSkillInstallName } from "@/models/skillhub";
 import type { SkillSummary } from "@/models/skillhub";
@@ -169,7 +174,7 @@ export function useWorkspaceHubController({
       }
       // Community listings may lag behind a successful publication.
       // Keep refreshed metadata when present, otherwise include the returned template.
-      if (published?.id && published.source?.kind === "local") {
+      if (published?.id && published.source?.kind === "local" && hasCompleteHubTemplateDetail(published)) {
         queryClient.setQueryData(workspaceQueryKeys.hubTemplate(published.id), published);
       }
       if (published?.id) {

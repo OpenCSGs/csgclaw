@@ -2973,6 +2973,23 @@ export function useAgentController({
         refreshWorkspaceBootstrap(),
         ...(payload.template_id ? [refreshAgents()] : []),
       ]);
+      const skippedByMember = created.skipped_resources_by_member ?? [];
+      if (skippedByMember.length > 0) {
+        const resourceLines = skippedByMember.flatMap((member) =>
+          member.resources.map((resource) => {
+            const label =
+              resource.type === "knowledge_base"
+                ? t("agentTemplateSkippedKnowledgeBase", { name: resource.name })
+                : t("agentTemplateSkippedMCP", { name: resource.name });
+            return `${member.member_name}: ${label}`;
+          }),
+        );
+        showNotice({
+          message: [t("teamTemplateCreatedWithSkippedResources"), ...resourceLines].join("\n"),
+          closeLabel: t("close"),
+          tone: "warning",
+        });
+      }
       teamAttempt.current = null;
       return created;
     } catch (err) {

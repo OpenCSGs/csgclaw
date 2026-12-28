@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,9 +12,9 @@ import (
 	"testing"
 
 	"csgclaw/internal/agentengine"
-	"csgclaw/internal/agentengine/enginetest"
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/config"
+	"csgclaw/internal/mcp"
 	"csgclaw/internal/team"
 	hub "csgclaw/internal/template"
 )
@@ -26,13 +28,20 @@ func (w teamTemplateWorkspace) HubPublishSpec(id string, _ bool) (hub.PublishSpe
 	name := strings.TrimPrefix(id, "u-")
 	return hub.PublishSpec{
 		Name: name, DisplayName: name, RuntimeKind: "codex",
+		MCPServers:   map[string]any{"docs": mcp.RemoteServer{ID: "docs", Name: "Docs", HubURL: "https://hub.example", URL: "https://mcp.example"}.Config()},
 		WorkspaceRef: hub.WorkspaceRef{Kind: hub.WorkspaceKindDir, Path: w.root},
 	}, nil
 }
 
+type unavailableTeamTemplateMCPProber struct{}
+
+func (unavailableTeamTemplateMCPProber) Probe(context.Context, string, map[string]any) (mcp.ProbeResult, error) {
+	return mcp.ProbeResult{}, errors.New("MCP unavailable")
+}
+
 func TestTeamTemplateSaveAndCreate(t *testing.T) {
 	controller := mustNewService(t)
-	engine := enginetest.NewMemoryClient()
+	engine := agentengine.New(controller)
 	sourceWorkspace := t.TempDir()
 	instructions := "Follow the team's review checklist.\n"
 	if err := os.WriteFile(filepath.Join(sourceWorkspace, "AGENTS.md"), []byte(instructions), 0o600); err != nil {
@@ -52,6 +61,7 @@ func TestTeamTemplateSaveAndCreate(t *testing.T) {
 	h := &Handler{
 		svc: controller, agentEngine: engine, hub: hubSvc, teamSvc: team.NewService(team.WithStore(store)),
 		workspace: teamTemplateWorkspace{root: sourceWorkspace},
+		mcp:       mcp.NewService(mcp.WithServerProber(unavailableTeamTemplateMCPProber{})),
 	}
 	source, err := h.teamSvc.CreateTeam(team.CreateTeamInput{
 		Title: "Review team", Description: "Reviews changes", CollaborationGuide: "Assign checks",
@@ -83,27 +93,104 @@ func TestTeamTemplateSaveAndCreate(t *testing.T) {
 		t.Fatalf("saved instructions = %q, err = %v", file.Content, err)
 	}
 
-	create := func() apitypes.Team {
+	create := func() (apitypes.Team, []teamTemplateMemberSkippedResources) {
 		t.Helper()
 		resp := post("/api/v1/teams", `{"template_id":"local.review-team","request_id":"create-review-team"}`)
-		var result apitypes.Team
+		var result struct {
+			apitypes.Team
+			SkippedResourcesByMember []teamTemplateMemberSkippedResources `json:"skipped_resources_by_member"`
+		}
 		if err := json.Unmarshal(resp.Body.Bytes(), &result); err != nil {
 			t.Fatal(err)
 		}
-		return result
+		return result.Team, result.SkippedResourcesByMember
 	}
-	cloned := create()
+	cloned, skipped := create()
 	if cloned.ID == source.ID || cloned.LeadAgentID == source.LeadAgentID || len(cloned.MemberAgentIDs) != 1 ||
 		cloned.CollaborationGuide != source.CollaborationGuide {
 		t.Fatalf("cloned team = %+v", cloned)
 	}
+	if len(skipped) != 2 || skipped[0].Resources[0].Name != "Docs" {
+		t.Fatalf("skipped team resources = %+v", skipped)
+	}
 	h.teamSvc = team.NewService(team.WithStore(store))
-	replay := create()
+	replay, _ := create()
 	if replay.ID != cloned.ID || replay.LeadAgentID != cloned.LeadAgentID {
 		t.Fatalf("retry returned a new team: %+v", replay)
 	}
 	createdAgents, err := engine.Agents().List(t.Context(), agentengine.AgentListOptions{})
 	if err != nil || len(createdAgents) != 2 {
 		t.Fatalf("created agent count = %d, err = %v", len(createdAgents), err)
+	}
+}
+
+func TestTeamTemplateCreationRollbackUsesAgentController(t *testing.T) {
+	controller := mustNewService(t)
+	engine := agentengine.New(controller)
+	hubRoot := t.TempDir()
+	hubSvc, err := hub.NewService(config.HubConfig{
+		DefaultRegistry: "local",
+		Registries:      []config.HubRegistryConfig{{Name: "local", Kind: hub.RegistryKindLocal, Path: hubRoot, Enabled: true}},
+	}, hub.DefaultStoreFactory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceRoot := t.TempDir()
+	for _, id := range []string{"member-01", "member-02"} {
+		workspace := t.TempDir()
+		if err := os.WriteFile(filepath.Join(workspace, "AGENTS.md"), []byte("Team member instructions\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := hub.WriteAgentTemplateSnapshot(filepath.Join(sourceRoot, "agents", id), hub.PublishSpec{
+			Name: id, RuntimeKind: "codex", WorkspaceRef: hub.WorkspaceRef{Kind: hub.WorkspaceKindDir, Path: workspace},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = hubSvc.Publish(t.Context(), hub.PublishSpec{
+		Name: "rollback-team", TemplateType: hub.TemplateTypeTeam,
+		Team: &hub.TeamTemplate{
+			Title: "Rollback team", LeadMemberID: "member-01",
+			Members: []hub.TeamTemplateMember{
+				{ID: "member-01", Name: "Lead", Role: "lead", Path: "agents/member-01"},
+				{ID: "member-02", Name: "Reviewer", Role: "member", Path: "agents/member-02"},
+			},
+		},
+		WorkspaceRef: hub.WorkspaceRef{Kind: hub.WorkspaceKindDir, Path: sourceRoot},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(hubRoot, "templates", "rollback-team", "agents", "member-02", "agent.toml")); err != nil {
+		t.Fatal(err)
+	}
+	store, err := team.NewStore(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{
+		svc: controller, agentEngine: engine, hub: hubSvc,
+		teamSvc: team.NewService(team.WithStore(store)),
+	}
+	listCount := func() int {
+		t.Helper()
+		items, err := engine.Agents().List(t.Context(), agentengine.AgentListOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(items)
+	}
+	initialCount := listCount()
+	for attempt := 0; attempt < 2; attempt++ {
+		response := httptest.NewRecorder()
+		h.Routes().ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/v1/teams", strings.NewReader(
+			`{"template_id":"local.rollback-team","request_id":"rollback-request"}`,
+		)))
+		if response.Code != http.StatusNotFound {
+			t.Fatalf("attempt %d status = %d, body = %s", attempt+1, response.Code, response.Body.String())
+		}
+		if got := listCount(); got != initialCount {
+			t.Fatalf("attempt %d left %d agents; initial count was %d", attempt+1, got, initialCount)
+		}
 	}
 }

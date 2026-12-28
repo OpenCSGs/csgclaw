@@ -61,6 +61,31 @@ describe("tasks API", () => {
     expect(body).not.toHaveProperty("member_participant_ids");
   });
 
+  it("returns skipped template resources grouped by team member", async () => {
+    const fetchMock = vi.fn<typeof fetch>(
+      async () =>
+        new Response(
+          JSON.stringify({
+            id: "team-1",
+            title: "Research",
+            lead_agent_id: "agent-lead",
+            status: "active",
+            skipped_resources_by_member: [
+              { member_id: "lead", member_name: "Research lead", resources: [{ type: "mcp", name: "Docs" }] },
+            ],
+          }),
+          { status: 201 },
+        ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const created = await createTeamRequest({ template_id: "alice.research-team", title: "Research" });
+
+    expect(created.skipped_resources_by_member).toEqual([
+      { member_id: "lead", member_name: "Research lead", resources: [{ type: "mcp", name: "Docs" }] },
+    ]);
+  });
+
   it("updates team members by team id", async () => {
     const fetchMock = mockFetch();
 

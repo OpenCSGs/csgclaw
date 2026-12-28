@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  hasCompleteHubTemplateDetail,
   hubTemplateFullName,
   HubTemplateErrorCodes,
   hubTemplateErrorCode,
@@ -8,6 +9,32 @@ import {
   upsertHubTemplateReviewState,
   type HubTemplate,
 } from "./hubWorkspace";
+
+describe("hasCompleteHubTemplateDetail", () => {
+  it("requires member profiles for a versioned team catalog summary", () => {
+    const summary: HubTemplate = {
+      id: "alice/research-team",
+      template_type: "team",
+      revision: 1,
+      team: {
+        title: "Research team",
+        lead_member_id: "lead",
+        members: [{ id: "lead", name: "Lead", path: "agents/lead" }],
+      },
+    };
+    expect(hasCompleteHubTemplateDetail(summary)).toBe(false);
+    expect(
+      hasCompleteHubTemplateDetail({
+        ...summary,
+        team: { ...summary.team!, members: [{ ...summary.team!.members[0]!, agent: { runtime_kind: "codex" } }] },
+      }),
+    ).toBe(true);
+  });
+
+  it("keeps agent catalog rows complete when they include a revision", () => {
+    expect(hasCompleteHubTemplateDetail({ id: "alice/reviewer", template_type: "agent", revision: 2 })).toBe(true);
+  });
+});
 
 function templateWithStatus(status: string, details: Array<{ path?: string; message?: string }> = []): HubTemplate {
   return {

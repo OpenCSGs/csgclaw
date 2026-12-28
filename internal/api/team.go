@@ -11,6 +11,7 @@ import (
 	"csgclaw/internal/team"
 	hub "csgclaw/internal/template"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -67,11 +68,18 @@ func (h *Handler) handleCreateTeam(w http.ResponseWriter, r *http.Request) {
 			writeTeamError(w, err)
 			return
 		}
-		resp := apiTeamWithPresenter(created, h.newTeamIdentityPresenter())
-		if !created.Replayed {
+		resp := apiTeamWithPresenter(created.team, h.newTeamIdentityPresenter())
+		if len(created.skipped) > 0 {
+			writeJSON(w, http.StatusCreated, struct {
+				apitypes.Team
+				SkippedResourcesByMember []teamTemplateMemberSkippedResources `json:"skipped_resources_by_member,omitempty"`
+			}{Team: resp, SkippedResourcesByMember: created.skipped})
+		} else {
+			writeJSON(w, http.StatusCreated, resp)
+		}
+		if !created.team.Replayed {
 			h.publishTeamEvent(im.EventTypeTeamCreated, resp)
 		}
-		writeJSON(w, http.StatusCreated, resp)
 		return
 	}
 	leadAgentID, memberAgentIDs, err := h.resolveCreateTeamAgents(req)
@@ -98,63 +106,85 @@ func (h *Handler) handleCreateTeam(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, resp)
 }
 
-func (h *Handler) createTeamFromTemplate(r *http.Request, req apitypes.CreateTeamRequest) (team.TeamMeta, error) {
+type teamTemplateMemberSkippedResources struct {
+	MemberID   string                        `json:"member_id"`
+	MemberName string                        `json:"member_name"`
+	Resources  []mcp.SkippedTemplateResource `json:"resources"`
+}
+
+type teamTemplateCreateResult struct {
+	team    team.TeamMeta
+	skipped []teamTemplateMemberSkippedResources
+}
+
+func (h *Handler) createTeamFromTemplate(r *http.Request, req apitypes.CreateTeamRequest) (teamTemplateCreateResult, error) {
 	if h.agentEngine == nil || h.teamSvc == nil {
-		return team.TeamMeta{}, fmt.Errorf("team template creation is unavailable")
+		return teamTemplateCreateResult{}, fmt.Errorf("team template creation is unavailable")
 	}
 	if len(strings.TrimSpace(req.RequestID)) > 128 {
-		return team.TeamMeta{}, fmt.Errorf("request_id too long")
+		return teamTemplateCreateResult{}, fmt.Errorf("request_id too long")
 	}
 	h.teamTemplateCreateMu.Lock()
 	defer h.teamTemplateCreateMu.Unlock()
 	requestScope := "team-template:" + strings.TrimSpace(req.TemplateID)
 	if previous, ok := h.teamSvc.FindCreateRequest(requestScope, req.RequestID); ok {
 		if title := strings.TrimSpace(req.Title); title != "" && title != previous.Title {
-			return team.TeamMeta{}, fmt.Errorf("team creation request already used with different team data")
+			return teamTemplateCreateResult{}, fmt.Errorf("team creation request already used with different team data")
 		}
 		if description := strings.TrimSpace(req.Description); description != "" && description != previous.Description {
-			return team.TeamMeta{}, fmt.Errorf("team creation request already used with different team data")
+			return teamTemplateCreateResult{}, fmt.Errorf("team creation request already used with different team data")
 		}
-		return previous, nil
+		return teamTemplateCreateResult{team: previous}, nil
 	}
 	hubSvc, err := h.hubServiceForRequest(r)
 	if err != nil || hubSvc == nil {
 		if err == nil {
 			err = fmt.Errorf("hub template service is not configured")
 		}
-		return team.TeamMeta{}, err
+		return teamTemplateCreateResult{}, err
 	}
 	item, err := hubSvc.Get(r.Context(), strings.TrimSpace(req.TemplateID))
 	if err != nil {
-		return team.TeamMeta{}, err
+		return teamTemplateCreateResult{}, err
 	}
 	if item.TemplateType != hub.TemplateTypeTeam || item.Team == nil {
-		return team.TeamMeta{}, fmt.Errorf("template %q is not a team template", req.TemplateID)
+		return teamTemplateCreateResult{}, fmt.Errorf("template %q is not a team template", req.TemplateID)
 	}
 	workspace, err := hubSvc.FetchWorkspace(r.Context(), item.ID)
 	if err != nil {
-		return team.TeamMeta{}, err
+		return teamTemplateCreateResult{}, err
 	}
 	if workspace.Temporary && strings.TrimSpace(workspace.Path) != "" {
 		defer func() { _ = os.RemoveAll(workspace.Path) }()
 	}
 	ctx := agentengine.WithLocalTemplateService(r.Context(), hubSvc)
-	var skippedMCPs []mcp.SkippedTemplateResource
-	ctx = agentengine.WithTemplateMCPAvailability(ctx, h.mcp, &skippedMCPs)
 	agents := h.agentEngine.Agents()
 	createdIDs := make([]string, 0, len(item.Team.Members))
-	cleanupCreated := func() {
+	var skippedByMember []teamTemplateMemberSkippedResources
+	cleanupCreated := func() error {
+		var cleanupErr error
+		cleanupCtx := context.WithoutCancel(r.Context())
 		for index := len(createdIDs) - 1; index >= 0; index-- {
-			_ = agents.Delete(context.Background(), createdIDs[index])
+			id := createdIDs[index]
+			if _, err := agents.SetArchived(cleanupCtx, id, true); err != nil {
+				current, getErr := agents.Get(cleanupCtx, id, agentengine.AgentGetOptions{})
+				if getErr != nil || current.ArchivedAt == nil {
+					cleanupErr = errors.Join(cleanupErr, fmt.Errorf("archive team member %q during rollback: %w", id, errors.Join(err, getErr)))
+					continue
+				}
+			}
+			if err := agents.Delete(cleanupCtx, id); err != nil {
+				cleanupErr = errors.Join(cleanupErr, fmt.Errorf("delete team member %q during rollback: %w", id, err))
+			}
 		}
+		return cleanupErr
 	}
 	memberIDs := make(map[string]string, len(item.Team.Members))
 	for _, member := range item.Team.Members {
 		memberRoot := filepath.Join(workspace.Path, filepath.FromSlash(member.Path))
 		spec, err := hub.ReadAgentTemplateSnapshot(memberRoot)
 		if err != nil {
-			cleanupCreated()
-			return team.TeamMeta{}, err
+			return teamTemplateCreateResult{}, errors.Join(err, cleanupCreated())
 		}
 		suffix := uuid.NewString()[:8]
 		name := "team-member-" + suffix
@@ -164,8 +194,7 @@ func (h *Handler) createTeamFromTemplate(r *http.Request, req apitypes.CreateTea
 		spec.Registry = "local"
 		saved, err := hubSvc.Publish(r.Context(), spec)
 		if err != nil {
-			cleanupCreated()
-			return team.TeamMeta{}, err
+			return teamTemplateCreateResult{}, errors.Join(err, cleanupCreated())
 		}
 		original := []rune(member.Name)
 		prefix := strings.TrimSpace(string(original[:min(len(original), identity.MaxMentionNameRunes-len(suffix)-1)]))
@@ -175,19 +204,24 @@ func (h *Handler) createTeamFromTemplate(r *http.Request, req apitypes.CreateTea
 			RuntimeKind: spec.RuntimeKind, FromTemplate: saved.ID,
 		}})
 		create.ActorID = h.agentMutationActor(r)
-		created, err := agents.Create(ctx, create)
+		memberSkipped := []mcp.SkippedTemplateResource{}
+		createCtx := agentengine.WithTemplateMCPAvailability(ctx, h.mcp, &memberSkipped)
+		created, err := agents.Create(createCtx, create)
 		_ = hubSvc.Delete(context.WithoutCancel(ctx), saved.ID)
 		if err != nil {
-			cleanupCreated()
-			return team.TeamMeta{}, err
+			return teamTemplateCreateResult{}, errors.Join(err, cleanupCreated())
+		}
+		if len(memberSkipped) > 0 {
+			skippedByMember = append(skippedByMember, teamTemplateMemberSkippedResources{
+				MemberID: member.ID, MemberName: member.Name, Resources: memberSkipped,
+			})
 		}
 		createdIDs = append(createdIDs, created.ID)
 		memberIDs[member.ID] = created.ID
 	}
 	leadAgentID := memberIDs[item.Team.LeadMemberID]
 	if leadAgentID == "" {
-		cleanupCreated()
-		return team.TeamMeta{}, fmt.Errorf("team template lead member is missing")
+		return teamTemplateCreateResult{}, errors.Join(fmt.Errorf("team template lead member is missing"), cleanupCreated())
 	}
 	workerIDs := make([]string, 0, len(createdIDs)-1)
 	for _, createdID := range createdIDs {
@@ -208,10 +242,9 @@ func (h *Handler) createTeamFromTemplate(r *http.Request, req apitypes.CreateTea
 		CollaborationGuide: item.Team.CollaborationGuide, LeadAgentID: leadAgentID, MemberAgentIDs: workerIDs,
 	})
 	if err != nil {
-		cleanupCreated()
-		return team.TeamMeta{}, err
+		return teamTemplateCreateResult{}, errors.Join(err, cleanupCreated())
 	}
-	return created, nil
+	return teamTemplateCreateResult{team: created, skipped: skippedByMember}, nil
 }
 
 func (h *Handler) resolveCreateTeamAgents(req apitypes.CreateTeamRequest) (string, []string, error) {

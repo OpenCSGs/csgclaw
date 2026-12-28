@@ -934,6 +934,54 @@ func TestRemoteStorePublishTeamTemplate(t *testing.T) {
 	}
 }
 
+func TestRemoteStoreTeamTemplateReadBackPreservesVersionMetadata(t *testing.T) {
+	const manifest = `template_type = "team"
+template_uid = "team-uid"
+revision = 7
+version = "2.3.0"
+name = "research-team"
+[team]
+title = "Research team"
+lead_member_id = "lead"
+[[team.members]]
+id = "lead"
+name = "Lead"
+role = "lead"
+path = "agents/lead"
+`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/codes/alice/research-team/blob/agent.toml" {
+			writeRemoteBlob(t, w, "agent.toml", []byte(manifest))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	store := NewRemoteStore(srv.URL, "")
+	got, err := store.getTemplate(t.Context(), "alice/research-team", remoteCodeRepository{DefaultBranch: "main"})
+	if err != nil {
+		t.Fatalf("getTemplate() error = %v", err)
+	}
+	if got.UID != "team-uid" || got.Revision != 7 || got.Version != "2.3.0" {
+		t.Fatalf("detail metadata = uid %q revision %d version %q", got.UID, got.Revision, got.Version)
+	}
+
+	catalog, err := store.templateFromCatalog("alice/research-team", remoteCodeRepository{}, &remoteAgentFile{
+		TemplateType: TemplateTypeTeam,
+		UID:          "team-uid",
+		Revision:     7,
+		Version:      "2.3.0",
+		Team:         got.Team,
+	})
+	if err != nil {
+		t.Fatalf("templateFromCatalog() error = %v", err)
+	}
+	if catalog.UID != got.UID || catalog.Revision != got.Revision || catalog.Version != got.Version {
+		t.Fatalf("catalog metadata = uid %q revision %d version %q, want detail metadata", catalog.UID, catalog.Revision, catalog.Version)
+	}
+}
+
 func TestAppendRemoteTemplateRepositoriesPreservesMetadataFromDuplicate(t *testing.T) {
 	t.Parallel()
 
