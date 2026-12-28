@@ -79,7 +79,7 @@ func copyDir(src, dst string, ignoreErrors ...func(string) bool) error {
 		if relErr != nil {
 			return relErr
 		}
-		if isStoreLock(rel) || isDSHProfileDependencies(rel) {
+		if isStoreLock(rel) || isDSHProfileDependencies(rel) || isBoxLiteExtractedImages(rel) {
 			if d != nil && d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -147,6 +147,15 @@ func isDSHProfileDependencies(rel string) bool {
 	parts := strings.SplitN(filepath.ToSlash(rel), "/", 7)
 	return len(parts) >= 6 && parts[0] == "agents" && parts[2] == ".dsh" &&
 		parts[3] == "home" && parts[4] == "profiles" && parts[5] == "node_modules"
+}
+
+// BoxLite extracts OCI image layers into this cache directory and can
+// regenerate it. Exclude it from backups to avoid walking gigabytes of unpacked
+// layers and failing on 0000-mode overlay whiteout files (.wh.*).
+func isBoxLiteExtractedImages(rel string) bool {
+	parts := strings.SplitN(filepath.ToSlash(rel), "/", 6)
+	return len(parts) >= 5 && parts[0] == "agents" && parts[2] == "boxlite" &&
+		parts[3] == "images" && parts[4] == "extracted"
 }
 
 // Keep read errors identifiable when io.Copy reports a failure.
