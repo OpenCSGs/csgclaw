@@ -268,6 +268,75 @@ it("opens a standalone issue mention in an archived thread without enabling comm
   expect(within(dialog).queryByText("添加评论")).not.toBeInTheDocument();
 });
 
+it("applies shared chat typography to thread root and replies without enabling report layout", () => {
+  render(
+    <ConversationThreadPanel
+      collaboration
+      disabled={false}
+      draftSegments={[]}
+      error=""
+      loading={false}
+      locale="zh"
+      onClose={vi.fn()}
+      onDraftChange={vi.fn()}
+      onPreviewUser={vi.fn()}
+      onSend={vi.fn()}
+      showToolCalls={false}
+      t={createTranslator("zh")}
+      theme="light"
+      currentUserID="me"
+      usersById={
+        new Map([
+          ["dev", { id: "dev", name: "Dev", role: "manager" }],
+          ["me", { id: "me", name: "Me" }],
+        ])
+      }
+      scionRoom={{ id: "room", scion_repository: "demo/project", members: ["dev"], messages: [], archived: true }}
+      thread={{
+        room_id: "room",
+        root: { ...chat, id: "root", content: "**任务正文**" },
+        replies: [
+          { ...chat, id: "reply", content: "Reply" },
+          { ...chat, id: "own", sender_id: "me", content: "我的回复" },
+        ],
+      }}
+    />,
+    { wrapper: createQueryWrapper().wrapper },
+  );
+
+  for (const id of ["root", "reply"]) {
+    const row = document.querySelector<HTMLElement>(`[data-message-id="${id}"]`)!;
+    expect(row.querySelector("[data-chat-typography]")).toBeInTheDocument();
+    expect(row.querySelector("[data-agent-formatting]")).toBeInTheDocument();
+    expect(row.querySelector("[data-agent-report]")).toBeNull();
+    // Thread messages in a collaboration transcript opt into the shared
+    // long-message collapse path; jsdom has no layout metrics to collapse it.
+    expect(row.querySelector(".long-message-content")).toBeInTheDocument();
+  }
+  const own = document.querySelector<HTMLElement>('[data-message-id="own"]')!;
+  expect(own).toHaveClass("own");
+  expect(own.querySelector("[data-chat-typography]")).toBeInTheDocument();
+  expect(own.querySelector("[data-agent-formatting]")).toBeNull();
+  expect(own.querySelector("[data-agent-report]")).toBeNull();
+
+  const rootBody = document.querySelector<HTMLElement>('[data-message-id="root"] .message-content')!;
+  const range = document.createRange();
+  range.selectNodeContents(rootBody);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  const setData = vi.fn();
+  const copy = new Event("copy", { bubbles: true, cancelable: true });
+  Object.defineProperty(copy, "clipboardData", { value: { setData } });
+  try {
+    document.body.dispatchEvent(copy);
+    expect(setData).toHaveBeenCalledWith("text/plain", "**任务正文**");
+    expect(copy.defaultPrevented).toBe(true);
+  } finally {
+    selection.removeAllRanges();
+  }
+});
+
 it.each([
   ["#9", ""],
   ["#0", "demo/project"],

@@ -191,7 +191,7 @@
 }
 
 .markdown,
-.report {
+.formatted {
   min-width: 0;
   font-size: var(--text-sm-size);
   max-inline-size: 54em;
@@ -386,11 +386,11 @@
 }
 
 /* Report layout keeps the collapse control aligned with the reading column. */
-:global(.message-row) :global(.message-card):has(.report) {
+:global(.message-row) :global(.message-card):has(.formatted) {
   grid-template-columns: minmax(0, 1fr);
 }
 
-:root :global(.message-row:not(.own)) :global(.message-card) :global(.message-bubble):has(.report) {
+:root :global(.message-row:not(.own)) :global(.message-card) :global(.message-bubble):has(.formatted) {
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -400,50 +400,85 @@
 
 :root
   :global(.message-row:not(.own))
-  :global(.message-bubble):has(.report :global(.long-message-collapse.is-collapsed))::after {
+  :global(.message-bubble):has(.formatted :global(.long-message-collapse.is-collapsed))::after {
   background: linear-gradient(180deg, transparent, var(--chat-transcript-bg, var(--bg)) 94%);
 }
 
-.report :global(.long-message-collapse) {
+.formatted :global(.long-message-collapse) {
   min-width: 0;
 }
 
-.report {
+.formatted {
   container-type: inline-size;
   font-variant-numeric: tabular-nums;
 }
 
-.report .blankLines {
+.report {
+  container-type: inline-size;
+}
+
+.formatted .blankLines {
   white-space: pre;
   line-height: 12px;
   margin-block: -6px;
 }
 
-.report .line {
+.formatted .line {
   white-space: pre-wrap;
 }
 
-.report .line + .line {
+.formatted .line + .line {
   margin-block-start: var(--space-2);
 }
 
-.report .identifier {
+.formatted .identifier {
   white-space: nowrap;
 }
 
 @container (max-width: 120px) {
-  .report .identifier {
+  .formatted .identifier {
     white-space: normal;
     overflow-wrap: anywhere;
   }
 }
 
-.report .arrow {
+.formatted .arrow {
   margin-inline: 2px;
 }
 
-.report .path {
+.formatted .path {
   font-family: var(--font-mono), var(--font-sans);
   font-variant-ligatures: none;
   overflow-wrap: anywhere;
+}
+
+/* Agent replies use the readable, transparent layout in every chat mode. Cards keep their own skin. */
+:root :global(.thread-message-bubble):has([data-agent-formatting]) {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+}
+
+:root :global(.thread-message-bubble):has([data-agent-formatting] :global(.long-message-collapse.is-collapsed))::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent, var(--chat-transcript-bg, var(--bg)) 94%);
+}
+
+.chatBody,
+.chatBody :global(.long-message-collapse),
+.chatBody .markdown,
+.formatted,
+.formatted :global(.long-message-collapse),
+.formatted .markdown {
+  min-width: 0;
+  max-width: 100%;
 }

@@ -146,6 +146,80 @@ it("keeps the same report markup when switching from hosted to roundtable", () =
   expect(report()).toBeNull();
 });
 
+it.each([
+  ["single-agent direct", { is_direct: true }, false],
+  ["hosted on-demand", { is_direct: false, type: "on_demand" }, true],
+  ["roundtable autonomous", { is_direct: false, type: "autonomous" }, true],
+  [
+    "repository-bound autonomous",
+    { is_direct: false, type: "autonomous", scion_repository: "OpenCSG/agentichub" },
+    false,
+  ],
+  ["free room", { is_direct: false, type: "free" }, false],
+  ["Scion room", { is_direct: false, type: "scion", scion_repository: "OpenCSG/agentichub" }, false],
+  [
+    "cloud-agent room",
+    {
+      is_direct: false,
+      type: "on_demand",
+      cloud_agent: { agent_id: "agent", connection_id: "connection", user_id: "user" },
+    },
+    false,
+  ],
+] as const)(
+  "applies shared chat typography to both authors and scopes agent enhancements in %s",
+  (_label, overrides, reportExpected) => {
+    const props = messageListProps();
+    const messages = [
+      { id: "agent", sender_id: "manager", content: "① A-Developer：task-5\n工作区现状：**完成**" },
+      { id: "user", sender_id: "me", content: "你好" },
+    ];
+    props.usersById.set("manager", { id: "manager", name: "Manager", role: "manager" });
+    props.usersById.set("me", { id: "me", name: "Me" });
+    props.currentUserID = "me";
+    props.visibleMessages = messages;
+    const conversation = { ...props.conversation, messages, ...overrides };
+    const { container } = render(<ConversationMessageList {...props} conversation={conversation} />);
+    const agentRow = container.querySelector<HTMLElement>('[data-message-id="agent"]')!;
+    const userRow = container.querySelector<HTMLElement>('[data-message-id="user"]')!;
+
+    expect(agentRow.querySelector("[data-chat-typography]")).toBeInTheDocument();
+    expect(userRow.querySelector("[data-chat-typography]")).toBeInTheDocument();
+    expect(agentRow.querySelector("[data-agent-formatting]")).toBeInTheDocument();
+    expect(userRow.querySelector("[data-agent-formatting]")).toBeNull();
+    expect(Boolean(agentRow.querySelector("[data-agent-report]"))).toBe(reportExpected);
+    expect(userRow.querySelector("[data-agent-report]")).toBeNull();
+  },
+);
+
+it("uses shared chat typography for another human and a relay while keeping agent-only formatting scoped", () => {
+  const props = messageListProps();
+  const content = "普通正文 task-5\n\n工作区现状：**完成**";
+  const messages = [
+    { id: "agent", sender_id: "manager", content },
+    { id: "human", sender_id: "visitor", content },
+    { id: "relay", sender_id: "visitor", content, metadata: { relay_origin: true, relay_device: "Work PC" } },
+    { id: "own", sender_id: "me", content },
+  ];
+  props.usersById.set("manager", { id: "manager", name: "Manager", role: "manager" });
+  props.usersById.set("visitor", { id: "visitor", name: "Visitor" });
+  props.usersById.set("me", { id: "me", name: "Me" });
+  props.currentUserID = "me";
+  props.visibleMessages = messages;
+  const conversation = { ...props.conversation, messages, is_direct: false, type: "autonomous" as const };
+  const { container } = render(<ConversationMessageList {...props} conversation={conversation} />);
+
+  for (const id of ["human", "relay", "own"]) {
+    const row = container.querySelector<HTMLElement>(`[data-message-id="${id}"]`)!;
+    expect(row.querySelector("[data-chat-typography]")).toBeInTheDocument();
+    expect(row.querySelector("[data-agent-formatting]")).toBeNull();
+    expect(row.querySelector("[data-agent-report]")).toBeNull();
+  }
+  const agent = container.querySelector<HTMLElement>('[data-message-id="agent"]')!;
+  expect(agent.querySelector("[data-agent-formatting]")).toBeInTheDocument();
+  expect(agent.querySelector("[data-agent-report]")).toBeInTheDocument();
+});
+
 it("preserves raw mentions for hosted agents and keeps resource previews on the old copy path", async () => {
   const props = messageListProps();
   const content = '<at user_id="u1">Alice</at> task-5';

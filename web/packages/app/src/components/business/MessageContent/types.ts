@@ -58,6 +58,8 @@ export type ProgressControlSlots = { header?: ReactNode; footer?: ReactNode; mes
 
 export type MessageContentProps = {
   agentReport?: boolean;
+  agentFormatting?: boolean;
+  chatTypography?: boolean;
   copyContent?: string;
   allowLegacyToolFormat?: boolean;
   videoMessages?: IMMessage[];

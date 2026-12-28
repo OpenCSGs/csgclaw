@@ -2,10 +2,37 @@
 
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { sourceSelection } from "@/models/messageSelection";
 import { createTranslator } from "@/shared/i18n";
 import { MessageContent } from "./MessageContent";
+import styles from "./MessageContent.module.css";
 
 const translate = createTranslator("zh");
+
+function visibleRange(body: HTMLElement, selected: string) {
+  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  const entries: { node: Text; start: number }[] = [];
+  let text = "";
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const value = node.textContent ?? "";
+    entries.push({ node: node as Text, start: text.length });
+    text += value;
+  }
+  const start = text.indexOf(selected);
+  expect(start).toBeGreaterThanOrEqual(0);
+  function locate(offset: number) {
+    const entry = entries.find(
+      (item) => offset >= item.start && offset <= item.start + (item.node.textContent?.length ?? 0),
+    )!;
+    return [entry.node, offset - entry.start] as const;
+  }
+  const [startNode, startOffset] = locate(start);
+  const [endNode, endOffset] = locate(start + selected.length);
+  const range = document.createRange();
+  range.setStart(startNode, startOffset);
+  range.setEnd(endNode, endOffset);
+  return range;
+}
 
 function streamingFrame(reasoning: string, content = "\u200b", status = "running") {
   return (
@@ -41,6 +68,151 @@ describe("chat Markdown", () => {
     expect(screen.getByRole("separator")).toBeVisible();
     expect(screen.getByRole("listitem")).toHaveTextContent("使用 csgclaw 的智能体");
     expect(screen.getByText("保留任务进展")).toBeVisible();
+  });
+});
+
+describe("shared chat typography", () => {
+  it("applies the shared chat wrapper to plain user text without agent formatting or report behavior", () => {
+    const { container } = render(<MessageContent t={translate} content="你好" chatTypography />);
+    const body = container.querySelector("[data-chat-typography]");
+
+    expect(body).toBeInTheDocument();
+    expect(body?.querySelector(".message-content p")).toHaveTextContent("你好");
+    expect(container.querySelector("[data-agent-formatting]")).toBeNull();
+    expect(container.querySelector("[data-agent-report]")).toBeNull();
+    expect(body?.querySelector("[data-report-line]")).toBeNull();
+  });
+
+  it("applies agent formatting independently from report mode", () => {
+    const content = "① B-Planner (task-16)：已完成计划。\n\n工作区现状：待验证。";
+    const { container } = render(<MessageContent t={translate} content={content} agentFormatting />);
+    const body = container.querySelector("[data-agent-formatting]");
+
+    expect(body).toBeInTheDocument();
+    expect(body?.querySelector("[data-chat-typography]")).toBeInTheDocument();
+    expect(container.querySelector("[data-agent-report]")).toBeNull();
+    expect(body?.querySelectorAll("[data-report-line]")).toHaveLength(2);
+    expect(body).toHaveTextContent("B-Planner");
+  });
+
+  it("keeps report mode opted in explicitly while still applying both shared wrappers", () => {
+    const { container } = render(<MessageContent t={translate} content="普通回复" agentReport />);
+
+    expect(container.querySelector("[data-chat-typography]")).toBeInTheDocument();
+    expect(container.querySelector("[data-agent-formatting]")).toBeInTheDocument();
+    expect(container.querySelector("[data-agent-report]")).toBeInTheDocument();
+  });
+
+  it("leaves non-chat MessageContent consumers on their existing markup", () => {
+    const { container } = render(<MessageContent t={translate} content="活动详情" />);
+
+    expect(container.querySelector("[data-chat-typography]")).toBeNull();
+    expect(container.querySelector("[data-agent-formatting]")).toBeNull();
+    expect(container.querySelector("[data-agent-report]")).toBeNull();
+  });
+
+  it("binds the untouched source of a non-report agent message for drag selection", () => {
+    const content = [
+      "① A-Developer：task-5  ",
+      "路径：/private/tmp/scion-B32-r5f29kfz/PLAN_B32.md",
+      "流程：t2→t3，t3→t4",
+      "",
+      "```",
+      "t2→t3",
+      "```",
+      "",
+    ].join("\n");
+    const { container } = render(<MessageContent t={translate} content={content} agentFormatting />);
+    const body = container.querySelector<HTMLElement>(".message-content")!;
+    const range = document.createRange();
+    range.selectNodeContents(body);
+
+    expect(sourceSelection(range)).toBe(content);
+    expect(body.closest("[data-agent-formatting]")).not.toBeNull();
+    expect(body.closest("[data-agent-source]")).not.toBeNull();
+  });
+
+  it.each([
+    ["x *em* and \\*stars\\* tail", "em and *stars* tail", "*em* and \\*stars\\* tail"],
+    ["run `npm test` now", "run npm test", "run `npm test`"],
+    ["foo &amp; **bold** tail", "foo & bold", "foo & bold"],
+    ["foo **bold** baz", "foo bold", "foo **bold**"],
+    ["foo &amp; bar **baz** tail", "foo & bar baz", "foo & bar baz"],
+    ["a `code` and \\*escaped\\* tail", "code and *escaped* tail", "`code` and \\*escaped\\* tail"],
+    ["before [docs](https://example.com) after", "before docs", "before [docs](https://example.com)"],
+  ])("copies visible text or complete Markdown for a partial selection %#", (content, selected, expected) => {
+    const { container, unmount } = render(<MessageContent t={translate} content={content} agentFormatting />);
+    const body = container.querySelector<HTMLElement>("[data-agent-formatting] .message-content")!;
+    const range = visibleRange(body, selected);
+
+    expect(range.toString()).toBe(selected);
+    expect(sourceSelection(range)).toBe(expected);
+    unmount();
+  });
+
+  it("keeps the original Markdown when a partial selection includes complete inline syntax", () => {
+    const { container } = render(
+      <MessageContent
+        t={translate}
+        content="prefix run `npm test` now [docs](https://example.com) after suffix"
+        agentFormatting
+      />,
+    );
+    const body = container.querySelector<HTMLElement>("[data-agent-formatting] .message-content")!;
+    const range = visibleRange(body, "run npm test now docs after");
+
+    expect(sourceSelection(range)).toBe("run `npm test` now [docs](https://example.com) after");
+  });
+
+  it("does not bind a source override to user chat text", () => {
+    const { container } = render(<MessageContent t={translate} content="  你好  " chatTypography />);
+    const body = container.querySelector<HTMLElement>(".message-content")!;
+    const range = document.createRange();
+    range.selectNodeContents(body);
+
+    expect(sourceSelection(range)).toBeUndefined();
+  });
+
+  it("reuses the complete structured Markdown treatment for non-report agent replies", () => {
+    const diagram = "┌────┴────┐\n│ task-5  │\n└─────────┘";
+    const content = [
+      "① A-Developer：task-5",
+      "② B-Planner：等待 t2→t3→t4",
+      "",
+      "工作区现状：/private/tmp/scion-B32-r5f29kfz/PLAN_B32.md",
+      "",
+      "### 标题",
+      "**加粗** 和 `task-5`",
+      "",
+      "- 一\n- 二",
+      "",
+      "```txt\n① A-Developer：t2→t3  \n```",
+      "",
+      diagram,
+      "",
+      "|角色|编号|任务|负责人|依赖|状态|路径|结果|\n|---|---|---|---|---|---|---|---|\n|甲|1|T1|乙|无|完成|/a/b|通过|",
+    ].join("\n");
+    const { container } = render(<MessageContent t={translate} content={content} agentFormatting />);
+    const body = container.querySelector<HTMLElement>("[data-agent-formatting] .message-content")!;
+
+    expect(container.querySelector("[data-agent-report]")).toBeNull();
+    expect(Array.from(body.querySelectorAll("ul li"), (node) => node.textContent)).toEqual(["一", "二"]);
+    expect(Array.from(body.querySelectorAll("." + styles.identifier), (node) => node.textContent)).toEqual([
+      "A-Developer",
+      "task-5",
+      "B-Planner",
+    ]);
+    expect(body.querySelectorAll("." + styles.arrow)).toHaveLength(2);
+    expect(body.querySelector("." + styles.path)?.textContent).toBe("/private/tmp/scion-B32-r5f29kfz/PLAN_B32.md");
+    expect(body.querySelector("h3")?.textContent).toBe("标题");
+    expect(body.querySelector("strong")?.textContent).toBe("加粗");
+    expect(body.querySelector("code")?.textContent).toBe("task-5");
+    expect(body.querySelector("pre code")?.textContent).toBe("① A-Developer：t2→t3  \n");
+    expect(body.querySelectorAll("pre code")[1].textContent).toBe(diagram);
+    expect(body.querySelector("table")?.parentElement).toHaveClass(styles.tableScroll);
+    const range = document.createRange();
+    range.selectNodeContents(body);
+    expect(sourceSelection(range)).toBe(content);
   });
 });
 

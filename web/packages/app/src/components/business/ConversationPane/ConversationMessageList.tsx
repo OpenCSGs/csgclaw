@@ -67,6 +67,7 @@ import { VideoGenerationCard } from "./VideoGenerationCard";
 import {
   MessageTimeline,
   buildMessageTimelineItems,
+  isAgentAuthoredMessage,
   mergeTimelineOutline,
   projectTimelineOutline,
   resolveMessageAgent,
@@ -325,15 +326,8 @@ const MessageListContent = memo(function MessageListContent({
           const collapsible = own || collaboration;
           const isAdmin = !relay && user?.role === "admin";
           const messageAgent = relay ? undefined : resolveMessageAgent(agents, user, message.sender_id);
-          const agentReport =
-            reportLayout &&
-            !own &&
-            !relay &&
-            Boolean(
-              messageAgent ||
-              ["agent", "manager", "worker"].includes(user.role || "") ||
-              user.participants?.some((participant) => participant.type === "agent" || participant.agent_id),
-            );
+          const agentFormatting = !own && !relay && isAgentAuthoredMessage(messageAgent, user);
+          const agentReport = reportLayout && agentFormatting;
           const messageContent =
             conversation.scion_repository && messageAgent ? scionSummaryText(message.content) : message.content;
           const copyContent = agentReport && message.content ? message.content : undefined;
@@ -428,7 +422,9 @@ const MessageListContent = memo(function MessageListContent({
                           content={messageContent}
                           message={message}
                           allowLegacyToolFormat={Boolean(messageAgent)}
+                          agentFormatting={agentFormatting}
                           agentReport={agentReport}
+                          chatTypography
                           copyContent={copyContent}
                           showTurnProgress={!collaboration}
                           progressControls={progressControls}

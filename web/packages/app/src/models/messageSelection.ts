@@ -65,7 +65,7 @@ export function bindMessageSource(element: HTMLElement | null, source: string) {
 export function sourceSelection(range: Range): string | undefined {
   const node = range.commonAncestorContainer;
   const body = (node instanceof Element ? node : node.parentElement)?.closest(messageContentSelector);
-  const wrapper = body?.closest<HTMLElement>("[data-agent-report]");
+  const wrapper = body?.closest<HTMLElement>("[data-agent-source], [data-agent-report]");
   if (!body || !wrapper) return;
   const source = messageSources.get(wrapper);
   if (source === undefined) return;

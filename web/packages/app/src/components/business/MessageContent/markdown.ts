@@ -32,13 +32,15 @@ export function renderMarkdownWithCitations(
   attachments: readonly MessageAttachment[] | null = null,
   mentions?: readonly MessageMention[] | null,
   agentReport = false,
+  agentFormatting = false,
 ): RenderedMarkdown {
   const citationDocument = parseCitationDocument(String(content ?? ""));
   const cited: RenderedCitation[] = [];
   const byID = new Map<string, RenderedCitation>();
-  const parser = agentReport || citationDocument.sources.size ? new Marked({ breaks: true, gfm: true }) : null;
+  const formatAgent = agentReport || agentFormatting;
+  const parser = formatAgent || citationDocument.sources.size ? new Marked({ breaks: true, gfm: true }) : null;
   parser?.use({ extensions: [scionReference] });
-  if (agentReport) parser?.use({ renderer: reportRenderer });
+  if (formatAgent) parser?.use({ renderer: reportRenderer });
   const citationParser = citationDocument.sources.size ? parser : null;
   citationParser?.use({
     extensions: [
@@ -100,6 +102,6 @@ export function renderMarkdownWithCitations(
     link.setAttribute("target", "_blank");
     link.setAttribute("rel", "noopener noreferrer");
   });
-  if (agentReport) decorateReport(template.content);
+  if (formatAgent) decorateReport(template.content);
   return { html: template.innerHTML, cited, byID };
 }

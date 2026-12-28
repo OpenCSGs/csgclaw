@@ -27,12 +27,16 @@ export function resolveMessageAgent(agents: readonly AgentLike[], user: IMUser, 
   return resolveAgentForUser(agents, user, alternateUser ? [alternateUser] : []);
 }
 
-function isTimelineAgent(agents: readonly AgentLike[], user: IMUser, senderID: string | null | undefined) {
+export function isAgentAuthoredMessage(agent: AgentLike | null | undefined, user: IMUser | null | undefined) {
   return Boolean(
-    resolveMessageAgent(agents, user, senderID) ||
-    ["agent", "manager", "worker"].includes(user.role || "") ||
-    user.participants?.some((participant) => participant.type === "agent" || participant.agent_id),
+    agent ||
+    ["agent", "manager", "worker"].includes(user?.role || "") ||
+    user?.participants?.some((participant) => participant.type === "agent" || participant.agent_id),
   );
+}
+
+function isTimelineAgent(agents: readonly AgentLike[], user: IMUser, senderID: string | null | undefined) {
+  return isAgentAuthoredMessage(resolveMessageAgent(agents, user, senderID), user);
 }
 
 export function buildMessageTimelineItems(

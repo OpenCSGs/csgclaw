@@ -32,6 +32,7 @@ import { avatarFallbackText } from "@/shared/avatar";
 import { AgentAvatarContent } from "@/components/business/AgentAvatar";
 import { ImageGenerationStatus } from "./ImageGenerationStatus";
 import { MessageContent, MessagePreviewText } from "@/components/business/MessageContent";
+import { isAgentAuthoredMessage } from "./MessageTimeline";
 import type { CitationSelectHandler, ProgressControlSlots } from "@/components/business/MessageContent/types";
 import type { DocumentPreviewRequest } from "@/components/business/DocumentPreviewPanel";
 import { IconButton, InlineError, Button, Tooltip } from "@/components/ui";
@@ -91,6 +92,7 @@ import { useQuestionTranscriptVisibility } from "./useQuestionTranscriptVisibili
 import { VideoGenerationCard } from "./VideoGenerationCard";
 import { buildConversationRows, ConversationEvents } from "./ConversationEvents";
 import { ContextCompactionCard } from "@/components/business/ContextCompactionCard";
+import { MessageSelectionMenu, useMessageSelectionMenu } from "./MessageSelectionMenu";
 
 type ThreadMentionState = {
   endOffset: number;
@@ -193,6 +195,8 @@ export function ConversationThreadPanel({
   pendingQueue,
 }: ConversationThreadPanelProps) {
   const threadBodyRef = useRef<HTMLDivElement | null>(null);
+  const selectionMenuRef = useRef<HTMLDivElement | null>(null);
+  const selectionMenu = useMessageSelectionMenu(threadBodyRef, selectionMenuRef);
   const threadEditorRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const resourcePicker = useComposerResourcePicker({
@@ -506,6 +510,12 @@ export function ConversationThreadPanel({
             <div className={conversationThreadsStyles["thread-empty"]}>{t("threadNoReplies")}</div>
           ) : null}
         </div>
+        <MessageSelectionMenu
+          menu={selectionMenu.menu}
+          menuRef={selectionMenuRef}
+          onDismiss={selectionMenu.close}
+          t={t}
+        />
       </div>
       <div
         className={conversationThreadsStyles["thread-composer"]}
@@ -774,6 +784,7 @@ function ThreadMessage({
   const fallbackAvatar = fallbackName.slice(0, 1).toUpperCase();
   const avatar = user?.avatar || messageAgent?.avatar || fallbackAvatar;
   const own = Boolean(currentUserID && (user?.id === currentUserID || message.sender_id === currentUserID));
+  const agentFormatting = !own && !relay && isAgentAuthoredMessage(messageAgent, user);
   const fallback = messageAgent
     ? resolveAgentAvatarFallback(messageAgent, usersById)
     : avatarFallbackText(avatar, user?.name, user?.id);
@@ -840,6 +851,8 @@ function ThreadMessage({
                 content={message.content}
                 message={message}
                 allowLegacyToolFormat={Boolean(messageAgent)}
+                agentFormatting={agentFormatting}
+                chatTypography
                 showTurnProgress={showTurnProgress}
                 enableLongMessageCollapse={!showTurnProgress}
                 progressControls={progressControls}

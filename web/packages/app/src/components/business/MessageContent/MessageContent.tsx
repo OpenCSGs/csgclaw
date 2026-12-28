@@ -77,7 +77,9 @@ export const MessageContent = memo(function MessageContent(props: MessageContent
 });
 
 function MessageBody({
+  agentFormatting = false,
   agentReport = false,
+  chatTypography = false,
   copyContent,
   allowLegacyToolFormat = false,
   content,
@@ -113,7 +115,14 @@ function MessageBody({
   );
   const fullContent = messageDisplayContent(content, message?.metadata, t);
   const displayContent = useStreamingText(fullContent, streaming);
+  // While a reply streams, the animation can lag behind the final text. Bind
+  // the source to what is actually on screen so a selection cannot copy
+  // characters that have not appeared yet. Once settled, copy the untouched
+  // source again (including syntax that Markdown does not display).
+  const sourceContent = streaming ? displayContent : (copyContent ?? content ?? "");
   const collapseLongMessage = enableLongMessageCollapse && !streaming;
+  const formatAgent = agentReport || agentFormatting;
+  const applyChatTypography = chatTypography || formatAgent;
   const rendered = useMemo(
     () =>
       renderMarkdownWithCitations(
@@ -125,8 +134,9 @@ function MessageBody({
         message?.attachments,
         message?.mentions,
         agentReport,
+        formatAgent,
       ),
-    [agentReport, displayContent, message?.attachments, message?.mentions, t],
+    [agentReport, displayContent, formatAgent, message?.attachments, message?.mentions, t],
   );
   const markup = useMemo(
     () => ((activity && !resolvedQuestion) || slashCommandText || structured ? "" : rendered.html),
@@ -230,16 +240,32 @@ function MessageBody({
       />
     );
 
-  const markdownContent = agentReport ? (
-    <div
-      data-agent-report
-      className={messageContentStyles.report}
-      ref={(element) => bindMessageSource(element, copyContent ?? content ?? "")}
-    >
+  const typographyContent = applyChatTypography ? (
+    <div data-chat-typography className={messageContentStyles.chatBody}>
       {body}
     </div>
   ) : (
     body
+  );
+  const formattedContent = formatAgent ? (
+    <div
+      data-agent-formatting
+      data-agent-source
+      className={messageContentStyles.formatted}
+      ref={(element) => bindMessageSource(element, sourceContent)}
+    >
+      {typographyContent}
+    </div>
+  ) : (
+    typographyContent
+  );
+
+  const markdownContent = agentReport ? (
+    <div data-agent-report className={messageContentStyles.report}>
+      {formattedContent}
+    </div>
+  ) : (
+    formattedContent
   );
 
   if (!rendered.cited.length) return markdownContent;

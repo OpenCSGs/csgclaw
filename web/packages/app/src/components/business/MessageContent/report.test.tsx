@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react";
+import { render, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { bindMessageSource, sourceSelection } from "@/models/messageSelection";
 import { createTranslator } from "@/shared/i18n";
@@ -247,7 +247,7 @@ describe("hosted agent reports", () => {
     expect(body.querySelector("strong, ." + styles.identifier)).toBeNull();
   });
 
-  it("uses the same markup during streaming, after completion and on reopen", () => {
+  it("uses the same markup during streaming, after completion and on reopen", async () => {
     const frame = (status: string, content = summary) => (
       <MessageContent
         agentReport
@@ -267,7 +267,16 @@ describe("hosted agent reports", () => {
     const html = container.querySelector("[data-streaming-text]")!.innerHTML;
     const updated = summary + "  **更新**";
     rerender(frame("running", updated));
+    // The reveal animation still shows the previous prefix. Copy exactly what
+    // is on screen rather than jumping ahead to text that has not appeared yet.
     const range = document.createRange();
+    range.selectNodeContents(container.querySelector("[data-streaming-text]")!);
+    expect(sourceSelection(range)).toBe(summary);
+    await waitFor(() => {
+      const revealed = document.createRange();
+      revealed.selectNodeContents(container.querySelector("[data-streaming-text]")!);
+      expect(sourceSelection(revealed)).toBe(updated);
+    });
     range.selectNodeContents(container.querySelector("[data-streaming-text]")!);
     expect(sourceSelection(range)).toBe(updated);
     rerender(frame("succeeded"));
@@ -281,7 +290,7 @@ describe("hosted agent reports", () => {
       "\n",
     );
     const host = document.createElement("div");
-    host.dataset.agentReport = "";
+    host.dataset.agentSource = "";
     const body = document.createElement("div");
     body.className = "message-content";
     host.append(body);
