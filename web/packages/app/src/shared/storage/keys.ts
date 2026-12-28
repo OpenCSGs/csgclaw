@@ -38,5 +38,6 @@ export const COMPOSER_DRAFT_COPY_STORAGE_PREFIX = "csgclaw.im.composerDraftCopy.
 export const RELAY_LOGIN_DRAFT_KEY = "csgclaw.relay.loginDraft.v1" as const;
 export const ACTIVE_BROWSER_KEY = "csgclaw.im.activeBrowser.v1";
 
+export const DRIVE_DOWNLOAD_PREFIX = "csgclaw.drive.downloads.v1.";
 export const DRIVE_SHOW_HIDDEN_PREFIX = "csgclaw.drive.showHidden.v1.";
 export const DRIVE_UPLOAD_PREFIX = "csgclaw.drive.uploads.v1.";

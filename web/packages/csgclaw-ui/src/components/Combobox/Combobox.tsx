@@ -46,6 +46,7 @@ export type ComboboxOption = {
   groupMeta?: ReactNode;
   groupDescription?: string;
   alwaysVisible?: boolean;
+  action?: boolean;
 };
 
 export type ComboboxProps = {
@@ -58,6 +59,8 @@ export type ComboboxProps = {
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
+  onGroupVisible?: (groupKey: string) => void;
+  onSearchChange?: (query: string) => void;
   disabled?: boolean;
   required?: boolean;
   name?: string;
@@ -99,7 +102,10 @@ function ComboboxOptionTooltip({
       open={keyboardActive || hovered}
       onOpenChange={setHovered}
       disableHoverableContent
-      contentProps={{ side: disabled ? "top" : "right", onEscapeKeyDown: onEscape }}
+      contentProps={{
+        side: disabled ? "top" : "right",
+        onEscapeKeyDown: onEscape,
+      }}
     >
       {children}
     </Tooltip>
@@ -125,6 +131,8 @@ export function Combobox({
   open,
   defaultOpen = false,
   onOpenChange,
+  onGroupVisible,
+  onSearchChange,
   disabled = false,
   required = false,
   name,
@@ -150,11 +158,15 @@ export function Combobox({
   const internalTriggerRef = useRef<HTMLButtonElement>(null);
   const triggerRef = providedTriggerRef ?? internalTriggerRef;
   const [inDialog, setInDialog] = useState(false);
-  const attachTrigger = useCallback((node: HTMLButtonElement | null) => {
-    triggerRef.current = node;
-    if (node) setInDialog(Boolean(node.closest('[role="dialog"]')));
-  }, [triggerRef]);
+  const attachTrigger = useCallback(
+    (node: HTMLButtonElement | null) => {
+      triggerRef.current = node;
+      if (node) setInDialog(Boolean(node.closest('[role="dialog"]')));
+    },
+    [triggerRef],
+  );
   const inputRef = useRef<HTMLInputElement>(null);
+  const [optionsNode, setOptionsNode] = useState<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const footerRef = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
@@ -184,7 +196,7 @@ export function Combobox({
     }[] = [];
     filtered.forEach((option, index) => {
       const name = option.group?.trim() || undefined;
-      const key = name ? option.groupKey ?? name : undefined;
+      const key = name ? (option.groupKey ?? name) : undefined;
       const previous = result.at(-1);
       if (!previous || previous.name !== name || previous.key !== key)
         result.push({ name, key, items: [] });
@@ -193,16 +205,29 @@ export function Combobox({
     return result;
   }, [filtered]);
   const enabled = loading ? [] : filtered.filter((option) => !option.disabled);
-  const activeValue = enabled.some(
+  const highlightedGroupRef = useRef<string | undefined>(undefined);
+  const groupKeyOf = (option: ComboboxOption | undefined) =>
+    option?.group ? (option.groupKey ?? option.group) : undefined;
+  const highlightedOption = enabled.find(
     (option) => option.value === highlightedValue,
-  )
+  );
+  const activeValue = highlightedOption
     ? highlightedValue
-    : (enabled[0]?.value ?? null);
+    : (enabled.find(
+        (option) =>
+          highlightedGroupRef.current !== undefined &&
+          groupKeyOf(option) === highlightedGroupRef.current,
+      )?.value ??
+      enabled[0]?.value ??
+      null);
   const activeIndex = filtered.findIndex(
     (option) => option.value === activeValue,
   );
   const [keyboardHighlight, setKeyboardHighlight] = useState(false);
   const activeId = activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined;
+  const groupKeySignature = groups
+    .map((group) => group.key ?? "")
+    .join("\u0000");
 
   function changeOpen(next: boolean) {
     if (disabled && next) return;
@@ -211,9 +236,15 @@ export function Combobox({
     setKeyboardHighlight(false);
     if (next) {
       setQuery("");
-      setHighlightedValue(selected?.disabled ? null : selectedValue);
+      const initialValue = selected?.disabled ? null : selectedValue;
+      setHighlightedValue(initialValue);
+      highlightedGroupRef.current = groupKeyOf(
+        options.find((option) => option.value === initialValue),
+      );
       restoreFocus.current = true;
       tabTarget.current = null;
+    } else {
+      highlightedGroupRef.current = undefined;
     }
     onOpenChange?.(next);
   }
@@ -229,6 +260,10 @@ export function Combobox({
 
   function commit(option: ComboboxOption) {
     if (disabled || loading || option.disabled) return;
+    if (option.action) {
+      onValueChange?.(option.value);
+      return;
+    }
     setInternalValue(option.value);
     onValueChange?.(option.value);
     changeOpen(false);
@@ -237,15 +272,43 @@ export function Combobox({
   function moveHighlight(offset: number) {
     if (!enabled.length) return;
     const index = enabled.findIndex((option) => option.value === activeValue);
-    setHighlightedValue(
-      enabled[(index + offset + enabled.length) % enabled.length].value,
-    );
+    const next = enabled[(index + offset + enabled.length) % enabled.length];
+    setHighlightedValue(next.value);
+    highlightedGroupRef.current = groupKeyOf(next);
   }
 
   useEffect(() => {
     if (isOpen && activeId)
       document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
   }, [activeId, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || !onGroupVisible || !optionsNode) return;
+    const root = optionsNode;
+    const groupNodes = Array.from(
+      root.querySelectorAll<HTMLElement>("[data-combobox-group-key]"),
+    );
+    if (!groupNodes.length) return;
+    if (typeof IntersectionObserver === "undefined") {
+      for (const node of groupNodes) {
+        const key = node.dataset.comboboxGroupKey;
+        if (key) onGroupVisible(key);
+      }
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const key = (entry.target as HTMLElement).dataset.comboboxGroupKey;
+          if (key) onGroupVisible(key);
+        }
+      },
+      { root, threshold: 0.01 },
+    );
+    for (const node of groupNodes) observer.observe(node);
+    return () => observer.disconnect();
+  }, [groupKeySignature, isOpen, onGroupVisible, optionsNode]);
 
   useEffect(() => {
     if (!isOpen || lockedSide) return;
@@ -285,8 +348,11 @@ export function Combobox({
           if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
             changeOpen(true);
-            if (event.key === "ArrowUp")
-              setHighlightedValue(enabled.at(-1)?.value ?? null);
+            if (event.key === "ArrowUp") {
+              const last = enabled.at(-1);
+              setHighlightedValue(last?.value ?? null);
+              highlightedGroupRef.current = groupKeyOf(last);
+            }
           }
         }}
       >
@@ -312,7 +378,9 @@ export function Combobox({
 
   return (
     <PopoverRoot open={isOpen} onOpenChange={changeOpen} modal={inDialog}>
-      <Tooltip content={triggerTooltip} contentProps={{ side: "top" }}>{trigger}</Tooltip>
+      <Tooltip content={triggerTooltip} contentProps={{ side: "top" }}>
+        {trigger}
+      </Tooltip>
       {name || required ? (
         <select
           data-csg-control="native-select"
@@ -344,7 +412,7 @@ export function Combobox({
             <option
               key={option.value}
               value={option.value}
-              disabled={option.disabled}
+              disabled={option.disabled || option.action}
             >
               {searchText(option)}
             </option>
@@ -409,9 +477,12 @@ export function Combobox({
               placeholder={searchPlaceholder}
               value={query}
               onChange={(event) => {
+                const nextQuery = event.currentTarget.value;
                 setKeyboardHighlight(false);
-                setQuery(event.currentTarget.value);
+                setQuery(nextQuery);
+                onSearchChange?.(nextQuery);
                 setHighlightedValue(null);
+                highlightedGroupRef.current = undefined;
               }}
               onCompositionStart={() => {
                 composing.current = true;
@@ -464,6 +535,7 @@ export function Combobox({
           </FieldContext.Provider>
         </div>
         <div
+          ref={setOptionsNode}
           className={styles["csg-combobox-options"]}
           role="listbox"
           id={listId}
@@ -485,11 +557,17 @@ export function Combobox({
                     ? `${listId}-group-${groupIndex}-description`
                     : undefined
                 }
+                data-combobox-group-key={group.key}
                 className={styles["csg-combobox-group"]}
               >
                 {group.name ? (
                   <div className={styles["csg-combobox-group-title"]}>
-                    <span className={styles["csg-combobox-group-name"]} aria-hidden="true">{group.name}</span>
+                    <span
+                      className={styles["csg-combobox-group-name"]}
+                      aria-hidden="true"
+                    >
+                      {group.name}
+                    </span>
                     {group.items[0]?.option.groupMeta}
                   </div>
                 ) : null}
@@ -519,7 +597,10 @@ export function Combobox({
                       className={selectionStyles["csg-select-item"]}
                       onPointerMove={() => {
                         setKeyboardHighlight(false);
-                        if (!option.disabled) setHighlightedValue(option.value);
+                        if (!option.disabled) {
+                          setHighlightedValue(option.value);
+                          highlightedGroupRef.current = groupKeyOf(option);
+                        }
                       }}
                       onPointerDown={(event) => event.preventDefault()}
                       onClick={() => commit(option)}
@@ -610,7 +691,9 @@ export function Combobox({
           >
             {footer}
           </div>
-        ) : footer}
+        ) : (
+          footer
+        )}
       </PopoverContent>
     </PopoverRoot>
   );

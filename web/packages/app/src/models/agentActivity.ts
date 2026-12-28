@@ -271,16 +271,20 @@ export function isToolDeliveryMessage(message: IMMessage | null | undefined): bo
   return activityDeliveryKind(message) === "tool";
 }
 
-export function isScionIssueReply(message: IMMessage): boolean {
+export function isScionCommentReply(message: IMMessage): boolean {
   const channel = recordValue(recordValue(message.metadata)?.csgclaw);
-  return channel?.delivery_kind === "activity" && typeof channel.scion_issue_reply === "string";
+  return (
+    channel?.delivery_kind === "activity" &&
+    (typeof channel.scion_issue_reply === "string" || typeof channel.scion_review_reply === "string")
+  );
 }
 
 export function isAutonomousCoordinationNotice(message: IMMessage | null | undefined): boolean {
   const kind = activityDeliveryKind(message);
   return (
     kind === "autonomous_task_update" ||
-    (kind === "scion_issue_notification" && message?.event?.key === "scion_issue_mentioned")
+    (kind === "scion_issue_notification" &&
+      (message?.event?.key === "scion_issue_mentioned" || message?.event?.key === "scion_review_mentioned"))
   );
 }
 

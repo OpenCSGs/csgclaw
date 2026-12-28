@@ -46,6 +46,15 @@ describe("conversation event rows", () => {
     expect(buildConversationRows(messages)[0].events).toEqual(messages);
   });
 
+  it("groups consecutive updates and comment links in their original order", () => {
+    const update = event("scion_issue_changed", "#2");
+    const comment = { ...event("scion_issue_commented", "#2"), metadata: { scion_comment_id: "8" } };
+    const reply = { ...event("scion_review_commented", "#2"), metadata: { scion_comment_id: "9" } };
+    const mention = { ...event("scion_issue_mentioned", "#7"), id: "scion-comment-7-12-user-dev" };
+    const messages = [update, comment, reply, mention, event("scion_review_mentioned", "#2")];
+    expect(buildConversationRows(messages)).toEqual([{ message: update, index: 0, events: messages }]);
+  });
+
   it("groups different issues, actors and event keys without consulting their contents", () => {
     const mixed = [
       event("scion_issue_changed", "#1"),

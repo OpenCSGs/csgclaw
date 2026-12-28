@@ -111,16 +111,17 @@ type ModelProviderCheckResult struct {
 }
 
 type ModelProviderCheckInput struct {
-	Preset      string
-	Region      string
-	APIProtocol string
-	Verify      bool
-	ID          string
-	BaseURL     string
-	APIKey      string
-	Headers     map[string]string
-	Models      []string
-	ImageModels []string
+	Preset        string
+	Region        string
+	APIProtocol   string
+	Verify        bool
+	DiscoveryOnly bool
+	ID            string
+	BaseURL       string
+	APIKey        string
+	Headers       map[string]string
+	Models        []string
+	ImageModels   []string
 }
 
 type ModelProviderCheckFunc func(context.Context, ModelProviderCheckInput) ModelProviderCheckResult
@@ -450,6 +451,7 @@ func CheckModelProvider(ctx context.Context, input ModelProviderCheckInput) Mode
 			checked, checkErr := modelprovider.CheckService(ctx, modelprovider.ServiceConnection{
 				BaseURL: baseURL, APIKey: apiKey, Protocol: input.APIProtocol, Preset: input.Preset,
 				Headers: input.Headers, Models: input.Models, ImageModels: input.ImageModels, OpenCSGGateway: openCSGGateway,
+				DiscoveryOnly: input.DiscoveryOnly,
 			}, input.Verify)
 			result.ResolvedBaseURL = baseURL
 			result.Models = prioritizeOpenCSGAutoModel(id, baseURL, checked.Models)

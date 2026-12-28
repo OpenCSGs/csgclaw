@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -58,6 +59,7 @@ type testScion struct {
 	files           map[string]string
 	publications    map[string]map[string]any
 	claims          int
+	commitAttempts  int
 	commits, closed int
 	mismatch        bool
 	failRead        bool
@@ -112,6 +114,22 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 			return nil
 		}
 	case "merge_base":
+		isBranchTip := func(revision any) bool {
+			for _, tip := range s.branches {
+				if tip == revision {
+					return true
+				}
+			}
+			return false
+		}
+		if isBranchTip(args["a"]) && isBranchTip(args["b"]) {
+			base := args["a"].(string)
+			if s.mergeBase != "" {
+				base = s.mergeBase
+			}
+			reply = map[string]any{"bases": []string{base}}
+			break
+		}
 		if args["b"] != s.review.Head || len(s.review.Revisions) == 0 || args["a"] != s.review.Revisions[0].Head {
 			return errors.New("unexpected ancestry query")
 		}
@@ -138,13 +156,13 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 		reply = map[string]any{"default_branch": "trunk", "branches": branches}
 	case "branch_create":
 		b := args["name"].(string)
-		if s.branches[b] != "" || args["revision"] != s.branches["trunk"] {
+		if s.branches[b] != "" || args["revision"] != s.branches["trunk"] && args["revision"] != s.branches["work"] {
 			return errors.New("invalid branch creation")
 		}
 		s.branches[b] = args["revision"].(string)
 		reply = map[string]string{"name": b, "changeset": s.branches[b]}
 	case "review_create":
-		if args["head"] != s.branches[args["source_branch"].(string)] || args["target"] != "trunk" {
+		if args["head"] != s.branches[args["source_branch"].(string)] || s.branches[args["target"].(string)] == "" {
 			return errors.New("wrong review source or target")
 		}
 		key, _ := args["request_id"].(string)
@@ -154,7 +172,7 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 		}
 		s.reviewKey = key
 		s.reviews++
-		s.review = scionDeliveryReview{Number: s.reviews, Head: args["head"].(string), Target: args["target"].(string), State: "open"}
+		s.review = scionDeliveryReview{Number: s.reviews, Head: args["head"].(string), SourceBranch: args["source_branch"].(string), Target: args["target"].(string), State: "open"}
 		reply = s.review
 	case "review_get":
 		if s.failReviewRead {
@@ -167,6 +185,13 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 		if n != s.review.Number {
 			return errors.New("unknown review")
 		}
+		reply = s.review
+	case "review_push":
+		if args["number"] != s.review.Number || args["expected_head"] != s.review.Head || args["head"] != s.branches[s.review.SourceBranch] || args["head"] == s.review.Head {
+			return errors.New("review push did not match the expected head and source branch")
+		}
+		s.review.Head = args["head"].(string)
+		s.review.Revisions = append(s.review.Revisions, scionReviewRevision{Revision: len(s.review.Revisions) + 1, Head: s.review.Head})
 		reply = s.review
 	case "review_land":
 		if s.landDenied || args["delete_branch"] != false || args["expected_head"] != s.review.Head || n != s.review.Number {
@@ -271,6 +296,7 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 		s.claims++
 		reply = map[string]any{"claim": map[string]any{"number": n, "run_id": fmt.Sprintf("private-run-%d", s.claims), "fencing_token": s.claims}}
 	case "commit":
+		s.commitAttempts++
 		branch := args["branch"].(string)
 		parent := s.branches[branch]
 		if branch == "trunk" || parent == "" || args["base"] != branch && args["base"] != parent {
@@ -278,6 +304,9 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 		}
 		s.commits++
 		revision := fmt.Sprintf("%066x", s.commits)
+		if s.files == nil {
+			s.files = make(map[string]string)
+		}
 		for _, file := range args["files"].([]map[string]string) {
 			s.files[revision+"/"+file["path"]] = file["content"]
 		}
@@ -1161,13 +1190,20 @@ func TestScionCoordinatorPatchAndIssueMention(t *testing.T) {
 	call("POST", suffix, `{"body":"Invalid target","mention_ids":["outsider"]}`, "", 400)
 	call("POST", suffix, `{"body":"Plain issue activity"}`, "", 201)
 	afterPlain, _ := svc.Room(room.ID)
-	if len(afterPlain.Messages) != len(room.Messages)+1 {
-		t.Fatal("a plain issue comment should only appear in Scion")
+	plain := afterPlain.Messages[len(afterPlain.Messages)-1]
+	if len(afterPlain.Messages) != len(room.Messages)+2 || plain.Event == nil || plain.Event.Key != im.ScionIssueCommentEventKey ||
+		plain.Metadata[im.ScionCommentIDKey] != "1" || plain.Event.Title != "#7" || len(plain.Mentions) != 0 || plain.RoomSequence != 0 {
+		t.Fatalf("expected one passive issue comment event: %+v", plain)
 	}
 	call("POST", suffix, `{"body":"Wrong quote","reply_to_comment_id":99}`, "", 400)
 	call("POST", suffix, `{"body":"@qa please review the fixture","mention_ids":["qa","qa"],"reply_to_comment_id":1}`, "", 201)
 	stored, _ := svc.Room(room.ID)
 	notice := stored.Messages[len(stored.Messages)-1]
+	visible := stored.Messages[len(stored.Messages)-2]
+	if visible.Event == nil || visible.Event.Key != im.ScionIssueCommentEventKey || visible.Metadata[im.ScionCommentIDKey] != "2" ||
+		!im.IsAutonomousCoordinationNotice(notice) || notice.Metadata[im.ScionCommentIDKey] != "2" {
+		t.Fatalf("missing public comment or private notice: %+v %+v", visible, notice)
+	}
 	if len(repo.issues[7].Comments) != 2 || im.ScionIssueNoticeNumber(notice) != 7 || len(notice.Mentions) != 1 ||
 		notice.Kind != im.MessageKindEvent || notice.Event == nil || notice.Event.Key != im.ScionIssueMentionEventKey {
 		t.Fatalf("missing issue notice: %+v", notice)
@@ -1251,6 +1287,16 @@ func TestScionCoordinatorPatchAndIssueMention(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("automatic answer appeared %d times on issue 7", count)
+	}
+	afterAnswer, _ := svc.Room(room.ID)
+	events := 0
+	for _, event := range afterAnswer.Messages {
+		if im.IsScionCommentEvent(event) && event.Metadata[im.ScionCommentIDKey] == strconv.FormatInt(last[len(last)-1].ID, 10) {
+			events++
+		}
+	}
+	if events != 1 {
+		t.Fatalf("automatic answer appeared %d times in the room", events)
 	}
 	file, err := svc.DeliverMessage(im.DeliverMessageRequest{RoomID: room.ID, SenderID: "review", ReplySourceID: agentNotice.ID, Attachments: []im.MessageAttachmentUpload{{Name: "measurements.csv", Data: []byte("site,temp")}}})
 	if err != nil || !im.IsAgentActivityMessage(file) {

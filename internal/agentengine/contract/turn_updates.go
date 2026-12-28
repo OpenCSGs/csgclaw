@@ -36,10 +36,12 @@ var ErrSteerUnsupported = errors.New("runtime does not support mid-turn guidance
 // start a new one. SteerDone reports whether the runtime accepted that guidance.
 // A runtime may leave the updates unread if it cannot accept input mid-turn.
 type TurnInputUpdates struct {
-	Ready       <-chan struct{}
-	Latest      func(after uint64) (through uint64, text string)
-	LatestSteer func(after uint64) (through uint64, text string)
-	SteerDone   func(through uint64, err error)
+	// WorkerStalled is advisory. It never cancels work or consumes user guidance.
+	WorkerStalled <-chan struct{}
+	Ready         <-chan struct{}
+	Latest        func(after uint64) (through uint64, text string)
+	LatestSteer   func(after uint64) (through uint64, text string)
+	SteerDone     func(through uint64, err error)
 }
 
 type turnInputUpdatesKey struct{}

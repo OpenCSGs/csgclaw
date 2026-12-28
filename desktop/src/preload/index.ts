@@ -6,6 +6,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type {
   DesktopBridge,
   DesktopDriveDownload,
+  DesktopDrivePart,
   DesktopTurnNotification,
   DesktopWindowState,
   DesktopOAuthInput,
@@ -64,6 +65,7 @@ const bridge: DesktopBridge = Object.freeze({
   },
   browserCommand: (input: DesktopBrowserRequest) =>
     ipcRenderer.invoke(DesktopIPC.browserCommand, input),
+  driveDownloadPart: (request: DesktopDrivePart) => ipcRenderer.invoke(DesktopIPC.driveDownload, request),
   driveDownload: (request: DesktopDriveDownload) =>
     ipcRenderer.invoke(DesktopIPC.driveDownload, request),
   onBrowserState: (listener: (state: DesktopBrowserState) => void) => {

@@ -130,7 +130,13 @@ func (s *Service) Login(ctx context.Context, opts ...LoginOptions) (LoginRespons
 	}
 	callbackURL := sanitizeCallbackURL(opt.CallbackURL, opt.AdvertiseBaseURL)
 	if callbackURL == "" {
-		return LoginResponse{}, fmt.Errorf("auth callback url is required")
+		fixed, err := SandboxOAuthCallbackURL()
+		if err != nil {
+			return LoginResponse{}, err
+		}
+		if fixed == "" || opt.ScionState != "" {
+			return LoginResponse{}, fmt.Errorf("auth callback url is required")
+		}
 	}
 	env, err := s.loginEnvironment(opt)
 	if err != nil {

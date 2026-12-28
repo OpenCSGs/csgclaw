@@ -9,6 +9,7 @@ import {
   logDesktopInfo,
 } from "./desktopLogger";
 import { isWindowsDesktop } from "./platform";
+import { ensureWindowsRootLauncher } from "./squirrelRootLauncher";
 import { windowsAppUserModelID } from "./windowsTaskbar";
 
 app.enableSandbox();
@@ -29,6 +30,24 @@ logDesktopInfo("process-start", {
   platform: process.platform,
   version: app.getVersion(),
 });
+if (isWindowsDesktop) {
+  try {
+    ensureWindowsRootLauncher({
+      platform: process.platform,
+      windowsStore: process.windowsStore,
+      packaged: app.isPackaged,
+      executablePath: process.execPath,
+      resourcesPath: process.resourcesPath,
+      argv: process.argv,
+      onLog: (event, details) => logDesktopInfo(event, details),
+      onError: (event, error) => logDesktopError(event, error),
+    });
+  } catch (error) {
+    // Root launcher repair is best-effort; an unexpected failure must not stop
+    // the app from reaching its single-instance check and error dialog.
+    logDesktopError("windows-root-launcher-repair-failed", error);
+  }
+}
 try {
   crashReporter.start({
     productName: "CSGClaw",

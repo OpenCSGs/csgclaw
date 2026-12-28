@@ -303,7 +303,7 @@ it("puts claimed issues awaiting independent review in the review group", async 
   expect(issue.closest("section")).toHaveAttribute("data-lane", "Review");
 });
 
-it("opens the repository issue list directly in a Scion room", async () => {
+it.each(["scion", "free"] as const)("opens the repository issue list directly in a %s room", async (type) => {
   vi.mocked(scionGraph).mockResolvedValueOnce({
     truncated: false,
     nodes: [{ number: 14, title: "已有议题", state: "open", board_lane: "ready", critical: false, layer: 0 }],
@@ -312,7 +312,7 @@ it("opens the repository issue list directly in a Scion room", async () => {
   render(
     <QueryClientProvider client={new QueryClient()}>
       <ScionTasks
-        room={{ ...room, type: "scion" }}
+        room={{ ...room, type, is_direct: type === "free" }}
         tasks={[]}
         t={t}
         onRefresh={() => {}}
@@ -727,7 +727,7 @@ it.each(["autonomous", "free"])("uses native issue stages and filters in a %s wo
     state: "open",
     workspace_commit: "c1",
   };
-  vi.mocked(scionBoard).mockResolvedValueOnce([
+  const nodes = [
     issue,
     {
       ...issue,
@@ -743,7 +743,9 @@ it.each(["autonomous", "free"])("uses native issue stages and filters in a %s wo
       board_lane: "blocked",
       relations: [{ kind: "blocked_by", number: 2, state: "open" }],
     },
-  ]);
+  ];
+  if (type === "free") vi.mocked(scionGraph).mockResolvedValueOnce({ nodes, truncated: false });
+  else vi.mocked(scionBoard).mockResolvedValueOnce(nodes);
   const user = userEvent.setup();
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -961,8 +963,8 @@ it("lets a user quote a comment and explicitly mention a room Agent in the reply
   );
   await user.click(await screen.findByRole("button", { name: "#7 历史交付" }));
   const dialog = within(screen.getByRole("dialog", { name: "历史交付" }));
-  const input = await dialog.findByRole("textbox", { name: t("scionWriteComment") });
-  await user.click(dialog.getByRole("button", { name: t("scionQuoteReply", { name: "dev" }) }));
+  await user.click(await dialog.findByRole("button", { name: t("scionQuoteReply", { name: "dev" }) }));
+  const input = dialog.getByRole("textbox", { name: t("scionWriteComment") });
   expect(dialog.getByText(t("scionReplyingTo", { name: "dev" }))).toBeVisible();
   expect(input).toHaveFocus();
   await user.type(input, "@q");
@@ -975,7 +977,8 @@ it("lets a user quote a comment and explicitly mention a room Agent in the reply
   expect(dialog.getByText("@QA Please review", { selector: "p" })).toBeVisible();
   await user.click(dialog.getByRole("radio", { name: t("scionCommentWriteTab") }));
   expect(input).toHaveValue("@QA Please review");
-  await user.click(dialog.getByRole("button", { name: t("scionPostComment") }));
+  await user.click(input);
+  await user.keyboard("{Meta>}{Enter}{/Meta}");
   await waitFor(() => expect(postScionIssueComment).toHaveBeenLastCalledWith("r", 7, "@QA Please review", ["qa"], 7));
   expect(await dialog.findByText("@QA Please review")).toBeVisible();
 });

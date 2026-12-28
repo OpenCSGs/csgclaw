@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
 	"path"
 	"runtime"
 	"time"
@@ -30,15 +31,24 @@ type driveFileOperations interface {
 	driveworkspace.UploadTarget
 }
 
+func (h *Handler) driveFilesRoot(ctx context.Context, session *driveworkspace.Session, resource string, requireMount bool) (*os.Root, error) {
+	if h.workspace == nil {
+		return nil, nil
+	}
+	root, err := h.workspace.DriveFilesRoot(ctx, *session, resource, requireMount)
+	if !requireMount && errors.Is(err, driveworkspace.ErrMountUnavailable) {
+		return nil, nil
+	}
+	return root, err
+}
+
 func (h *Handler) openDriveFiles(ctx context.Context, session *driveworkspace.Session, resource string, requireMount bool) (driveFileOperations, error) {
-	if h.workspace != nil {
-		root, err := h.workspace.DriveFilesRoot(ctx, *session, resource, requireMount)
-		if err != nil && (requireMount || !errors.Is(err, driveworkspace.ErrMountUnavailable)) {
-			return nil, err
-		}
-		if root != nil && err == nil {
-			return driveworkspace.MountedFiles{Root: root, DirectoryTimes: h.driveUsage.DirectoryTimes(*session)}, nil
-		}
+	root, err := h.driveFilesRoot(ctx, session, resource, requireMount)
+	if err != nil {
+		return nil, err
+	}
+	if root != nil {
+		return driveworkspace.MountedFiles{Root: root, DirectoryTimes: h.driveUsage.DirectoryTimes(*session)}, nil
 	}
 	if requireMount {
 		return nil, driveworkspace.ErrMountUnavailable
@@ -62,7 +72,14 @@ func driveFileError(w http.ResponseWriter, err error) {
 		status = http.StatusBadRequest
 	case errors.Is(err, driveworkspace.ErrFileMissing):
 		status = http.StatusNotFound
-	case errors.Is(err, driveworkspace.ErrUploadChanged), errors.Is(err, driveworkspace.ErrUploadExpired), errors.Is(err, driveworkspace.ErrFileExists), errors.Is(err, driveworkspace.ErrUploadFolderExists), errors.Is(err, driveworkspace.ErrUploadParentFile), errors.Is(err, driveworkspace.ErrDownloadTypeChanged):
+	case errors.Is(err, driveworkspace.ErrDownloadCache):
+		status = http.StatusInsufficientStorage
+	case errors.Is(err, driveworkspace.ErrDownloadExpired):
+		status = http.StatusGone
+	case errors.Is(err, driveworkspace.ErrDownloadChanged), errors.Is(err, driveworkspace.ErrDownloadTypeChanged),
+		errors.Is(err, driveworkspace.ErrUploadChanged), errors.Is(err, driveworkspace.ErrUploadExpired),
+		errors.Is(err, driveworkspace.ErrFileExists), errors.Is(err, driveworkspace.ErrUploadFolderExists),
+		errors.Is(err, driveworkspace.ErrUploadParentFile):
 		status = http.StatusConflict
 	case errors.Is(err, driveworkspace.ErrFileTransfer):
 	default:

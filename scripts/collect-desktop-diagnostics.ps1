@@ -663,6 +663,22 @@ try {
             }
     }
 
+    foreach ($launcherLog in @(
+        @{ Source = Join-Path $env:LOCALAPPDATA "CSGClaw\launcher.log"; Name = "launcher.log" },
+        @{ Source = Join-Path $env:LOCALAPPDATA "CSGClaw\launcher.previous.log"; Name = "launcher.previous.log" },
+        @{ Source = Join-Path $installationDirectory "csgclaw-launcher.log"; Name = "csgclaw-launcher.log" },
+        @{ Source = Join-Path $installationDirectory "csgclaw-launcher.previous.log"; Name = "csgclaw-launcher.previous.log" }
+    )) {
+        if (Test-Path -LiteralPath $launcherLog.Source -PathType Leaf) {
+            # Launcher failures are the only clue when Electron never starts;
+            # keep them even when the user collects diagnostics days later.
+            Export-WorkLog -Source $launcherLog.Source `
+                -Destination (Join-Path $stagingDirectory $launcherLog.Name) `
+                -Snapshot
+            $collectedPaths.Add($launcherLog.Source)
+        }
+    }
+
     Get-ChildItem -LiteralPath $UserDataDirectory -Recurse -File -ErrorAction SilentlyContinue |
         Where-Object { $_.Extension -in @(".dmp", ".meta") -and $_.LastWriteTimeUtc -ge $windowStart.UtcDateTime } |
         ForEach-Object {

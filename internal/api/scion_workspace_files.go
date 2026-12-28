@@ -190,15 +190,35 @@ func (h *Handler) publishScionWorkspaceFiles(ctx context.Context, c scionClient,
 	lease := &held.lease
 	key := scionKey(room.ScionRepository+"/"+lease.Run, "files/"+digest, issue.Number)
 	branch := "task/" + key[:28]
+	if held.review > 0 && held.branch != "" {
+		branch = held.branch
+	}
 	if held.workspaceDigest == "" {
-		if held.path != "" || lease.commit != "" || held.branch != "" {
+		if held.path != "" || lease.commit != "" || held.branch != "" && held.review == 0 {
 			return errors.New("retry this delivery with its original inputs")
 		}
-		if refs.Default == "" || refs.tip(refs.Default) != in.Revision {
-			return errors.New("inspect the latest default branch, reconcile changes and retest before delivering workspace_files with its full revision")
+		if held.target == "" || held.targetRevision == "" || refs.tip(held.target) != held.targetRevision {
+			return fmt.Errorf("target branch %q changed since claim. Inspect its latest full revision, reconcile changes and retest before delivering workspace_files", held.target)
 		}
-	} else if held.workspaceDigest != digest || held.base != in.Revision {
-		return errors.New("retry this publication with the original workspace_files contents and base revision")
+		if held.review > 0 {
+			if held.base == "" || in.Revision != held.base {
+				return fmt.Errorf("resumed review branch %q moved. Use its full source_revision returned by claim", branch)
+			}
+			if err := verifyResumedScionBranch(refs, branch, held.target, held.base, lease.commit); err != nil {
+				return err
+			}
+		} else if in.Revision != held.targetRevision {
+			return fmt.Errorf("workspace_files base does not match target_revision %s returned by claim", held.targetRevision)
+		}
+	} else {
+		// A repeated claim reports the published tip. Keep using the original
+		// parent for the immutable workspace snapshot on this lease.
+		if lease.commit != "" && in.Revision == lease.commit && refs.tip(branch) == lease.commit {
+			in.Revision = held.base
+		}
+		if held.workspaceDigest != digest || held.base != in.Revision {
+			return errors.New("retry this publication with the original workspace_files contents and base revision")
+		}
 	}
 	if err := c.Call(ctx, "issue_claim_heartbeat", lease.args(), nil); err != nil {
 		return err
@@ -213,11 +233,18 @@ func (h *Handler) publishScionWorkspaceFiles(ctx context.Context, c scionClient,
 		lease.commit = tip
 	}
 	task := taskcore.Task{ScionBranch: branch, ScionBase: in.Revision, ScionCommit: lease.commit}
-	if err := ensureScionBranch(ctx, c, task); err != nil {
+	if held.review > 0 {
+		if err := verifyResumedScionBranch(refs, branch, held.target, held.base, lease.commit); err != nil {
+			return err
+		}
+	} else if err := ensureScionBranch(ctx, c, task); err != nil {
 		return err
 	}
 	held.workspaceDigest, held.base, held.branch = digest, in.Revision, branch
 	if lease.commit == "" {
+		if err := verifyScionCommitBase(ctx, c, held); err != nil {
+			return err
+		}
 		message := fmt.Sprintf("Deliver Scion #%d\n\nRefs #%d\n\n%s\n%s", issue.Number, issue.Number, scionPublicationTrailer(key), scionWorkspaceTrailer(digest))
 		lease.commit, err = h.commitScionWorkspace(ctx, c, room.ScionRepository, held, key, message, files)
 		if err != nil {

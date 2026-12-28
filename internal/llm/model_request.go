@@ -273,7 +273,8 @@ func (q *gatewayRetryQueue) schedule(req *http.Request, code string, attempt int
 		metadata, _ := req.Context().Value(modelRequestContextKey{}).(modelRequestContext)
 		model = metadata.model
 	}
-	key := sha256.Sum256([]byte(req.URL.Host + "\x00" + req.Header.Get("Authorization") + "\x00" + code + "\x00" + model))
+	account := gatewayAccountKey(req)
+	key := sha256.Sum256([]byte(string(account[:]) + "\x00" + code + "\x00" + model))
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	now := time.Now()

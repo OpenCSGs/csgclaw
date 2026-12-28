@@ -129,7 +129,6 @@
   margin-inline-end: auto;
 }
 .reselect {
-  margin-inline-start: 30px;
   display: grid;
   justify-items: start;
   gap: var(--space-1);
@@ -142,8 +141,9 @@
 }
 .track,
 .row > .details,
+.reselect,
 .conflict,
-.failure {
+.row > .failure {
   margin-inline-start: 30px;
 }
 .track {
@@ -208,9 +208,9 @@
 }
 
 .details {
-  flex-wrap: wrap;
-  column-gap: var(--space-1);
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-1);
   margin-top: 5px;
 }
 

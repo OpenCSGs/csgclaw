@@ -185,6 +185,23 @@ func (p *progressState) observe(ctx context.Context, event agentengine.TurnEvent
 	}
 	immediate := false
 	switch event.Kind {
+	case contract.TurnEventWorkerResume:
+		// Keep partial output in the timeline. It must not become the final
+		// reply or merge with an anonymous delta from the next native turn.
+		for _, item := range p.texts {
+			p.moveTextToProgress(item)
+		}
+		p.currentText, p.texts = nil, nil
+		clear(p.textItems)
+		p.answer, p.lastTextKind, p.lastTextID = "", "", ""
+		p.snapshot.Status = "running"
+		p.snapshot.ModelRequest = nil
+		notice := "Worker interrupted. Resuming from saved progress."
+		if strings.HasPrefix(p.turn.Locale, "zh") {
+			notice = "Worker 执行中断，正在从已保存的进度继续。"
+		}
+		p.appendText("worker-resume", "commentary", notice)
+		immediate = true
 	case agentengine.TurnEventTextDelta:
 		immediate = p.observeText(event)
 	case agentengine.TurnEventThoughtDelta:

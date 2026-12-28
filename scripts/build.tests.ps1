@@ -12,7 +12,51 @@ $helper = $ast.Find({ param($node)
         $node.Name -eq "Assert-CodexCliChecksum"
 }, $true)
 if ($null -eq $helper) { throw "Checksum helper was not found" }
+$peHelper = $ast.Find({ param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq "Get-PeMachineType"
+}, $true)
+if ($null -eq $peHelper) { throw "PE machine helper was not found" }
+$launcherMarkerHelper = $ast.Find({ param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq "Test-WindowsLauncherMarker"
+}, $true)
+if ($null -eq $launcherMarkerHelper) { throw "Windows launcher marker helper was not found" }
 Invoke-Expression $helper.Extent.Text
+Invoke-Expression $peHelper.Extent.Text
+Invoke-Expression $launcherMarkerHelper.Extent.Text
+
+$validMarker = [Text.Encoding]::ASCII.GetBytes("MZ csgclaw-windows-launcher/v1 payload")
+$newerMarker = [Text.Encoding]::ASCII.GetBytes("MZ csgclaw-windows-launcher/v12 payload")
+$invalidMarker = [Text.Encoding]::ASCII.GetBytes("MZ csgclaw-windows-launcher/vx payload")
+$barePrefix = [Text.Encoding]::ASCII.GetBytes("MZ csgclaw-windows-launcher/v payload")
+if (-not (Test-WindowsLauncherMarker -Bytes $validMarker)) { throw "Valid v1 launcher marker was rejected" }
+if (-not (Test-WindowsLauncherMarker -Bytes $newerMarker)) { throw "Valid v12 launcher marker was rejected" }
+if (Test-WindowsLauncherMarker -Bytes $invalidMarker) { throw "Non-numeric launcher marker was accepted" }
+if (Test-WindowsLauncherMarker -Bytes $barePrefix) { throw "Bare launcher marker prefix was accepted" }
+
+# Validate PE machine parsing against a minimal PE header fixture.
+$pe = New-Object byte[] 0x100
+$pe[0] = 0x4D
+$pe[1] = 0x5A
+[BitConverter]::GetBytes([int]0x80).CopyTo($pe, 0x3C)
+$pe[0x80] = 0x50
+$pe[0x81] = 0x45
+[BitConverter]::GetBytes([uint16]0x8664).CopyTo($pe, 0x84)
+if ((Get-PeMachineType -Bytes $pe -Label "pe fixture") -ne 0x8664) {
+    throw "PE machine helper did not read the x64 machine type"
+}
+$invalidPe = $pe.Clone()
+$invalidPe[0] = 0
+$rejectedPe = $false
+try {
+    Get-PeMachineType -Bytes $invalidPe -Label "invalid pe fixture"
+}
+catch {
+    if ($_.Exception.Message -notlike "invalid pe fixture*") { throw }
+    $rejectedPe = $true
+}
+if (-not $rejectedPe) { throw "Invalid PE fixture was accepted" }
 
 # Reproduce the missing command from the Windows release environment.
 function Get-FileHash { throw "Get-FileHash is unavailable in this test" }

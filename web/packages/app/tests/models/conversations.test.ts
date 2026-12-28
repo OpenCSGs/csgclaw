@@ -27,12 +27,55 @@ import {
   resolveConversationUser,
   resolveUserByLocalIdentity,
   userDisplayName,
+  withAgentDisplayNames,
 } from "@/models/conversations";
 import { AgentActivityMsgTypes, CSGCLAW_AGENT_ACTIVITY_TYPE } from "@/shared/constants/messages";
 import type { IMConversation, IMMessage } from "@/models/conversations";
 import { vi } from "vitest";
 
 const t = (key: string) => key;
+
+it("uses bound agent names for placeholder chat handles in Scion events and preserves aliases", () => {
+  const users = [
+    { id: "user-qa", name: "qa", role: "worker" },
+    { id: "user-api", name: "api", role: "worker" },
+    { id: "user-alias", name: "Reviewer", role: "worker" },
+    { id: "user-unbound", name: "unbound", role: "worker" },
+  ];
+  const agents = [
+    {
+      id: "agent-qa",
+      name: "测试工程师 2.1",
+      participants: [
+        { channel: "csgclaw", type: "agent", user_id: "user-qa", name: "测试工程师 2.1" },
+        { channel: "csgclaw", type: "agent", user_id: "user-alias", name: "QA" },
+      ],
+    },
+    {
+      id: "agent-api",
+      name: "后端工程师 1.0",
+      participants: [{ channel: "csgclaw", type: "agent", channel_user_ref: "user-api" }],
+    },
+    { id: "agent-unbound", name: "Unrelated" },
+  ];
+  const display = buildUsersById(withAgentDisplayNames(users, agents));
+  expect(userDisplayName("user-qa", display)).toBe("测试工程师 2.1");
+  expect(userDisplayName("user-alias", display)).toBe("Reviewer");
+  expect(userDisplayName("user-unbound", display)).toBe("unbound");
+  expect(display.get("user-qa")?.name).toBe("qa");
+  expect(
+    formatEventMessage(
+      {
+        content: "#55",
+        sender_id: "user-qa",
+        event: { key: "scion_review_mentioned", actor_id: "user-qa", target_ids: ["user-api"], title: "#55" },
+        metadata: { scion_comment_id: "4207" },
+      },
+      display,
+      "zh",
+    ),
+  ).toBe("测试工程师 2.1 在 Scion 评审 #55 中提及了 后端工程师 1.0");
+});
 
 function message(id: string, createdAt: string, senderID = "u-1"): IMMessage {
   return {

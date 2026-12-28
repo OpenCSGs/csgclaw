@@ -19,7 +19,7 @@ func TestScionDirectMentionCanClaimExistingUnassignedIssue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	remote := &testScion{nativeClaims: true, issues: map[int]scionIssue{
+	remote := &testScion{nativeClaims: true, branches: map[string]string{"trunk": strings.Repeat("a", 66)}, issues: map[int]scionIssue{
 		1: {Number: 1, State: "open", Lane: "ready", Title: "Write the requirements"},
 	}}
 	h.scionRooms.connect = func(context.Context, apitypes.Room) (scionClient, error) { return remote, nil }

@@ -24,6 +24,7 @@ type ServiceConnection struct {
 	Models                            []string
 	ImageModels                       []string
 	OpenCSGGateway                    bool
+	DiscoveryOnly                     bool
 }
 
 type ServiceDirectory struct {
@@ -183,10 +184,14 @@ func ZhipuResponsesGatewayStatus(baseURL string, status int, body []byte) int {
 }
 
 // CheckService falls back to documented model IDs only when discovery is unsupported.
-// A successful inference is required before documented/manual candidates become a connected service.
+// A successful inference is required before documented/manual candidates become a connected service,
+// unless DiscoveryOnly is set: then it only queries the model list and never runs inference probes.
 func CheckService(ctx context.Context, c ServiceConnection, verify bool) (ServiceDirectory, error) {
 	if c.APIKey == "" {
 		return ServiceDirectory{}, &ConnectionError{401, "invalid_api_key", "API Key is required."}
+	}
+	if c.DiscoveryOnly {
+		verify = false
 	}
 	client := &http.Client{Timeout: 20 * time.Second}
 	isArk := c.Preset == "volcengine" || c.Preset == "volcengine-coding" || c.Preset == "volcengine-agent"
@@ -296,6 +301,9 @@ func CheckService(ctx context.Context, c ServiceConnection, verify bool) (Servic
 	} else if resp.StatusCode != 404 && resp.StatusCode != 405 && resp.StatusCode != 501 {
 		return out, serviceError(resp.StatusCode, body, c.APIKey)
 	} else if hasEndpoints {
+		if c.DiscoveryOnly {
+			return manual, nil
+		}
 		if len(endpoints.Models) > 0 {
 			return manual, verifyArkConversationEndpoints(ctx, client, c, endpoints.Models)
 		}
@@ -357,6 +365,9 @@ func CheckService(ctx context.Context, c ServiceConnection, verify bool) (Servic
 		}
 		if len(out.Models) == 0 {
 			return out, &ConnectionError{400, "models_required", "This service does not list models. Add a model ID in advanced settings."}
+		}
+		if c.DiscoveryOnly {
+			return out, nil
 		}
 		verify = true
 	}

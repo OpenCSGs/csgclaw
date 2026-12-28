@@ -36,7 +36,7 @@ func (s *executor) interaction(ctx context.Context, f frame) frame {
 		out.Body, _ = json.Marshal(result{Data: data, Error: code})
 		return out
 	}
-	key := f.Run + ":" + f.Interaction
+	key := f.Session + ":" + f.Run + ":" + f.Interaction
 	digest := sha256.Sum256(f.Body)
 	if f.Type == "interaction.resolve" {
 		if previous, ok := s.answers[key]; ok {
@@ -46,10 +46,8 @@ func (s *executor) interaction(ctx context.Context, f frame) frame {
 			return reply(nil, "interaction_already_resolved")
 		}
 	}
-	s.mu.Lock()
-	current := s.active != nil && s.active.request.Run == f.Run && s.active.request.Session == f.Session
-	s.mu.Unlock()
-	if !current {
+	turn := s.active[f.Run]
+	if turn == nil || turn.request.Session != f.Session {
 		if f.Type == "interaction.list" {
 			return reply([]contract.InteractionRequest{}, "")
 		}

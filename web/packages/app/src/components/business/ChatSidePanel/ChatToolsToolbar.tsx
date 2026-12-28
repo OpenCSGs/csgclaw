@@ -5,7 +5,7 @@ import { ComputerUseDialog } from "./ComputerUseDialog";
 import { WorkspaceLinkActions } from "./WorkspaceLinkActions";
 import type { ChatFileScope } from "./types";
 import { ScionMenu } from "./ScionMenu";
-import { Activity, FolderGit2, Globe, ListTodo } from "lucide-react";
+import { Activity, FolderGit2, GitPullRequest, Globe, ListTodo } from "lucide-react";
 import { FolderIcon } from "@/components/business/FileTypeIcon";
 import { Button, Tooltip } from "@/components/ui";
 import type { TranslateFn } from "@/models/conversations";
@@ -60,8 +60,14 @@ export function ChatToolsToolbar({
     },
   };
   const taskActions = hasRoomTasks ? [tasks] : [];
+  const reviews = {
+    id: "reviews",
+    label: t("scionReviews"),
+    icon: GitPullRequest,
+    action: () => controller.openTab({ id: "reviews", kind: "reviews" }),
+  };
   const actions = scionRepository
-    ? [activity, browser, ...taskActions, files]
+    ? [activity, browser, ...taskActions, reviews, files]
     : [...taskActions, activity, files, browser];
   const activeTab = controller.state.tabs.find((tab) => tab.id === controller.state.activeID);
   return (

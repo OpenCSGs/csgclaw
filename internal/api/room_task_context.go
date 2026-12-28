@@ -125,7 +125,6 @@ func (h *Handler) roomExecutionContext(request roomtask.TurnContextRequest) (roo
 			// No shell transcripts or full implementation details in routine wakes.
 			if task.ID == taskID || task.Status == taskcore.StatusReview {
 				item["worker_tokens"], item["worker_tools"] = task.WorkerTokens, task.WorkerTools
-				item["worker_token_limit"], item["worker_tool_limit"] = task.WorkerTokenLimit, task.WorkerToolLimit
 				item["checkpoint_turn"], item["checkpoint_attempt"] = task.CheckpointTurn, task.CheckpointAttempt
 				item["result_excerpt"] = contextExcerpt(task.Result, 2000)
 				item["error_excerpt"] = contextExcerpt(task.Error, 1000)
@@ -161,7 +160,7 @@ func (h *Handler) roomExecutionContext(request roomtask.TurnContextRequest) (roo
 		snapshot["task"] = task
 		if parent, found := h.roomTaskSvc.Get(roomID, task.ParentID); found {
 			turn["request_source_message_id"] = parent.SourceMessageID
-			snapshot["parent_worker_budget"] = map[string]int64{"tools": parent.WorkerTools, "tokens": parent.WorkerTokens, "tool_limit": parent.WorkerToolLimit, "token_limit": parent.WorkerTokenLimit}
+			snapshot["parent_worker_usage"] = map[string]int64{"tools": parent.WorkerTools, "tokens": parent.WorkerTokens}
 		}
 		predecessors := []map[string]any{}
 		for _, id := range task.DependsOn {

@@ -133,7 +133,9 @@
   }
   .chat-tools-actions > button {
     width: 30px;
+    min-width: 30px;
     height: 30px;
+    min-height: 30px;
   }
 }
 .chat-file-reference {
@@ -525,10 +527,15 @@
   }
 }
 @media (max-width: 680px) {
+  .scionTrigger .scionName,
+  .scionTrigger svg {
+    display: none;
+  }
   .chat-tools-actions .scionTrigger {
     width: var(--space-8);
     min-width: var(--space-8);
     height: var(--space-8);
     min-height: var(--space-8);
+    padding: 0;
   }
 }

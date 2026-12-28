@@ -54,6 +54,9 @@ func (h *Handler) bindScionMessage(args map[string]any, roomID, thread, source s
 		return true, errors.New("message operation must stay in the current collaboration room")
 	}
 	args["room_id"], args["thread_root_id"] = roomID, dest.ThreadRootID
+	if dest.Review > 0 {
+		args["thread_root_id"] = source
+	}
 	if dest.Issue > 0 {
 		// Agent-to-Agent coordination belongs in the visible task discussion.
 		// An explicit comment or a direct answer can still use the issue.
@@ -82,15 +85,30 @@ func (h *Handler) sendScionIssueReply(ctx context.Context, actor string, args ma
 	}
 	room, body := platformText(args, "room_id"), platformText(args, "content")
 	dest, _, _ := h.im.ScionMessageDestination(room, source, "", "", platformText(args, "mention_id"), body)
-	if dest.Issue == 0 {
+	if dest.Issue == 0 && dest.Review == 0 {
 		return nil, false, nil
 	}
 	input := scionWorkInput{Operation: "comment", Number: dest.Issue, Body: body}
+	if dest.Review > 0 {
+		input.Operation, input.ReviewNumber, input.ReplyTo = "review_comment", dest.Review, dest.ReviewReplyTo
+	}
 	if dest.MentionID != "" {
 		input.MentionIDs = []string{dest.MentionID}
 	}
 	posted, err := h.scionConversation(ctx, room, actor, input, false)
 	return posted, true, err
+}
+
+func (h *Handler) postScionReviewFinal(ctx context.Context, room, actor string, dest im.ScionMessageRoute, body string) error {
+	input := scionWorkInput{Operation: "review_comment", ReviewNumber: dest.Review, ReplyTo: dest.ReviewReplyTo, Body: body}
+	if dest.MentionID != "" {
+		input.MentionIDs = []string{dest.MentionID}
+	}
+	result, err := h.scionConversation(ctx, room, actor, input, false)
+	if err == nil && result.(scionComment).NoticeFailed {
+		return fmt.Errorf("comment saved on Scion review #%d but the room event failed", dest.Review)
+	}
+	return err
 }
 
 func (h *Handler) postScionFinal(ctx context.Context, room, actor string, issue int, body, target string) error {
@@ -101,7 +119,7 @@ func (h *Handler) postScionFinal(ctx context.Context, room, actor string, issue 
 	result, err := h.scionConversation(ctx, room, actor, input, false)
 	if err == nil {
 		if posted, ok := result.(scionComment); ok && posted.NoticeFailed {
-			return fmt.Errorf("comment saved on Scion issue #%d but notification failed", issue)
+			return fmt.Errorf("comment saved on Scion issue #%d but the room event failed", issue)
 		}
 	}
 	return err
@@ -121,11 +139,14 @@ type scionWorkInput struct {
 	ReplyTo                                                                      int64  `json:"reply_to_comment_id"`
 	Operation, Path, Title, Body, Content, Stage, Progress, Revision, Acceptance string
 	Scope                                                                        string
+	Target                                                                       string   `json:"target"`
+	ConfirmTarget                                                                bool     `json:"confirm_target"`
+	ConfirmNoReview                                                              bool     `json:"confirm_no_review"`
 	FlowStage                                                                    string   `json:"flow_stage"`
 	MentionIDs                                                                   []string `json:"mention_ids"`
 	Number                                                                       int
-	ReviewNumber                                                                 int `json:"review_number"`
-	Branch                                                                       string
+	ReviewNumber                                                                 int    `json:"review_number"`
+	Branch                                                                       string `json:"branch"`
 	Parent                                                                       int
 	Blockers                                                                     []int `json:"blocked_by"`
 }
@@ -138,34 +159,39 @@ func (h *Handler) registerScionWorkspaceTools(agentID string) {
 		read        bool
 	}{
 		{"room_scion_inspect", "Inspect the current Scion workspace. Use operation=repository to confirm the bound repository, URL, default branch and revision. Supply branch to check an existing branch and get its full revision (only this repository is in scope). List issues and dependencies (operation=issues; ordinary Scion rooms always use the repository), get issue details and comments by number, or list/read a relative path at the default branch or a specific commit. For read, while has_more is true, repeat with the returned revision, next_start_line as start_line and next_start_column as start_column if present.", []string{"repository", "issues", "issue", "list", "read", "flow"}, []string{"path", "revision", "branch"}, true},
-		{"room_scion_work", "Scion conversations. Create agreed work. For a multi-issue goal, create or reuse a pathless kind=epic first. For each deliverable supply a title, optional body, kind (default task), acceptance, parent (Epic number) and blocked_by (prerequisites). In a configured flow, supply the path and your ready flow_stage. In Scion rooms without a flow, reuse existing issues. The coordinator can create with optional path and owner_id, or use assign with number and owner_id to set or replace an assignee even while blocked. Assignment leaves active claims intact. Members can directly claim ready, unclaimed work that is unassigned or assigned to them. Claiming leaves assignees unchanged. Use number to comment (body; mention_ids for issue questions), claim, progress (stage and progress), deliver (workspace_files and base revision for local text or binary files without a flow, path and content for a single text file, or branch and revision for already published code), release, or close an accepted delivery. Only the Scion coordinator can use close_reason=not_planned for a human cancellation, with number for one issue or all=true for the requested set. Without a configured flow, deliver opens and submits a review unless outcome=branch_only. Check workspace_commit and workspace_review. The original submitter can resume a tracked review for requested changes. Use open_review to retrieve it or open a missing review for a confirmed delivery. Pass review_number to review_status, merge_review, close or report. If the head advanced, verify it and pass its full revision to merge_review. For a landed review, refresh with review_status and close after acceptance without reclaiming. CSGClaw handles Scion credentials. Never run scn, git push, login, or look for tokens or Keychain entries. When handing work to another Agent, record evidence with comment, then use message_send with handoff_issue and mention_id to hand off in the original task topic. The coordinator uses report with the final body to notify the requester in main chat.", []string{"create", "assign", "comment", "claim", "resume", "progress", "deliver", "release", "close", "open_review", "review_status", "merge_review", "report"}, []string{"title", "path", "body", "content", "progress", "acceptance", "branch", "revision"}, false},
+		{"room_scion_work", "Scion conversations. Create agreed work. For a multi-issue goal, create or reuse a pathless kind=epic first. For each deliverable supply a title, optional body, kind (default task), acceptance, parent (Epic number) and blocked_by (prerequisites). In a configured flow, supply the path and your ready flow_stage. In Scion rooms without a flow, reuse existing issues. The coordinator can create with optional path and owner_id, or use assign with number and owner_id to set or replace an assignee even while blocked. Assignment leaves active claims intact. Members can directly claim ready, unclaimed work that is unassigned or assigned to them. Claiming leaves assignees unchanged. On claim, target selects and pins the review target branch and full base revision; an existing review target is reused by default. If an explicit target conflicts with an existing review, confirm_target=true confirms keeping the existing review target. Without a target, the repository default is used. Use number to comment (body; mention_ids for issue questions), claim, progress (stage and progress), deliver (workspace_files and base revision for local text or binary files without a flow; path and content for a single text file; or branch and revision for already published code), release, or close an accepted delivery. Only the Scion coordinator can use close_reason=not_planned for a human cancellation, with number for one issue or all=true for the requested set. Without a configured flow, deliver opens and submits a review unless outcome=branch_only. Check workspace_commit and workspace_review. The original submitter can resume a tracked review for requested changes. Use open_review to retrieve it or open a missing review for a confirmed delivery. Pass review_number to review_status, merge_review, close or report. If the head advanced, verify it and pass its full revision to merge_review. For a landed review, refresh with review_status and close after acceptance without reclaiming. CSGClaw handles Scion credentials. Never run scn, git push, login, or look for tokens or Keychain entries. When handing work to another Agent, record evidence with comment, then use message_send with handoff_issue and mention_id to hand off in the original task topic. The coordinator uses report with the final body to notify the requester in main chat.", []string{"create", "assign", "comment", "claim", "resume", "progress", "deliver", "release", "close", "open_review", "review_status", "merge_review", "report"}, []string{"title", "path", "body", "content", "progress", "acceptance", "branch", "revision", "target", "confirm_target"}, false},
 	} {
 		fields := taskToolFields(op.fields...)
 		fields["room_id"] = map[string]any{"type": "string"}
 		fields["number"] = map[string]any{"type": "integer", "minimum": 1}
-		fields["operation"] = map[string]any{"type": "string", "enum": op.ops}
 		if op.read {
 			addScionReadFields(fields)
 			fields["scope"] = map[string]any{"type": "string", "enum": []string{"room", "repository"}}
 		}
 		if !op.read {
-			fields["workspace_files"] = map[string]any{"type": "array", "minItems": 1, "maxItems": scionWorkspaceFileLimit, "uniqueItems": true, "items": map[string]any{"type": "string"}, "description": "Deliver local files without a flow. List exact visible repository-relative paths beneath workspace_dir or its workspace_subdir. Text and binary files (e.g. DOCX, PDF, images) can be mixed. Limit 100 MiB per file and 256 MiB total. CSGClaw uploads large files in chunks. Include the root .gitignore when needed. Exclude other hidden files, secrets and build outputs. Provide the base revision from inspect repository. CSGClaw publishes these files together on a task branch. Omit branch, content and path."}
+			op.ops = append(op.ops, "review_comment")
+			op.desc += " For a review mention, use review_comment with review_number, body and reply_to_comment_id to reply in the review. Use mention_ids only to notify other active Agents in this room."
+			fields["confirm_target"] = map[string]any{"type": "boolean", "description": "Confirm keeping an existing review target when a requested target conflicts."}
+			fields["revision"] = map[string]any{"type": "string", "description": "For workspace_files pass the full source_revision returned by claim or resume when present, otherwise target_revision. If the target moved before publication, repeat claim with the same target and its latest full revision to refresh the pin."}
+			fields["workspace_files"] = map[string]any{"type": "array", "minItems": 1, "maxItems": scionWorkspaceFileLimit, "uniqueItems": true, "items": map[string]any{"type": "string"}, "description": "Deliver local files without a flow. List exact visible repository-relative paths beneath workspace_dir or its workspace_subdir. Text and binary files (e.g. DOCX, PDF, images) can be mixed. Limit 100 MiB per file and 256 MiB total. CSGClaw uploads large files in chunks. Include the root .gitignore when needed. Exclude other hidden files, secrets and build outputs. Use source_revision from claim or resume when present, otherwise target_revision. CSGClaw publishes these files together on the selected review branch. Omit branch, content and path."}
 			fields["workspace_subdir"] = map[string]any{"type": "string", "description": "Optional relative folder under workspace_dir containing the repository root for workspace_files. Omit when working at workspace_dir."}
 			fields["close_reason"] = map[string]any{"type": "string", "enum": []string{"completed", "not_planned"}, "description": "For close only. completed (default) requires accepted work. Only the current Scion coordinator can cancel by using not_planned on an explicit human request. Use number for one issue, or all=true for the requested set. No review or handoff for cancellations."}
 			fields["all"] = map[string]any{"type": "boolean", "description": "Only with close and close_reason=not_planned. Omit number. The server derives the set from the human request, limited to the current discussion or room unless the user explicitly names the repository scope."}
 			fields["outcome"] = map[string]any{"type": "string", "enum": []string{"merged", "needs_attention", "branch_only"}, "description": "Repository deliver opens a review by default. Only set branch_only for a requested unreviewed branch. For report, merged verifies all deliveries and needs_attention requests human action."}
 			fields["comment_kind"] = map[string]any{"type": "string", "enum": []string{"delivery", "accepted", "changes_requested"}, "description": "For a repository delivery or verdict, include this and the exact revision. Record once without mentions. Omit for discussion and new questions."}
-			fields["review_number"] = map[string]any{"type": "integer", "minimum": 1}
+			fields["review_number"] = map[string]any{"type": "integer", "minimum": 1, "description": "For recovery, pass the original review number to claim after reconciling and retesting its source, or to deliver after an unconfirmed review creation."}
+			fields["confirm_no_review"] = map[string]any{"type": "boolean", "description": "For an expired, unconfirmed review creation only. After checking no review was created, use this flag on claim or deliver. If the target advanced, reconcile and retest the source first, then claim and deliver the returned source_branch and source_revision."}
 			fields["source_message_id"] = map[string]any{"type": "string", "description": "Supplied by the active turn."}
 			fields["kind"] = map[string]any{"type": "string", "enum": scionIssueKinds}
 			fields["owner_id"] = map[string]any{"type": "string", "description": "Active room Agent to assign, never a human Scion username. Required for assign, optional when creating a repository task without a flow. For human assignees use room_scion_people and native issue_update via room_scion_call. Omit for epics."}
 			fields["parent"] = map[string]any{"type": "integer", "minimum": 1}
 			fields["mention_ids"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "uniqueItems": true}
-			fields["reply_to_comment_id"] = map[string]any{"type": "integer", "minimum": 1, "description": "Quote a comment from this issue by its ID."}
+			fields["reply_to_comment_id"] = map[string]any{"type": "integer", "minimum": 1, "description": "Quote an issue comment or reply to the root comment of a review thread."}
 			fields["blocked_by"] = map[string]any{"type": "array", "items": map[string]any{"type": "integer", "minimum": 1}, "uniqueItems": true}
 			fields["stage"] = map[string]any{"type": "string", "enum": []string{"plan", "impl", "test", "review", "blocked"}}
 			fields["flow_stage"] = map[string]any{"type": "string", "description": "Collaboration flow stage id; required when the room has a flow."}
 		}
+		fields["operation"] = map[string]any{"type": "string", "enum": op.ops}
 		h.addAppPlatformTool(agentID, op.name, op.desc, fields, []string{"room_id", "operation"}, op.read, func(ctx context.Context, _ *mcp.CallToolRequest, args map[string]any) (any, error) {
 			id := platformText(args, "room_id")
 			if err := h.requirePlatformRoom(agentID, id); err != nil {
@@ -214,17 +240,27 @@ func (h *Handler) registerScionWorkspaceTools(agentID string) {
 }
 
 type conversationLease struct {
-	inputs       map[int]string
-	owner        string
-	sourceID     string
-	lease        scionLease
-	branch       string
-	review       int
-	touched      time.Time
-	stage        string
-	stageChanges int
-	base         string
-	path         string
+	// A remote claim can outlive a failed local write. Retain the validated
+	// review number until the claim metadata has been saved.
+	claimPending     bool
+	reconciledReview int
+
+	inputs         map[int]string
+	owner          string
+	sourceID       string
+	lease          scionLease
+	branch         string
+	target         string
+	targetRevision string
+	targetSource   string
+	review         int
+	submitting     bool // The verified review reached issue_claim_submit.
+	createChecked  bool // The expired create was checked against the complete review list on reclaim.
+	touched        time.Time
+	stage          string
+	stageChanges   int
+	base           string
+	path           string
 
 	workspaceDigest    string
 	workspaceChangeID  uuid.UUID
@@ -259,7 +295,7 @@ func (h *Handler) scionConversation(ctx context.Context, id, actor string, in sc
 	}
 	if in.WorkspaceFiles != nil || in.WorkspaceSubdir != "" {
 		if read || !usesRepositoryScionIssues(room) || in.Operation != "deliver" || len(in.WorkspaceFiles) == 0 || in.Path != "" || in.Content != "" || in.Branch != "" || !scionRevision.MatchString(in.Revision) {
-			return nil, errors.New("workspace_files requires deliver without a flow and the full default branch revision from room_scion_inspect repository. Omit branch, path and content")
+			return nil, errors.New("workspace_files requires deliver without a flow. Pass the full source_revision from claim or resume when present, otherwise target_revision. Omit branch, path and content")
 		}
 	}
 	if in.CloseReason != "" || in.All {
@@ -290,6 +326,9 @@ func (h *Handler) scionConversation(ctx context.Context, id, actor string, in sc
 		return nil, err
 	}
 	defer c.Close()
+	if !read && in.Operation == "review_comment" {
+		return h.commentScionReview(ctx, c, room, actor, in)
+	}
 	if read {
 		switch in.Operation {
 		case "repository":

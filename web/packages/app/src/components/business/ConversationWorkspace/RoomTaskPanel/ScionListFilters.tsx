@@ -1,6 +1,4 @@
-import { useMemo } from "react";
 import { Search, SlidersHorizontal, X } from "lucide-react";
-import type { ScionIssue } from "@/api/scionRooms";
 import {
   Button,
   Combobox,
@@ -15,34 +13,40 @@ import {
   Tooltip,
 } from "@/components/ui";
 import type { TranslateFn } from "@/models/conversations";
-import { issueFilterOptions, type IssueFilters } from "@/models/scionIssueFilters";
 import styles from "./ScionPlan.module.css";
 
-export function ScionIssueFilters({
-  nodes,
+export function ScionListFilters<Field extends string>({
+  fields,
+  title,
+  placeholder,
+  maxLength,
+  toggle,
   filters,
   onChange,
   search,
   onSearch,
   t,
 }: {
-  nodes: ScionIssue[];
-  filters: IssueFilters;
-  onChange: (filters: IssueFilters) => void;
+  fields: { field: Field; label: string; items: { value: string; label: string }[] }[];
+  title: string;
+  placeholder: string;
+  maxLength?: number;
+  toggle?: { label: string; checked: boolean; onChange: (checked: boolean) => void };
+  filters: Partial<Record<Field, string>>;
+  onChange: (filters: Partial<Record<Field, string>>) => void;
   search: string;
   onSearch: (search: string) => void;
   t: TranslateFn;
 }) {
-  const fields = useMemo(() => issueFilterOptions(nodes, t), [nodes, t]);
-  const active = fields.flatMap<{ key: keyof IssueFilters; text: string }>(({ field, label, items }) => {
+  const active = fields.flatMap<{ key: Field; text: string; remove: () => void }>(({ field, label, items }) => {
     const value = filters[field];
     if (value === undefined) return [];
     const name = items.find((item) => item.value === value)?.label ?? value;
-    return [{ key: field, text: label + " · " + name }];
+    return [{ key: field, text: label + " · " + name, remove: () => onChange({ ...filters, [field]: undefined }) }];
   });
-  if (filters.handoffs) active.push({ key: "handoffs", text: t("scionHandoffsOnly") });
+  const count = active.length + Number(!!toggle?.checked);
   const clear = (
-    <Button size="sm" variant="linkGray" disabled={!active.length} onClick={() => onChange({})}>
+    <Button size="sm" variant="linkGray" disabled={!count} onClick={() => onChange({})}>
       {t("agentActivityClearFilters")}
     </Button>
   );
@@ -54,8 +58,9 @@ export function ScionIssueFilters({
           <TextInput
             size="sm"
             value={search}
-            aria-label={t("scionIssueSearch")}
-            placeholder={t("scionIssueSearch")}
+            aria-label={placeholder}
+            placeholder={placeholder}
+            maxLength={maxLength}
             onChange={(event) => onSearch(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Escape" && search && !event.nativeEvent.isComposing) {
@@ -76,15 +81,15 @@ export function ScionIssueFilters({
         </div>
         <PopoverRoot>
           <PopoverTrigger asChild>
-            <Button size="sm" variant={active.length ? "secondaryColor" : "secondaryGray"}>
+            <Button size="sm" variant={count ? "secondaryColor" : "secondaryGray"}>
               <SlidersHorizontal size={15} aria-hidden="true" />
               {t("agentActivityFilter")}
-              {active.length > 0 && <span>{active.length}</span>}
+              {count > 0 && <span>{count}</span>}
             </Button>
           </PopoverTrigger>
-          <PopoverContent align="end" aria-label={t("scionIssueFilters")} className={styles.filterPanel}>
+          <PopoverContent align="end" aria-label={title} className={styles.filterPanel}>
             <div className={styles.filterHeading}>
-              <strong>{t("scionIssueFilters")}</strong>
+              <strong>{title}</strong>
               <PopoverClose asChild>
                 <IconButton size="sm" variant="tertiaryGray" label={t("close")} icon={<X size={16} />} />
               </PopoverClose>
@@ -117,29 +122,30 @@ export function ScionIssueFilters({
               })}
             </div>
             <div className={styles.filterFooter}>
-              <label>
-                <Switch
-                  size="sm"
-                  checked={!!filters.handoffs}
-                  onCheckedChange={(handoffs) => onChange({ ...filters, handoffs })}
-                />
-                {t("scionHandoffsOnly")}
-              </label>
+              {toggle && (
+                <label>
+                  <Switch size="sm" checked={toggle.checked} onCheckedChange={toggle.onChange} />
+                  {toggle.label}
+                </label>
+              )}
               {clear}
             </div>
           </PopoverContent>
         </PopoverRoot>
       </div>
-      {active.length > 0 && (
+      {count > 0 && (
         <div className={styles.filterSummary}>
           <div>
-            {active.map(({ key, text }) => (
+            {[
+              ...active,
+              ...(toggle?.checked ? [{ key: "toggle", text: toggle.label, remove: () => toggle.onChange(false) }] : []),
+            ].map(({ key, text, remove }) => (
               <Tooltip key={key} content={text}>
                 <Button
                   size="sm"
                   variant="secondaryColor"
                   aria-label={t("scionRemoveFilter", { filter: text })}
-                  onClick={() => onChange({ ...filters, [key]: undefined })}
+                  onClick={remove}
                 >
                   <span className={styles.chipText}>{text}</span>
                   <X size={12} aria-hidden="true" />

@@ -321,10 +321,31 @@ type CloudAgentReference struct {
 	UserID       string `json:"user_id,omitempty"`
 }
 
+// ScionPendingReview identifies an unconfirmed create or guarded push.
+// The original caller and time bound retries to Scion's idempotency window.
+type ScionPendingReview struct {
+	Branch        string `json:"branch"`
+	Head          string `json:"head"`
+	ExpectedHead  string `json:"expected_head,omitempty"`
+	WorkspaceBase string `json:"workspace_base,omitempty"`
+	Owner         string `json:"owner,omitempty"`
+	CreatedAt     int64  `json:"created_at_ms,omitempty"`
+	// Preserve both outcomes of an uncertain checkpoint write.
+	PreviousCheckpoint   string `json:"previous_checkpoint,omitempty"`
+	PreviousCheckpointAt int64  `json:"previous_checkpoint_at_ms,omitempty"`
+	CheckpointCandidate  string `json:"checkpoint_candidate,omitempty"`
+	CheckpointAgent      string `json:"checkpoint_agent,omitempty"`
+	CheckpointStage      string `json:"checkpoint_stage,omitempty"`
+}
+
 // ScionIssueLink retains references only. Never persist private claim handles.
 type ScionIssueLink struct {
-	ThreadRootID string `json:"thread_root_id,omitempty"`
-	Review       int    `json:"review,omitempty"`
+	ThreadRootID   string             `json:"thread_root_id,omitempty"`
+	Review         int                `json:"review,omitempty"`
+	TargetBranch   string             `json:"target_branch,omitempty"`
+	TargetRevision string             `json:"target_revision,omitempty"`
+	TargetSource   string             `json:"target_source,omitempty"`
+	PendingReview  ScionPendingReview `json:"pending_review,omitzero"`
 	// Receipt identifies the exact checkpoint acknowledged by Scion. A released
 	// claim and a completed claim can both return to the ready queue.
 	Receipt string `json:"receipt,omitempty"`

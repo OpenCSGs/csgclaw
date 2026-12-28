@@ -534,6 +534,369 @@ func TestModelProviderCheckPreservesConcurrentCatalogUpdates(t *testing.T) {
 	}
 }
 
+func TestModelProviderCheckPreservesConcurrentModelListUpdate(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.toml")
+	content := `[models.providers.openai]
+preset = "openai"
+base_url = "https://api.openai.example/v1"
+api_key = "test-key"
+status = "connected"
+models = ["old-model"]
+`
+	if err := os.WriteFile(configPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	handler := &Handler{}
+	handler.SetConfigPath(configPath)
+	routes := handler.Routes()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	t.Cleanup(stubModelProviderCheck(func(_ context.Context, input agent.ModelProviderCheckInput) agent.ModelProviderCheckResult {
+		if input.ID == "openai" {
+			close(started)
+			<-release
+		}
+		return agent.ModelProviderCheckResult{
+			ID:            input.ID,
+			Status:        agent.ModelProviderStatusConnected,
+			Models:        []string{"probe-model"},
+			LastCheckedAt: "2026-12-24T12:0:00Z",
+		}
+	}))
+	checked := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		rec := httptest.NewRecorder()
+		routes.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/model-providers/openai/check", strings.NewReader(`{"preserve_on_failure":true}`)))
+		checked <- rec
+	}()
+	<-started
+	putRec := httptest.NewRecorder()
+	routes.ServeHTTP(putRec, httptest.NewRequest(http.MethodPut, "/api/v1/model-providers/openai", strings.NewReader(`{"models":["manual-model"]}`)))
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("concurrent update status = %d: %s", putRec.Code, putRec.Body.String())
+	}
+	close(release)
+	checkRec := <-checked
+	if checkRec.Code != http.StatusOK {
+		t.Fatalf("check status = %d: %s", checkRec.Code, checkRec.Body.String())
+	}
+	var response modelProviderCheckResponse
+	if err := json.Unmarshal(checkRec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Provider != nil {
+		t.Fatalf("stale check returned provider after concurrent model edit: %+v", response.Provider)
+	}
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if models := cfg.Models.Providers["openai"].Models; len(models) != 1 || models[0] != "manual-model" {
+		t.Fatalf("concurrent model edit was overwritten: models = %v, want [manual-model]", models)
+	}
+}
+
+func TestModelProviderCheckPreserveOnFailureDoesNotPersist(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.toml")
+	content := `[models.providers.openai]
+preset = "openai"
+base_url = "https://api.openai.example/v1"
+api_key = "test-key"
+models = ["old-model"]
+`
+	if err := os.WriteFile(configPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	handler := &Handler{}
+	handler.SetConfigPath(configPath)
+	t.Cleanup(stubModelProviderCheck(func(_ context.Context, input agent.ModelProviderCheckInput) agent.ModelProviderCheckResult {
+		return agent.ModelProviderCheckResult{
+			ID:            input.ID,
+			Status:        agent.ModelProviderStatusFailed,
+			Message:       "upstream unavailable",
+			LastCheckedAt: "2026-12-24T12:00:00Z",
+		}
+	}))
+	rec := httptest.NewRecorder()
+	handler.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/model-providers/openai/check", strings.NewReader(`{"preserve_on_failure":true}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("check status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var response modelProviderCheckResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Status != agent.ModelProviderStatusFailed || response.Provider != nil {
+		t.Fatalf("preserved check response = %+v", response)
+	}
+	after, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != content {
+		t.Fatalf("preserve_on_failure modified config:\n%s", after)
+	}
+}
+
+func TestModelProviderCheckPreserveOnFailurePersistsSuccess(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.toml")
+	content := `[models.providers.openai]
+preset = "openai"
+base_url = "https://api.openai.example/v1"
+api_key = "test-key"
+models = ["old-model"]
+`
+	if err := os.WriteFile(configPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	handler := &Handler{}
+	handler.SetConfigPath(configPath)
+	t.Cleanup(stubModelProviderCheck(func(_ context.Context, input agent.ModelProviderCheckInput) agent.ModelProviderCheckResult {
+		return agent.ModelProviderCheckResult{
+			ID:            input.ID,
+			Status:        agent.ModelProviderStatusConnected,
+			Models:        []string{"new-model"},
+			LastCheckedAt: "2026-12-24T12:00:00Z",
+		}
+	}))
+	rec := httptest.NewRecorder()
+	handler.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/model-providers/openai/check", strings.NewReader(`{"preserve_on_failure":true}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("check status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var response modelProviderCheckResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Status != agent.ModelProviderStatusConnected || response.Provider == nil ||
+		strings.Join(response.Provider.Models, ",") != "new-model" {
+		t.Fatalf("check response = %s, want connected provider with new-model", rec.Body.String())
+	}
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if persisted := cfg.Models.Providers["openai"]; persisted.Status != agent.ModelProviderStatusConnected ||
+		strings.Join(persisted.Models, ",") != "new-model" {
+		t.Fatalf("persisted status = %s, models = %v, want connected with new-model", persisted.Status, persisted.Models)
+	}
+}
+
+func TestModelProviderCheckDiscoveryOnlyDisablesVerification(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.toml")
+	content := `[models.providers.openai]
+preset = "openai"
+base_url = "https://api.openai.example/v1"
+api_key = "test-key"
+status = "connected"
+models = ["old-model"]
+`
+	if err := os.WriteFile(configPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	handler := &Handler{}
+	handler.SetConfigPath(configPath)
+	var captured agent.ModelProviderCheckInput
+	t.Cleanup(stubModelProviderCheck(func(_ context.Context, input agent.ModelProviderCheckInput) agent.ModelProviderCheckResult {
+		captured = input
+		return agent.ModelProviderCheckResult{
+			ID:            input.ID,
+			Status:        agent.ModelProviderStatusConnected,
+			Models:        []string{"old-model"},
+			LastCheckedAt: "2026-12-24T12:00:00Z",
+		}
+	}))
+	rec := httptest.NewRecorder()
+	handler.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/model-providers/openai/check", strings.NewReader(`{"connect":true,"preserve_on_failure":true,"discovery_only":true}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("check status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if !captured.DiscoveryOnly || captured.Verify {
+		t.Fatalf("check input discovery_only=%v verify=%v, want true/false", captured.DiscoveryOnly, captured.Verify)
+	}
+}
+
+func TestModelProviderCheckFailureStillPersistsWithoutPreserveOnFailure(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.toml")
+	content := `[models.providers.openai]
+preset = "openai"
+base_url = "https://api.openai.example/v1"
+api_key = "test-key"
+status = "connected"
+models = ["old-model"]
+`
+	if err := os.WriteFile(configPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	handler := &Handler{}
+	handler.SetConfigPath(configPath)
+	t.Cleanup(stubModelProviderCheck(func(_ context.Context, input agent.ModelProviderCheckInput) agent.ModelProviderCheckResult {
+		return agent.ModelProviderCheckResult{
+			ID:            input.ID,
+			Status:        agent.ModelProviderStatusFailed,
+			Message:       "upstream unavailable",
+			LastCheckedAt: "2026-12-24T12:0:00Z",
+		}
+	}))
+	rec := httptest.NewRecorder()
+	handler.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/model-providers/openai/check", strings.NewReader(`{}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("check status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var response modelProviderCheckResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Status != agent.ModelProviderStatusFailed || response.Provider == nil ||
+		response.Provider.Status != agent.ModelProviderStatusFailed || strings.Join(response.Provider.Models, ",") != "old-model" {
+		t.Fatalf("default failure response = %+v", response)
+	}
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if persisted := cfg.Models.Providers["openai"]; persisted.Status != agent.ModelProviderStatusFailed || strings.Join(persisted.Models, ",") != "old-model" {
+		t.Fatalf("persisted status = %s, models = %v, want failed with old-model", persisted.Status, persisted.Models)
+	}
+}
+
+func TestModelProviderCheckDoesNotPersistClientCancellation(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.toml")
+	content := `[models.providers.openai]
+preset = "openai"
+base_url = "https://api.openai.example/v1"
+api_key = "test-key"
+status = "connected"
+models = ["old-model"]
+`
+	if err := os.WriteFile(configPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	handler := &Handler{}
+	handler.SetConfigPath(configPath)
+	started := make(chan struct{})
+	t.Cleanup(stubModelProviderCheck(func(ctx context.Context, input agent.ModelProviderCheckInput) agent.ModelProviderCheckResult {
+		close(started)
+		<-ctx.Done()
+		return agent.ModelProviderCheckResult{
+			ID:            input.ID,
+			Status:        agent.ModelProviderStatusFailed,
+			Message:       "context canceled",
+			LastCheckedAt: "2026-12-24T12:00:00Z",
+		}
+	}))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/model-providers/openai/check", strings.NewReader(`{}`)).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		handler.Routes().ServeHTTP(rec, req)
+		close(done)
+	}()
+	<-started
+	cancel()
+	<-done
+	after, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != content {
+		t.Fatalf("canceled check modified config:\n%s", after)
+	}
+}
+
+func TestModelProviderCheckDoesNotRunProbeWhenAlreadyCanceled(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.toml")
+	content := `[models.providers.openai]
+preset = "openai"
+base_url = "https://api.openai.example/v1"
+api_key = "test-key"
+status = "connected"
+models = ["old-model"]
+`
+	if err := os.WriteFile(configPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	handler := &Handler{}
+	handler.SetConfigPath(configPath)
+	var calls atomic.Int32
+	t.Cleanup(stubModelProviderCheck(func(_ context.Context, input agent.ModelProviderCheckInput) agent.ModelProviderCheckResult {
+		calls.Add(1)
+		return agent.ModelProviderCheckResult{
+			ID:            input.ID,
+			Status:        agent.ModelProviderStatusConnected,
+			Models:        []string{"new-model"},
+			LastCheckedAt: "2026-12-24T12:00:00Z",
+		}
+	}))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/model-providers/openai/check", strings.NewReader(`{}`)).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	handler.Routes().ServeHTTP(rec, req)
+
+	if got := calls.Load(); got != 0 {
+		t.Fatalf("canceled request ran probe %d times, want 0", got)
+	}
+	after, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != content {
+		t.Fatalf("canceled check modified config:\n%s", after)
+	}
+}
+
+func TestModelProviderCheckDoesNotPersistWhenCanceledWaitingForConfigLock(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.toml")
+	content := `[models.providers.openai]
+preset = "openai"
+base_url = "https://api.openai.example/v1"
+api_key = "test-key"
+status = "connected"
+models = ["old-model"]
+`
+	if err := os.WriteFile(configPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	handler := &Handler{}
+	handler.SetConfigPath(configPath)
+	lockHeld := make(chan struct{})
+	t.Cleanup(stubModelProviderCheck(func(_ context.Context, input agent.ModelProviderCheckInput) agent.ModelProviderCheckResult {
+		handler.configMu.Lock()
+		close(lockHeld)
+		return agent.ModelProviderCheckResult{
+			ID:            input.ID,
+			Status:        agent.ModelProviderStatusConnected,
+			Models:        []string{"new-model"},
+			LastCheckedAt: "2026-12-24T12:00:00Z",
+		}
+	}))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/model-providers/openai/check", strings.NewReader(`{}`)).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		handler.Routes().ServeHTTP(rec, req)
+		close(done)
+	}()
+	<-lockHeld
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	handler.configMu.Unlock()
+	<-done
+
+	after, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != content {
+		t.Fatalf("canceled check waiting for config lock modified config:\n%s", after)
+	}
+}
+
 func TestModelProviderCreateKeepsWindowsHubRegistryPathStable(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.toml")
 	content := `[server]

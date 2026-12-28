@@ -827,6 +827,7 @@ func NewHandlerWithAuth(svc AgentServices, engine agentengine.Interface, imSvc *
 	}
 	if imSvc != nil {
 		imSvc.SetScionIssueReplyWriter(h.postScionFinal)
+		imSvc.SetScionReviewReplyWriter(h.postScionReviewFinal)
 	}
 	h.configureAgentLifecycle()
 	return h
@@ -3412,6 +3413,8 @@ func (h *Handler) handleCreateMessage(w http.ResponseWriter, r *http.Request) {
 	serviceReq.DiagnosticStart = receivedAt
 	serviceReq = h.resolveCSGClawParticipantMessageRequest(serviceReq)
 	delete(serviceReq.Metadata, im.ScionIssueNoticeKey)
+	delete(serviceReq.Metadata, im.ScionReviewNoticeKey)
+	delete(serviceReq.Metadata, im.ScionCommentIDKey)
 	if managementSlash(serviceReq.Content) {
 		if h.im == nil {
 			writeCodedAPIError(w, http.StatusServiceUnavailable, "manager_direct_required", "This command is available only in a direct chat with Manager")

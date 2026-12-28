@@ -251,11 +251,13 @@
   min-width: 0;
   border-radius: var(--radius-md);
 }
+.projectRow > button:first-child {
+  flex: 1;
+}
 .projectRow > button:first-child,
 .projects .newProject {
   width: 100%;
   min-width: 0;
-  flex: 1;
   gap: 8px;
   min-height: 34px;
   padding: 0 8px;
@@ -292,6 +294,7 @@
   white-space: nowrap;
 }
 .projects .newProject {
+  flex: none;
   min-height: 32px;
   gap: 6px;
   border: 1px dashed var(--line);
@@ -349,10 +352,6 @@
   height: 32px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
-}
-.rowActions {
-  justify-content: flex-end;
-  gap: 2px;
 }
 .rowActions button {
   width: 26px;
@@ -415,9 +414,6 @@
 .table [role="checkbox"] {
   vertical-align: middle;
 }
-.table td:last-child {
-  padding: 0 20px 0 0;
-}
 .table td:nth-child(3),
 .table td:nth-child(4) {
   overflow: hidden;
@@ -475,7 +471,8 @@ button.fileName:hover .nameText {
   width: 158px;
 }
 .actionsColumn {
-  width: 96px;
+  /* Keep the 26px menu button clear of the floating chat launcher. */
+  width: 106px;
 }
 .notice,
 .empty {
@@ -511,7 +508,7 @@ button.fileName:hover .nameText {
     width: 42px;
   }
   .typeColumn {
-    width: 86px;
+    width: clamp(54px, 100cqi - 430px, 86px);
   }
   .sizeColumn {
     width: 66px;
@@ -519,18 +516,12 @@ button.fileName:hover .nameText {
   .timeColumn {
     width: 124px;
   }
-  .actionsColumn {
-    width: 50px;
-  }
   .actions {
     padding-inline: 12px;
   }
   .table td:first-child,
   .table th:first-child {
     padding-left: 12px;
-  }
-  .table td:last-child {
-    padding-right: 8px;
   }
 }
 @media (max-width: 1150px) {
@@ -578,16 +569,11 @@ button.fileName:hover .nameText {
   display: flex;
   align-items: center;
 }
-.projectTools,
 .searchHeading {
   display: flex;
   gap: var(--space-2);
   align-items: center;
   justify-content: space-between;
-}
-.projectTools .newProject {
-  flex: 1;
-  min-width: 0;
 }
 .sortMenu {
   min-width: max-content;

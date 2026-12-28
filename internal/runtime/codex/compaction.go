@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-var errCompactionIdentityChanged = errors.New("saved conversation identity changed")
+var errThreadIdentityChanged = errors.New("saved conversation identity changed")
 
 func (a *ConversationAdapter) Compact(ctx context.Context, req contract.CompactRequest) (contract.CompactResult, error) {
 	backend, ok := a.runtime.(interface {
@@ -71,12 +71,12 @@ func (r *Runtime) CompactConversation(ctx context.Context, runtimeID string, req
 		return contract.CompactResult{Status: "unavailable", Reason: modelcap.CompactionBindingMissing}, nil
 	}
 	thread := req.Usage.SessionID
-	if err := manager.resumeCompactionThread(ctx, live, key, thread); err != nil {
+	if err := manager.resumeBoundThread(ctx, live, key, thread); err != nil {
 		if ctx.Err() != nil {
 			return contract.CompactResult{}, ctx.Err()
 		}
 		reason := modelcap.CompactionRestoreFailed
-		if errors.Is(err, errCompactionIdentityChanged) {
+		if errors.Is(err, errThreadIdentityChanged) {
 			reason = modelcap.CompactionIdentityChanged
 		}
 		return contract.CompactResult{Status: "unavailable", Reason: reason}, nil
@@ -148,9 +148,9 @@ func (r *Runtime) CompactConversation(ctx context.Context, runtimeID string, req
 	return contract.CompactResult{Status: "completed", Usage: modelcap.CloneUsage(&usage)}, nil
 }
 
-// Manual compaction may resume a saved thread, but must never create a
+// Manual compaction and strict continuation must never create a
 // replacement or rewrite the binding when history is unavailable.
-func (m *appServerManager) resumeCompactionThread(ctx context.Context, live *liveSession, key, thread string) error {
+func (m *appServerManager) resumeBoundThread(ctx context.Context, live *liveSession, key, thread string) error {
 	release, err := live.lockThreadPreparation(ctx, key)
 	if err != nil {
 		return err
@@ -162,7 +162,7 @@ func (m *appServerManager) resumeCompactionThread(ctx context.Context, live *liv
 	live.mu.Unlock()
 	live.conversationPersistMu.Unlock()
 	if current != thread {
-		return fmt.Errorf("%w: binding changed", errCompactionIdentityChanged)
+		return fmt.Errorf("%w: binding changed", errThreadIdentityChanged)
 	}
 	if loaded {
 		return nil
@@ -172,14 +172,14 @@ func (m *appServerManager) resumeCompactionThread(ctx context.Context, live *liv
 		return err
 	}
 	if resumed != thread {
-		return fmt.Errorf("%w: resume returned a different conversation", errCompactionIdentityChanged)
+		return fmt.Errorf("%w: resume returned a different conversation", errThreadIdentityChanged)
 	}
 	live.conversationPersistMu.Lock()
 	defer live.conversationPersistMu.Unlock()
 	live.mu.Lock()
 	defer live.mu.Unlock()
 	if live.conversationSessions[key] != thread {
-		return fmt.Errorf("%w: binding changed", errCompactionIdentityChanged)
+		return fmt.Errorf("%w: binding changed", errThreadIdentityChanged)
 	}
 	if live.loadedConversations == nil {
 		live.loadedConversations = make(map[string]bool)

@@ -3,8 +3,10 @@ import { ArrowDownUp, Check, Pause, Play, X } from "lucide-react";
 import { FileTypeIcon } from "@/components/business/FileTypeIcon";
 import { Button, IconButton, SegmentedControl, PopoverRoot, PopoverTrigger, PopoverContent } from "@/components/ui";
 import type { TranslateFn } from "@/models/conversations";
+import { apiErrorCode } from "@/api/client";
 import { localizeAPIError } from "@/shared/i18n";
 import { formatFileSize } from "@/shared/lib/fileSize";
+import { getDesktopBridge } from "@/shared/platform/desktopBridge";
 import { uploadConflict, type DriveTransfer, type useDriveTransferQueue } from "./useDriveTransfers";
 import styles from "./DriveTransferPanel.module.css";
 
@@ -15,7 +17,7 @@ type Props = {
 
 const statusLabels = {
   paused: "driveTransferPaused",
-  offline: "driveUploadReconnecting",
+  offline: "driveTransferReconnecting",
   queued: "driveTransferQueued",
   completed: "driveTransferCompleted",
   canceled: "driveTransferCanceled",
@@ -27,8 +29,9 @@ function transferStatus(row: DriveTransfer, t: TranslateFn) {
   if (row.status === "skipped" && row.is_dir) {
     return t("driveTransferSkippedCount", { count: row.skipped ?? 0 });
   }
-  if (row.saving) return t("driveSavingUpload");
+  if (row.saving) return t("driveTransferSaving");
   if (row.status !== "running") return t(statusLabels[row.status]);
+  if (row.preparing) return t("driveTransferPacking");
   if (row.total === undefined) return t(row.is_dir && !row.loaded ? "driveTransferPacking" : "driveDownloading");
   if (row.loaded === row.total) return t("driveTransferProcessing");
   return t(row.direction === "upload" ? "driveUploading" : "driveDownloading");
@@ -39,7 +42,10 @@ function isActive({ status }: DriveTransfer) {
 }
 
 function canPause(row: DriveTransfer) {
-  return row.direction === "upload" && !row.saving && (isActive(row) || row.status === "offline");
+  return (row.direction === "upload" || row.resumable) && !row.saving && (isActive(row) || row.status === "offline");
+}
+function needsRestart(row: DriveTransfer) {
+  return ["drive_download_changed", "drive_download_partial_invalid"].includes(apiErrorCode(row.failure?.error));
 }
 
 function processed(row: DriveTransfer) {
@@ -54,16 +60,40 @@ function canceledCount(row: DriveTransfer) {
 function TransferRow({ row, transfers, t }: Props & { row: DriveTransfer }) {
   const { id, name, direction, status, failure, loaded, total } = row;
   const complete = status === "completed";
-  const percent = complete || status === "skipped" ? 100 : total ? Math.min(99, Math.floor((loaded / total) * 100)) : 0;
-  const unknown = status === "running" && total === undefined;
-  const picker = useRef<HTMLInputElement>(null);
+  const ratio = total ? (loaded / total) * 100 : 0;
+  const live = direction === "download" && row.resumable;
+  const percent =
+    complete || status === "skipped"
+      ? 100
+      : live
+        ? Math.min(99.9, Math.round(ratio * 10) / 10)
+        : Math.min(99, Math.floor(ratio));
+  const progressLabel = live && ratio > 0 && ratio < 0.1 && !complete ? "<0.1%" : percent + "%";
+  const progress = live && !complete ? Math.min(99.9, ratio) : percent;
+  const awaitingData = live && !row.preparing && loaded === 0 && !!total;
+  const unknown = status === "running" && (total === undefined || awaitingData);
   const paused = status === "paused";
-  const toggle = t(paused ? "driveResumeUpload" : "drivePauseUpload", { name });
+  const picker = useRef<HTMLInputElement>(null);
+  const toggle =
+    direction === "upload"
+      ? t(paused ? "driveResumeUpload" : "drivePauseUpload", { name })
+      : t(paused ? "driveResumeDownload" : "drivePauseDownload", { name });
   const action = t(isActive(row) || paused || status === "offline" ? "driveTransferCancel" : "driveTransferRemove", {
     name,
   });
   const conflict = direction === "upload" && uploadConflict(failure?.error);
   const [bulk, setBulk] = useState(false);
+  const [revealFailed, setRevealFailed] = useState(false);
+  async function revealDownload() {
+    const driveDownload = getDesktopBridge()?.driveDownload;
+    if (!row.downloadId || !driveDownload) return;
+    try {
+      await driveDownload({ action: "reveal", id: row.downloadId });
+      setRevealFailed(false);
+    } catch {
+      setRevealFailed(true);
+    }
+  }
   const group = conflict
     ? transfers.rows.filter((r) => r.batch === row.batch && uploadConflict(r.failure?.error) === conflict)
     : [];
@@ -87,21 +117,21 @@ function TransferRow({ row, transfers, t }: Props & { row: DriveTransfer }) {
     <li className={styles.row} data-status={conflict ? "conflict" : status}>
       <div className={styles.summary}>
         <span className={styles.fileIcon}>
-          <FileTypeIcon name={name} isFolder={row.is_dir} />
+          <FileTypeIcon name={name} isFolder={row.is_dir && !row.downloadId} />
         </span>
         <span className={styles.name} title={name}>
           {name}
         </span>
         <span className={styles.status}>
           {complete && <Check size={15} aria-hidden="true" />}
-          {(status === "running" || paused || status === "offline") && !unknown ? percent + "%" : statusText}
+          {(status === "running" || paused || status === "offline") && !unknown ? progressLabel : statusText}
         </span>
         {(canPause(row) || (paused && !row.needsSource)) && (
           <button
             type="button"
             className={styles.dismiss}
-            aria-label={toggle}
             title={toggle}
+            aria-label={toggle}
             onClick={() => (paused ? transfers.resume(id) : transfers.pause(id))}
           >
             {paused ? <Play size={15} aria-hidden="true" /> : <Pause size={15} aria-hidden="true" />}
@@ -122,16 +152,22 @@ function TransferRow({ row, transfers, t }: Props & { row: DriveTransfer }) {
         className={styles.track}
         role="progressbar"
         aria-label={name}
-        aria-valuenow={unknown ? undefined : percent}
-        aria-valuetext={unknown ? statusText : percent + "% " + statusText}
+        aria-valuenow={unknown ? undefined : progress}
+        aria-valuetext={unknown ? statusText : progressLabel + " " + statusText}
       >
-        <div className={styles.fill} style={{ width: unknown ? undefined : percent + "%" }} />
+        <div className={styles.fill} style={{ width: unknown ? undefined : progress + "%" }} />
       </div>
       {!conflict && (
         <div className={styles.details}>
           <span>
-            {formatFileSize(loaded, "binary")}
-            {!complete && status !== "skipped" && total !== undefined && " / " + formatFileSize(total, "binary")}
+            {unknown && awaitingData ? (
+              formatFileSize(total, "binary")
+            ) : (
+              <>
+                {formatFileSize(loaded, "binary")}
+                {!complete && status !== "skipped" && total !== undefined && " / " + formatFileSize(total, "binary")}
+              </>
+            )}
           </span>
           {row.is_dir && direction === "upload" && (
             <span>
@@ -145,6 +181,16 @@ function TransferRow({ row, transfers, t }: Props & { row: DriveTransfer }) {
             <span>{t("driveUXCanceled", { count: canceledCount(row) })}</span>
           )}
           {(status === "running" || status === "offline") && !unknown && <span>{statusText}</span>}
+          {complete && direction === "download" && row.downloadId && (
+            <Button size="sm" variant="linkColor" onClick={revealDownload}>
+              {t(navigator.platform.startsWith("Mac") ? "driveShowInFinder" : "driveRevealFile")}
+            </Button>
+          )}
+        </div>
+      )}
+      {revealFailed && (
+        <div role="alert" className={styles.failure}>
+          {t("driveRevealDownloadFailed")}
         </div>
       )}
       {paused && row.needsSource && (
@@ -222,7 +268,7 @@ function TransferRow({ row, transfers, t }: Props & { row: DriveTransfer }) {
           {failure.retryable && (
             <div>
               <Button size="sm" variant="linkColor" onClick={() => transfers.retry(id)}>
-                {t("driveRetry")}
+                {t(needsRestart(row) ? "driveRestartDownload" : "driveRetry")}
               </Button>
             </div>
           )}
@@ -246,14 +292,17 @@ export function DriveTransferPanel(props: Props) {
   const duplicate = transfers.duplicates[0];
   const uploads = direction === "upload";
   const errors = visible.filter((r) => r.failure?.retryable && !uploadConflict(r.failure.error));
-  const active = visible.some(isActive);
+  const pausable = visible.filter(canPause);
+  const resumable = visible.filter((row) => row.status === "paused" && !row.needsSource);
+  const active = visible.some((row) => isActive(row) || row.status === "paused" || row.status === "offline");
   const indicator =
     duplicate || rows.some((row) => row.status === "failed") ? "attention" : rows.some(isActive) ? "busy" : undefined;
   const title = t("driveTransfers");
   const clearable = visible.some((row) => ["completed", "skipped", "canceled"].includes(row.status));
-  const pausable = visible.filter(canPause);
-  const resumable = visible.filter((row) => row.status === "paused" && !row.needsSource);
   const showSummary = uploads && visible.length > 1;
+  const showBulk = uploads
+    ? showSummary && pausable.length + resumable.length > 0
+    : pausable.length + resumable.length > 1;
   const processedCount = visible.reduce((total, row) => total + processed(row), 0);
   const itemCount = visible.reduce((total, row) => total + (row.fileCount ?? 1), 0);
   const skipped = visible.reduce((total, row) => total + (row.skipped ?? 0), 0);
@@ -342,7 +391,7 @@ export function DriveTransferPanel(props: Props) {
             </ul>
           </div>
           <div className={styles.footer}>
-            {showSummary && (pausable.length > 0 || resumable.length > 0) && (
+            {showBulk && (
               <Button
                 size="sm"
                 variant="linkColor"
@@ -356,7 +405,7 @@ export function DriveTransferPanel(props: Props) {
                 {t(pausable.length ? "drivePauseAll" : "driveResumeAll")}
               </Button>
             )}
-            {errors.length > 0 && (
+            {errors.length > 0 && !errors.some(needsRestart) && (
               <Button size="sm" variant="linkColor" onClick={() => errors.forEach((row) => transfers.retry(row.id))}>
                 {t("driveUXRetryAll", { count: errors.length })}
               </Button>
@@ -364,12 +413,14 @@ export function DriveTransferPanel(props: Props) {
             {!uploads && active && (
               <Button
                 variant="linkDanger"
+                aria-label={t("driveCancelAllDownloads")}
+                disabled={visible.some((row) => row.saving)}
                 size="sm"
                 onClick={() => {
                   if (window.confirm(t("driveUXCancelCheck"))) transfers.clearDownloads();
                 }}
               >
-                {t("driveCancelAllDownloads")}
+                {t("driveCancelAllShort")}
               </Button>
             )}
             {!uploads && !active && visible.length > 0 ? (

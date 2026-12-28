@@ -88,9 +88,18 @@ export type DesktopTurnNotification = {
 
 export type DesktopWindowState = { focused: boolean; fullscreen: boolean };
 
+export type DesktopDrivePart =
+  | { action: "write"; id: string; offset: number; bytes: ArrayBuffer }
+  | { action: "publish"; id: string; filename: string; size: number; hashes: string[]; lengths?: number[] }
+  | { action: "discard"; id: string };
+
 export type DesktopDriveDownload =
   | { action: "save"; url: string; filename: string }
-  | { action: "cancel"; url: string };
+  | { action: "cancel"; url: string }
+  | { action: "reveal"; id: string }
+  | { action: "forget"; id: string };
+
+export type DesktopSavedDownload = { id: string; filename: string };
 
 export type DesktopBridge = {
   rememberDriveUpload?(file: File): Promise<string>;
@@ -103,7 +112,8 @@ export type DesktopBridge = {
     input: DesktopBrowserRequest,
   ): Promise<DesktopBrowserState | null>;
   onBrowserState(listener: (state: DesktopBrowserState) => void): () => void;
-  driveDownload(request: DesktopDriveDownload): Promise<void>;
+  driveDownloadPart(request: DesktopDrivePart): Promise<DesktopSavedDownload | "invalid" | void>;
+  driveDownload(request: DesktopDriveDownload): Promise<DesktopSavedDownload | void>;
   getRuntimeInfo(): Promise<DesktopRuntimeInfo>;
   openOAuth(input: DesktopOAuthInput): Promise<{ opened: boolean }>;
   restoreFocusAfterDialog(): Promise<void>;

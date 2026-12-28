@@ -10,7 +10,18 @@ import {
 import { uploadPartSize } from "@/api/driveUploads";
 import { getDesktopBridge } from "@/shared/platform/desktopBridge";
 
-import { relativeFile, type UploadItem } from "./folderSelection";
+import {
+  createDownload,
+  disposeDownload,
+  downloadProgress,
+  pauseDownload,
+  persistDownload,
+  receiveDownload,
+  restoreDownloads,
+  retryDownloadCleanup,
+  type DownloadCheckpoint,
+} from "./downloadRecovery";
+import type { UploadItem } from "./folderSelection";
 import {
   confirmedBytes,
   discardUpload,
@@ -36,7 +47,7 @@ export function uploadConflict(error: unknown) {
   if (code === "drive_upload_folder_exists") return "folder";
 }
 
-type Download = { direction: "download" };
+type Download = { direction: "download"; checkpoint?: DownloadCheckpoint };
 type Task = DriveSelectionEntry & { directory: string } & (Upload | Download);
 type Source = { driveID: string; refreshAfterWrite: () => void };
 type QueuedTask = Task & Source;
@@ -46,12 +57,15 @@ export type DriveTransfer = DriveSelectionEntry & {
   id: number;
   direction: Direction;
   directory: string;
-  status: "queued" | "paused" | "offline" | "running" | "completed" | "canceled" | "skipped" | "failed";
+  status: "queued" | "running" | "paused" | "offline" | "completed" | "canceled" | "skipped" | "failed";
   loaded: number;
-  saving?: boolean;
   needsSource?: boolean;
   sourceChanged?: boolean;
   total?: number;
+  downloadId?: string;
+  resumable?: boolean;
+  saving?: boolean;
+  preparing?: boolean;
   batch?: number;
   skipped?: number;
   conflicts?: string[];
@@ -91,15 +105,25 @@ export function uploadTasks(directory: string, files: UploadItem[]) {
   return tasks;
 }
 
-function isOfflineError(error: unknown) {
+// A copy changes only the destination. Keep the original selection intact
+// so desktop receipts and browser reselection still match after restart.
+function uploadDestination(root: string, file: UploadEntry) {
+  const slash = file.webkitRelativePath?.indexOf("/") ?? -1;
+  return slash < 0 ? root : root + file.webkitRelativePath.slice(slash);
+}
+
+function reconnectProgress(task: Task, error: unknown) {
   const status = error && typeof error === "object" && "status" in error ? error.status : undefined;
-  return (
-    error instanceof TypeError ||
-    status === 0 ||
-    status === 408 ||
-    status === 429 ||
-    (typeof status === "number" && status >= 500)
-  );
+  const transient = error instanceof TypeError || status === 0 || status === 408 || status === 429;
+  if (task.direction === "upload") {
+    if (transient || (typeof status === "number" && status >= 500))
+      return { loaded: confirmedBytes(task), saving: false };
+  } else if (
+    task.checkpoint &&
+    (transient || [500, 502, 503, 504].includes(Number(status)) || apiErrorCode(error) === "drive_download_expired")
+  ) {
+    return downloadProgress(task.checkpoint);
+  }
 }
 
 function prepareResume(task: Upload) {
@@ -140,7 +164,7 @@ function createUploadQueue(send: typeof uploadDriveFile) {
         const file = files[next++];
         const state = task.pending.get(file);
         if (!state) continue;
-        const relative = file.webkitRelativePath || file.name;
+        const relative = uploadDestination(task.name, file);
         const path = task.directory ? task.directory + "/" + relative : relative;
         let sent = 0;
         try {
@@ -199,20 +223,28 @@ async function saveDownload(blob: Blob, filename: string, signal: AbortSignal) {
     const cancel = () => void driveDownload({ action: "cancel", url }).catch(() => {});
     signal.addEventListener("abort", cancel, { once: true });
     try {
-      await driveDownload({ action: "save", url, filename });
+      return await driveDownload({ action: "save", url, filename });
     } catch {
       throw { code: "drive_download_save_failed" };
     } finally {
       signal.removeEventListener("abort", cancel);
       URL.revokeObjectURL(url);
     }
-    return;
   }
   const link = document.createElement("a");
   link.href = url;
   link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function forgetDownloads(saved: Set<string>, ids: Iterable<string> = saved) {
+  for (const id of ids) {
+    saved.delete(id);
+    void getDesktopBridge()
+      ?.driveDownload?.({ action: "forget", id })
+      .catch(() => {});
+  }
 }
 
 type DriveView = {
@@ -228,7 +260,8 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
   const view = useRef<(DriveView & Source) | null>(null);
   const nextID = useRef(0);
   const activeAccount = useRef<{ key: string; signal: AbortSignal } | null>(null);
-  const tasks = useRef(new Map<number, { task: QueuedTask; controller?: AbortController; paused?: boolean }>());
+  const tasks = useRef(new Map<number, { task: QueuedTask; controller?: AbortController }>());
+  const saved = useRef(new Set<string>());
   const queues = useRef({ upload: createUploadQueue(send), download: Promise.resolve() });
 
   const continueInterrupted = useEffectEvent((ids: number[]) => ids.forEach((id) => resume(id)));
@@ -238,13 +271,36 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
     const selection = new AbortController();
     activeAccount.current = { key: accountKey, signal: selection.signal };
     const pending = tasks.current;
-    const clean = () => retryReleases(accountKey);
-    clean();
-    window.addEventListener("online", clean, { signal: selection.signal });
-    const recover: number[] = [];
-    const recovered = restoredUploads(accountKey).map((task): DriveTransfer => {
+    const downloads = saved.current;
+    const cleanup = () => {
+      retryDownloadCleanup(accountKey);
+      retryReleases(accountKey);
+    };
+    cleanup();
+    window.addEventListener("online", cleanup, { signal: selection.signal });
+    const interrupted: number[] = [];
+    const downloadRows = restoreDownloads(accountKey).map((checkpoint): DriveTransfer => {
       const id = ++nextID.current;
-      if (!task.paused && !needsSelection(task) && getDesktopBridge()?.readDriveUpload) recover.push(id);
+      const { directory, name, is_dir, driveID } = checkpoint;
+      pending.set(id, {
+        task: { direction: "download", directory, name, is_dir, driveID, checkpoint, refreshAfterWrite: () => {} },
+      });
+      if (!checkpoint.paused) interrupted.push(id);
+      return {
+        id,
+        directory,
+        name,
+        is_dir,
+        direction: "download",
+        status: "paused",
+        resumable: true,
+        ...downloadProgress(checkpoint),
+      };
+    });
+    const uploadRows = restoredUploads(accountKey).map((task): DriveTransfer => {
+      const id = ++nextID.current;
+      const needsSource = needsSelection(task);
+      if (!task.paused && !needsSource && getDesktopBridge()?.readDriveUpload) interrupted.push(id);
       pending.set(id, {
         task: {
           ...task,
@@ -252,7 +308,6 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
             if (view.current?.driveID === task.driveID) view.current.refreshAfterWrite();
           },
         },
-        paused: true,
       });
       return {
         id,
@@ -261,7 +316,7 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
         is_dir: task.is_dir,
         direction: "upload",
         status: "paused",
-        needsSource: needsSelection(task),
+        needsSource,
         loaded: confirmedBytes(task),
         total: task.total,
         skipped: task.skipped,
@@ -270,13 +325,17 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
         includesFolders: task.files.some((file) => "directory" in file),
       };
     });
-    if (recovered.length) setRows(recovered);
-    if (recover.length) continueInterrupted(recover);
+    if (uploadRows.length || downloadRows.length) {
+      setRows([...uploadRows, ...downloadRows]);
+      setPanel({ direction: uploadRows.length ? "upload" : "download", open: false });
+      continueInterrupted(interrupted);
+    }
     return () => {
       activeAccount.current = null;
       selection.abort();
       for (const { controller } of pending.values()) controller?.abort();
       pending.clear();
+      forgetDownloads(downloads);
       queues.current = { upload: createUploadQueue(send), download: Promise.resolve() };
       setRows([]);
       setDuplicates([]);
@@ -300,7 +359,7 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
     setRows((previous) => previous.map((row) => (row.id === id ? { ...row, ...changes } : row)));
   }
 
-  function schedule(id: number, task: QueuedTask, attempts = 0) {
+  function schedule(id: number, task: QueuedTask, attempt = 0) {
     const controller = new AbortController();
     const { signal } = controller;
     const { direction, directory, name, driveID } = task;
@@ -316,56 +375,87 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
           const progress = (loaded: number, total?: number) => {
             if (!signal.aborted) update(id, { loaded, total });
           };
-          const { blob, filename } = await downloadDriveEntries(
-            driveID,
-            directory,
-            [{ name, is_dir: task.is_dir }],
-            signal,
-            progress,
-          );
-          if (signal.aborted) return;
-          update(id, { loaded: blob.size, total: blob.size });
-          await saveDownload(blob, filename, signal);
+          let result;
+          if (task.checkpoint) {
+            const state = task.checkpoint;
+            result = await receiveDownload(state, signal, () => {
+              if (!signal.aborted) update(id, downloadProgress(state));
+            });
+          } else {
+            const { blob, filename } = await downloadDriveEntries(
+              driveID,
+              directory,
+              [{ name, is_dir: task.is_dir }],
+              signal,
+              progress,
+            );
+            if (signal.aborted) return;
+            update(id, { loaded: blob.size, total: blob.size });
+            result = await saveDownload(blob, filename, signal);
+          }
+          if (result) {
+            if (signal.aborted) return forgetDownloads(saved.current, [result.id]);
+            saved.current.add(result.id);
+            update(id, { name: result.filename, downloadId: result.id });
+          }
           if (signal.aborted) return;
         }
         tasks.current.delete(id);
         update(id, {
+          saving: false,
           status: task.direction === "upload" && task.skipped ? "skipped" : "completed",
         });
       } catch (error) {
-        if (signal.aborted) return;
         const code = apiErrorCode(error);
-        if (task.direction === "upload") {
-          if (code === "drive_upload_changed") {
-            pause(id, true);
+        if (signal.aborted) {
+          // A pause may have started a final write. Report a failed save only
+          // while this same paused task still owns the row.
+          const item = tasks.current.get(id);
+          if (
+            signal.reason !== pauseDownload ||
+            item?.task !== task ||
+            item.controller ||
+            (code !== "drive_download_save_failed" && code !== "drive_download_partial_invalid")
+          )
             return;
-          }
-          if (isOfflineError(error) && (attempts < 4 || !navigator.onLine)) {
-            update(id, { status: "offline", saving: false, loaded: confirmedBytes(task) });
-            const reconnect = () => {
-              clearTimeout(timer);
-              window.removeEventListener("online", reconnect);
-              if (signal.aborted) return;
-              if (!navigator.onLine) {
-                window.addEventListener("online", reconnect, { signal });
-                return;
-              }
-              update(id, { status: "queued" });
-              prepareResume(task);
-              schedule(id, task, attempts + 1);
-            };
-            const timer = setTimeout(reconnect, Math.min(30000, 1500 * 2 ** attempts));
-            window.addEventListener("online", reconnect, { signal });
-            signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
-            return;
-          }
         }
-        if (task.direction === "upload") {
-          task.paused = true;
-          persistUpload(task);
+        if (task.direction === "upload" && code === "drive_upload_changed") {
+          pause(id, true);
+          return;
+        }
+        const progress = reconnectProgress(task, error);
+        if (!signal.aborted && progress && (attempt < 4 || !navigator.onLine)) {
+          update(id, { status: "offline", ...progress });
+          const reconnect = () => {
+            clearTimeout(timer);
+            window.removeEventListener("online", reconnect);
+            if (signal.aborted) return;
+            if (!navigator.onLine) {
+              window.addEventListener("online", reconnect, { signal });
+              return;
+            }
+            if (task.direction === "upload") prepareResume(task);
+            update(id, { status: "queued" });
+            schedule(id, task, attempt + 1);
+          };
+          const timer = setTimeout(reconnect, Math.min(30000, 1500 * 2 ** attempt));
+          window.addEventListener("online", reconnect, { signal });
+          signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
+          return;
         }
         const stale =
           direction === "download" && (code === "drive_download_type_changed" || code === "drive_file_missing");
+        if (task.direction === "upload") {
+          task.paused = true;
+          persistUpload(task);
+        } else if (task.checkpoint) {
+          const checkpoint = task.checkpoint;
+          if (stale) disposeDownload(checkpoint);
+          else {
+            checkpoint.paused = true;
+            persistDownload(checkpoint);
+          }
+        }
         if (stale) {
           tasks.current.delete(id);
           view.current?.onStaleEntry(directory, name);
@@ -375,17 +465,18 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
         const file = task.direction === "upload" ? task.failures[0]?.file : undefined;
         update(id, {
           status: "failed",
+          ...(task.direction === "download" && task.checkpoint ? downloadProgress(task.checkpoint) : {}),
           saving: false,
           conflicts:
             task.direction === "upload"
               ? task.failures
                   .filter((f) => uploadConflict(f.error) === uploadConflict(error) && uploadConflict(error))
-                  .map((f) => f.file.webkitRelativePath || f.file.name)
+                  .map((f) => uploadDestination(name, f.file))
               : undefined,
           failure: {
             error,
             retryable: !stale,
-            path: file?.webkitRelativePath || file?.name,
+            path: file && uploadDestination(name, file),
             uploaded: task.direction === "upload" ? task.uploaded : undefined,
           },
         });
@@ -413,7 +504,7 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
         task.driveID === source.driveID &&
         task.direction === direction &&
         task.directory === directory &&
-        (controller || direction === "upload")
+        (controller || direction === "upload" || (task.direction === "download" && task.checkpoint?.paused))
       )
         pending.add(task.name);
     }
@@ -432,10 +523,12 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
         const id = ++nextID.current;
         const queued = { ...task, ...source };
         if (queued.direction === "upload") rememberUpload(queued, accountKey);
+        else queued.checkpoint = createDownload(accountKey, queued);
         schedule(id, queued);
         return {
           id,
           batch: batchID,
+          resumable: queued.direction === "download" && !!queued.checkpoint,
           direction: task.direction,
           directory: task.directory,
           name: task.name,
@@ -459,43 +552,41 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
     if (!group) return;
     setDuplicates((old) => old.slice(1));
     if (!copy) return;
-    const files = group.tasks.flatMap((task) =>
-      task.direction === "upload"
-        ? task.files
-            .filter((file): file is UploadItem => file instanceof File || "directory" in file)
-            .map((file) => {
-              const i = file.name.lastIndexOf(".");
-              const pos = i > 0 ? i : file.name.length;
-              let suffix = 1;
-              let root: string;
-              do {
-                root = task.is_dir
-                  ? task.name + " (" + suffix + ")"
-                  : file.name.slice(0, pos) + " (" + suffix + ")" + file.name.slice(pos);
-                suffix++;
-              } while (
-                Array.from(tasks.current.values()).some(
-                  ({ task: t }) => t.directory === task.directory && t.name === root,
-                )
-              );
-              if (task.is_dir) {
-                const webkitRelativePath = root + file.webkitRelativePath.slice(task.name.length);
-                return "directory" in file ? { ...file, webkitRelativePath } : relativeFile(file, webkitRelativePath);
-              }
-              if ("directory" in file) return file;
-              return new File([file], root, {
-                type: file.type,
-                lastModified: file.lastModified,
-              });
-            })
-        : [],
-    );
-    start(group.source, uploadTasks(group.tasks[0].directory, files));
+    const used = new Set<string>();
+    for (const { task } of tasks.current.values()) {
+      if (
+        task.direction === "upload" &&
+        task.driveID === group.source.driveID &&
+        task.directory === group.tasks[0].directory
+      )
+        used.add(task.name);
+    }
+    const copies = group.tasks.map((task) => {
+      const dot = task.name.lastIndexOf(".");
+      const split = !task.is_dir && dot > 0 ? dot : task.name.length;
+      let suffix = 1;
+      let name: string;
+      do {
+        name = task.name.slice(0, split) + " (" + suffix++ + ")" + task.name.slice(split);
+      } while (used.has(name));
+      used.add(name);
+      return { ...task, name };
+    });
+    start(group.source, copies);
   }
+
   function retry(id: number, action?: UploadConflictAction | "skip", all = false) {
     const item = tasks.current.get(id);
     if (!item || item.controller) return;
     const { task } = item;
+    if (task.direction === "download" && task.checkpoint) {
+      const code = apiErrorCode(rows.find((row) => row.id === id)?.failure?.error);
+      if (code === "drive_download_changed" || code === "drive_download_partial_invalid") {
+        disposeDownload(task.checkpoint);
+        task.checkpoint = createDownload(accountKey, task);
+      }
+      if (task.checkpoint) return resume(id);
+    }
     if (task.direction === "upload") {
       const first = task.failures[0];
       if (!first) return;
@@ -521,8 +612,6 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
             }
           }
       }
-    }
-    if (task.direction === "upload") {
       task.paused = false;
       persistUpload(task);
     }
@@ -540,10 +629,21 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
 
   function pause(id: number, changed = false) {
     const item = tasks.current.get(id);
-    if (!item?.controller || item.task.direction !== "upload" || item.task.saving) return;
-    const task = item.task;
-    item.controller.abort();
-    tasks.current.set(id, { task, paused: true });
+    if (!item?.controller) return;
+    const { task, controller } = item;
+    if (task.direction === "download") {
+      const state = task.checkpoint;
+      if (!state || state.saving) return;
+      controller.abort(pauseDownload);
+      tasks.current.set(id, { task });
+      state.paused = true;
+      persistDownload(state);
+      update(id, { status: "paused", ...downloadProgress(state) });
+      return;
+    }
+    if (task.saving) return;
+    controller.abort();
+    tasks.current.set(id, { task });
     task.paused = true;
     persistUpload(task);
     update(id, {
@@ -558,8 +658,17 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
   }
   function resume(id: number, selection?: UploadItem[]) {
     const item = tasks.current.get(id);
-    if (!item?.paused || item.task.direction !== "upload") return;
-    const task = item.task;
+    if (!item || item.controller) return;
+    const { task } = item;
+    if (task.direction === "download") {
+      const state = task.checkpoint;
+      if (!state) return;
+      state.paused = false;
+      persistDownload(state);
+      update(id, { status: "queued", failure: undefined, ...downloadProgress(state) });
+      schedule(id, task);
+      return;
+    }
     if (selection && !selectSources(task, selection)) {
       update(id, { needsSource: true, sourceChanged: true });
       return;
@@ -573,14 +682,19 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
   }
   function cancel(row: DriveTransfer) {
     const item = tasks.current.get(row.id);
-    if (item?.task.direction === "upload" && item.task.saving) return;
-    item?.controller?.abort();
-    if (item?.task.direction === "upload") discardUpload(item.task);
+    if (item) {
+      const { task, controller } = item;
+      if (task.direction === "upload" ? task.saving : task.checkpoint?.saving) return;
+      controller?.abort();
+      if (task.direction === "upload") discardUpload(task);
+      else if (task.checkpoint) disposeDownload(task.checkpoint);
+    }
     tasks.current.delete(row.id);
     if (["running", "queued", "paused", "offline"].includes(row.status)) {
       update(row.id, { status: "canceled" });
       if (row.direction === "upload" && row.status === "running") item?.task.refreshAfterWrite();
     } else {
+      if (row.downloadId) forgetDownloads(saved.current, [row.downloadId]);
       setRows((previous) => previous.filter((item) => item.id !== row.id));
     }
   }
@@ -589,6 +703,7 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
     setPanel((previous) => ({ ...previous, open: false }));
   }
   function clearFinished() {
+    if (panel.direction === "download") forgetDownloads(saved.current);
     setRows((old) =>
       old.filter(
         (row) => row.direction !== panel.direction || !["completed", "skipped", "canceled"].includes(row.status),
@@ -596,14 +711,16 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
     );
   }
   function clearDownloads() {
-    if (panel.direction !== "download") return;
+    if (panel.direction !== "download" || rows.some((row) => row.direction === "download" && row.saving)) return;
     setPanel({ direction: "upload", open: false });
     for (const [id, { task, controller }] of tasks.current) {
       if (task.direction !== "download") continue;
       controller?.abort();
+      if (task.checkpoint) disposeDownload(task.checkpoint);
       tasks.current.delete(id);
     }
     queues.current.download = Promise.resolve();
+    forgetDownloads(saved.current);
     setRows((previous) => previous.filter((row) => row.direction !== "download"));
   }
   return {
@@ -622,9 +739,9 @@ export function useDriveTransferQueue(accountKey: string, send = uploadDriveFile
     clearFinished,
     duplicates,
     resolveDuplicate,
-    cancel,
     pause,
     resume,
+    cancel,
     retry,
   };
 }

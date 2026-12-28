@@ -38,7 +38,7 @@ func publicAutonomousMessage(message Message) bool {
 
 func autonomousInboxEntry(message Message) bool {
 	return publicAutonomousMessage(message) ||
-		(message.Event != nil && message.Event.Key == ScionIssueMentionEventKey && IsScionCommentNotice(message))
+		(isScionMentionEvent(message.Event) && IsScionCommentNotice(message))
 }
 
 // AutonomousTaskSource resolves a human request in the bound conversation.

@@ -1,5 +1,5 @@
 import { mentionMarkupPattern } from "@/components/business/MessageContent/mentions";
-import type { ScionCloseReason } from "@/api/scionRooms";
+import type { ScionCloseReason, ScionReviewSummary } from "@/api/scionRooms";
 import type { IMConversation, IMUser, TranslateFn, UsersById } from "@/models/conversations";
 
 // Mirrors Scion's web routes. The MCP path for a personal repository omits "user/".
@@ -53,6 +53,13 @@ export function scionActorName(names: Record<string, string> | undefined, id?: s
 
 export function scionCloseReasonLabel(reason: ScionCloseReason, t: TranslateFn) {
   return t(reason === "not_planned" ? "scionIssueNotPlanned" : "scionIssueCompleted");
+}
+
+export function reviewStatus(review: ScionReviewSummary, t: TranslateFn) {
+  if (review.state === "closed") return t("scionFilterClosed");
+  if (review.state === "landed") return t("scionReviewLanded");
+  if (review.draft) return t("scionReviewDraft");
+  return t(review.approved ? "scionReviewApproved" : "scionReviewOpen");
 }
 
 const handleStartPattern = /(?<![\p{L}\p{M}\p{N}._-])@/gu;

@@ -172,6 +172,86 @@ func TestServicePresetFallbackRequiresSuccessfulInference(t *testing.T) {
 	}
 }
 
+func TestServiceDiscoveryOnlySkipsInferenceProbes(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		models     []string
+		wantSource string
+		wantModels []string
+	}{
+		{name: "preset fallback", wantSource: "preset"},
+		{name: "manual models", models: []string{"manual-model"}, wantSource: "manual", wantModels: []string{"manual-model"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			probes := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && r.URL.Path == "/models" {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				probes++
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
+			defer server.Close()
+			got, err := CheckService(context.Background(), ServiceConnection{
+				BaseURL: server.URL, APIKey: "key", Preset: "zhipu-coding", Protocol: modelpreset.ChatCompletions,
+				Models: tc.models, DiscoveryOnly: true,
+			}, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if probes != 0 {
+				t.Fatalf("inference probes = %d, want 0", probes)
+			}
+			if got.Source != tc.wantSource || len(got.Models) == 0 {
+				t.Fatalf("directory = %+v, want source %s with models", got, tc.wantSource)
+			}
+			if tc.wantModels != nil && !reflect.DeepEqual(got.Models, tc.wantModels) {
+				t.Fatalf("models = %v, want %v", got.Models, tc.wantModels)
+			}
+		})
+	}
+}
+
+func TestServiceDiscoveryOnlyListsModelsWithoutInferenceProbe(t *testing.T) {
+	probes := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/models" {
+			fmt.Fprint(w, `{"data":[{"id":"gpt-test"}]}`)
+			return
+		}
+		probes++
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer upstream.Close()
+	got, err := CheckService(context.Background(), ServiceConnection{
+		BaseURL: upstream.URL, APIKey: "key", Protocol: modelpreset.ChatCompletions, DiscoveryOnly: true,
+	}, true)
+	if err != nil || probes != 0 || !reflect.DeepEqual(got.Models, []string{"gpt-test"}) || got.Source != "upstream" {
+		t.Fatalf("directory = %+v, probes = %d, error = %v", got, probes, err)
+	}
+}
+
+func TestServiceDiscoveryOnlyReportsModelListAuthFailure(t *testing.T) {
+	probes := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/models" {
+			w.WriteHeader(http.StatusUnauthorized)
+			fmt.Fprint(w, `{"error":{"message":"invalid key"}}`)
+			return
+		}
+		probes++
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer upstream.Close()
+	_, err := CheckService(context.Background(), ServiceConnection{
+		BaseURL: upstream.URL, APIKey: "key", Protocol: modelpreset.ChatCompletions, Models: []string{"manual-model"}, DiscoveryOnly: true,
+	}, true)
+	if ConnectionErrorCode(err) != "invalid_api_key" || probes != 0 {
+		t.Fatalf("error = %v, probes = %d", err, probes)
+	}
+}
+
 func TestServiceClaudeModelPagination(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("after_id") == "a" {

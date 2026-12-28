@@ -11,12 +11,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"csgclaw/cli/command"
 	"csgclaw/internal/agentengine"
-	"csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/agentengine/contract"
 	"csgclaw/internal/api"
 	"csgclaw/internal/app"
@@ -28,6 +29,7 @@ import (
 )
 
 const protocol = "agent-control-plane.v2"
+const runLimit = 32
 
 type workerCommand struct{}
 
@@ -42,8 +44,12 @@ func (c workerCommand) Run(ctx context.Context, cli *command.Context, args []str
 	tokenFile := flags.String("token-file", os.Getenv("AGENT_WORKER_TOKEN_FILE"), "Mounted Worker credential file")
 	mcpConfig := flags.String("mcp-config", os.Getenv("AGENT_WORKER_MCP_CONFIG"), "Operator-provisioned Agent MCP server configuration")
 	readinessAddress := flags.String("readiness-listen", os.Getenv("AGENT_WORKER_READINESS_LISTEN"), "Optional Worker readiness HTTP address")
+	maxRuns := flags.Int("max-concurrent-runs", runLimit, "Local limit for concurrent runs across sessions (1-32)")
 	if err := flags.Parse(args); err != nil {
 		return err
+	}
+	if *maxRuns < 1 || *maxRuns > runLimit {
+		return fmt.Errorf("--max-concurrent-runs must be between 1 and %d", runLimit)
 	}
 	temporaryToken := strings.TrimSpace(os.Getenv("AGENT_WORKER_TOKEN"))
 	_ = os.Unsetenv("AGENT_WORKER_TOKEN")
@@ -85,7 +91,7 @@ func (c workerCommand) Run(ctx context.Context, cli *command.Context, args []str
 	cfg.Server.AdvertiseBaseURL = "http://" + listener.Addr().String()
 	cfg.Server.AccessToken = rand.Text()
 	cfg.Server.NoAuth = false
-	controller, err := runtimewiring.NewLocalController(cfg, "", agents.WithPreservedModelDefaults())
+	controller, err := runtimewiring.NewWorkerController(cfg)
 	if err != nil {
 		return err
 	}
@@ -132,6 +138,7 @@ func (c workerCommand) Run(ctx context.Context, cli *command.Context, args []str
 	}
 	instance := rand.Text()
 	service := executor{
+		maxRuns: *maxRuns,
 		gateway: gateway,
 		engine:  engine, state: filepath.Dir(statePath), bindings: bindings, mcp: servers,
 		files: newAttachmentTransport(address, readToken, instance),
@@ -177,14 +184,7 @@ func (c workerCommand) Run(ctx context.Context, cli *command.Context, args []str
 		}
 		header := http.Header{"Authorization": []string{"Bearer " + token}}
 		dial := websocket.Dialer{Subprotocols: []string{protocol}, HandshakeTimeout: 8 * time.Second}
-		workerAddress, _ := url.Parse(address)
-		query := workerAddress.Query()
-		query.Set("instance", instance)
-		if last := service.lastRun(); last != "" {
-			query.Set("last_run", last)
-		}
-		workerAddress.RawQuery = query.Encode()
-		conn, response, err := dial.DialContext(ctx, workerAddress.String(), header)
+		conn, response, err := dial.DialContext(ctx, service.connectionURL(address, instance), header)
 		if err != nil && response != nil {
 			response.Body.Close()
 			switch response.StatusCode {
@@ -220,6 +220,19 @@ func (c workerCommand) Run(ctx context.Context, cli *command.Context, args []str
 		}
 	}
 	return nil
+}
+
+func (s *executor) connectionURL(address, instance string) string {
+	u, _ := url.Parse(address) // validated by workerURL
+	query := u.Query()
+	query.Set("instance", instance)
+	query.Set("max_concurrent_runs", strconv.Itoa(s.maxRuns))
+	for id := range s.active {
+		query.Add("last_run", id)
+	}
+	sort.Strings(query["last_run"])
+	u.RawQuery = query.Encode()
+	return u.String()
 }
 
 func listenReadiness(address string, ready func() bool) (*http.Server, error) {

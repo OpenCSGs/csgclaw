@@ -91,6 +91,7 @@ type Runtime struct {
 }
 
 type process struct {
+	stopping             bool
 	presentUnavailable   bool
 	diagnosticObserver   *diagnostics.RuntimeObserver
 	cleanupErr           error
@@ -782,6 +783,11 @@ func (r *Runtime) Stop(ctx context.Context, h agentruntime.Handle) (agentruntime
 	runtimeID := strings.TrimSpace(h.RuntimeID)
 	r.mu.Lock()
 	proc := r.processes[runtimeID]
+	if proc != nil {
+		proc.mu.Lock()
+		proc.stopping = true
+		proc.mu.Unlock()
+	}
 	r.mu.Unlock()
 	if proc == nil {
 		root, err := r.rootFor(h)

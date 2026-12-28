@@ -3,6 +3,7 @@ package api
 import (
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/agentmanager"
+	"csgclaw/internal/auth"
 	"csgclaw/internal/connectors"
 	"encoding/json"
 	"errors"
@@ -119,7 +120,14 @@ func (h *Handler) handleGitHubConnectorOAuthStart(w http.ResponseWriter, r *http
 	if !ok {
 		return
 	}
-	callbackURL := connectorLocalCallbackURL(r, connectors.ProviderGitHub)
+	callbackURL, err := auth.SandboxOAuthCallbackURL()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if callbackURL == "" {
+		callbackURL = connectorLocalCallbackURL(r, connectors.ProviderGitHub)
+	}
 	if callbackURL == "" {
 		http.Error(w, "local callback url is required", http.StatusBadRequest)
 		return
@@ -396,6 +404,11 @@ func (h *Handler) connectorService() (*connectors.Service, error) {
 }
 
 func connectorLocalCallbackURL(r *http.Request, _ string) string {
+	if fixed, err := auth.SandboxOAuthCallbackURL(); err != nil {
+		return ""
+	} else if fixed != "" {
+		return fixed
+	}
 	if r == nil {
 		return ""
 	}

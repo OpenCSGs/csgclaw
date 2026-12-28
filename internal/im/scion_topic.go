@@ -28,8 +28,8 @@ func scionTopicForSource(room *Room, source string) string {
 	if root := scionTopicID(source); messageIndexByID(room.Messages, root) >= 0 {
 		return root
 	}
-	if IsScionCommentNotice(room.Messages[i]) {
-		return scionLinkedTopic(room, ScionIssueNoticeNumber(room.Messages[i]))
+	if number := ScionIssueNoticeNumber(room.Messages[i]); number > 0 {
+		return scionLinkedTopic(room, number)
 	}
 	if threadIndexByRoot(room.Threads, source) >= 0 {
 		return source
@@ -55,7 +55,7 @@ func scionLinkedTopic(room *Room, number int) string {
 			return ""
 		}
 		m := room.Messages[i]
-		if !IsScionCommentNotice(m) {
+		if ScionIssueNoticeNumber(m) <= 0 {
 			return root
 		}
 		number = ScionIssueNoticeNumber(m)
@@ -116,10 +116,55 @@ func (s *Service) LinkScionIssue(roomID string, number int, source string, revie
 	return s.updateScionLink(roomID, number, source, review, nil, nil)
 }
 
-// RecordScionReceipt replaces the reference for one delivery. A new attempt
-// clears both references without forgetting the original task topic.
+// RecordScionReceipt replaces the receipt for one delivery. Clearing it
+// preserves the live review reference and the original task topic.
 func (s *Service) RecordScionReceipt(roomID string, number int, review int, receipt string) error {
 	return s.updateScionLink(roomID, number, "", review, &apitypes.ScionIssueLink{Receipt: receipt}, nil)
+}
+
+// RecordScionDelivery persists the verified review target with its receipt.
+func (s *Service) RecordScionDelivery(roomID string, number int, review int, receipt, target string) error {
+	return s.RecordScionTarget(roomID, number, target, "", "", review, receipt)
+}
+
+// RecordScionPendingReview saves only public references before the remote
+// request. A fresh claim must supply its own run ID and fencing token.
+func (s *Service) RecordScionPendingReview(roomID string, number, review int, target string, pending apitypes.ScionPendingReview) error {
+	return s.updateScionLink(roomID, number, "", review, &apitypes.ScionIssueLink{
+		TargetBranch: target, PendingReview: pending,
+	}, nil)
+}
+
+func (s *Service) RecordScionTarget(roomID string, number int, target, revision, source string, review int, receipt string) error {
+	if receipt == "" && review == 0 {
+		return s.updateScionTarget(roomID, number, target, revision, source)
+	}
+	return s.updateScionLink(roomID, number, "", review, &apitypes.ScionIssueLink{
+		Receipt: receipt, TargetBranch: target, TargetRevision: revision, TargetSource: source,
+	}, nil)
+}
+
+func (s *Service) updateScionTarget(roomID string, number int, target, revision, source string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	room := s.rooms[roomID]
+	if room == nil || !room.IsScion() || room.Flow != nil || number <= 0 {
+		return fmt.Errorf("invalid Scion repository issue")
+	}
+	previous := room.ScionIssueLinks
+	link := previous[number]
+	link.TargetBranch, link.TargetRevision, link.TargetSource = target, revision, source
+	if link == previous[number] {
+		return nil
+	}
+	room.ScionIssueLinks = make(map[int]apitypes.ScionIssueLink, len(previous)+1)
+	maps.Copy(room.ScionIssueLinks, previous)
+	room.ScionIssueLinks[number] = link
+	if err := s.saveRoomLocked(*room); err != nil {
+		room.ScionIssueLinks = previous
+		return err
+	}
+	return nil
 }
 
 func (s *Service) RecordScionLandedHead(roomID string, number int, previous apitypes.ScionIssueLink, receipt, head string) error {
@@ -142,7 +187,23 @@ func (s *Service) updateScionLink(roomID string, number int, source string, revi
 		link.ThreadRootID = scionWorkTopic(room, source)
 	}
 	if receipt != nil {
-		link.Receipt, link.Review, link.LandedHead = receipt.Receipt, review, receipt.LandedHead
+		link.Receipt, link.LandedHead = receipt.Receipt, receipt.LandedHead
+		// A claim can clear its delivery receipt while a previously submitted
+		// review remains live. Keep that review identity so release and reclaim
+		// still resolve to the same target and review.
+		if review > 0 || receipt.Receipt != "" || receipt.PendingReview.Head != "" {
+			link.Review = review
+			link.PendingReview = receipt.PendingReview
+		}
+		if receipt.TargetBranch != "" {
+			link.TargetBranch = receipt.TargetBranch
+		}
+		if receipt.TargetRevision != "" {
+			link.TargetRevision = receipt.TargetRevision
+		}
+		if receipt.TargetSource != "" {
+			link.TargetSource = receipt.TargetSource
+		}
 	} else if review > 0 {
 		if review != link.Review {
 			link.LandedHead = ""

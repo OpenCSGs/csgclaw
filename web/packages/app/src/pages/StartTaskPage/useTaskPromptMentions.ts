@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import type { MentionPickerUser } from "@/components/business/ConversationPane";
+import { searchScionReferences, type ScionReference } from "@/api/scionRooms";
 import { useWorkspaceDirectory, type WorkspaceAccess } from "@/hooks/workspace/useWorkspaceDirectory";
 import { fileReferenceKey, type ComposerFileReference } from "@/models/fileReferences";
 import {
@@ -27,6 +28,7 @@ export function useTaskPromptMentions({
   workspaceDir,
   workspaceAccess,
   disabled,
+  scionRepository,
 }: {
   value: string;
   onChange: (value: string, mentions: TaskPromptMention[]) => void;
@@ -35,11 +37,16 @@ export function useTaskPromptMentions({
   members: MentionPickerUser[];
   editorRef: RefObject<HTMLTextAreaElement | null>;
   disabled: boolean;
+  scionRepository?: string;
   workspaceAgentID: string;
   workspaceDir?: string;
   workspaceAccess?: WorkspaceAccess;
 }) {
   const [mention, setMention] = useState<{ start: number; end: number; query: string } | null>(null);
+  const [scionMention, setScionMention] = useState<{ start: number; end: number; query: string } | null>(null);
+  const [scionCandidates, setScionCandidates] = useState<ScionReference[]>([]);
+  const [scionLoading, setScionLoading] = useState(false);
+  const [scionError, setScionError] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const [directory, setDirectory] = useState("");
   const pendingCaret = useRef<number | null>(null);
@@ -54,7 +61,9 @@ export function useTaskPromptMentions({
   const directAgentID = directFiles ? workspaceAgentID : undefined;
   const scopedMentions = chosen.filter(
     (item) =>
-      !("reference" in item) || (item.reference.source === "workspace" && item.reference.agent_id === workspaceAgentID),
+      "scionReference" in item
+        ? item.scionReference.repository === scionRepository
+        : !("reference" in item) || (item.reference.source === "workspace" && item.reference.agent_id === workspaceAgentID),
   );
   const candidates: MentionPickerUser[] =
     mention && !disabled
@@ -79,6 +88,35 @@ export function useTaskPromptMentions({
             : []),
         ]
       : [];
+  useEffect(() => {
+    if (!scionRepository || !scionMention || disabled) {
+      setScionCandidates([]);
+      setScionLoading(false);
+      setScionError("");
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setScionLoading(true);
+      setScionError("");
+      void searchScionReferences(scionRepository, scionMention.query, controller.signal)
+        .then((result) => {
+          if (!controller.signal.aborted) setScionCandidates(result.references ?? []);
+        })
+        .catch(() => {
+          if (controller.signal.aborted) return;
+          setScionCandidates([]);
+          setScionError("unavailable");
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setScionLoading(false);
+        });
+    }, 120);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [scionMention?.query, scionRepository, disabled]);
   useLayoutEffect(() => {
     latestDraft.current = { value, chosen };
   }, [value, chosen]);
@@ -96,9 +134,21 @@ export function useTaskPromptMentions({
         : null;
     const next =
       query === null ? null : { start: editor.selectionStart - query.length - 1, end: editor.selectionStart, query };
-    if (next?.start === mention?.start && next?.end === mention?.end && next?.query === mention?.query) return;
+    const beforeCursor = editor.value.slice(0, editor.selectionStart);
+    const scionMatch = !disabled && !composing.current && editor.selectionStart === editor.selectionEnd && scionRepository
+      ? /(?:^|\s)#(?!#)([^\s#]*)$/u.exec(beforeCursor)
+      : null;
+    const nextScion = scionMatch && (beforeCursor.match(/`/g)?.length ?? 0) % 2 === 0
+      ? { start: editor.selectionStart - scionMatch[1].length - 1, end: editor.selectionStart, query: scionMatch[1] }
+      : null;
+    if (
+      next?.start === mention?.start && next?.end === mention?.end && next?.query === mention?.query &&
+      nextScion?.start === scionMention?.start && nextScion?.end === scionMention?.end && nextScion?.query === scionMention?.query
+    ) return;
     if (!next || next.start !== mention?.start) setDirectory("");
     setMention(next);
+    setScionMention(nextScion);
+    if (nextScion) setScionLoading(true);
     setActiveIndex(0);
   }
 
@@ -140,16 +190,19 @@ export function useTaskPromptMentions({
 
   function insert(
     selection: { start: number; end: number },
-    item: { reference: ComposerFileReference } | { userId: string; userName: string },
+    item: { reference: ComposerFileReference } | { scionReference: ScionReference } | { userId: string; userName: string },
   ) {
-    const name = "reference" in item ? item.reference.label : item.userName;
+    const name = "scionReference" in item
+      ? item.scionReference.label
+      : "reference" in item ? item.reference.label : item.userName;
     const prefix = selection.start > 0 && !/\s/u.test(value[selection.start - 1]) ? " " : "";
-    const text = `@${name}`;
+    const text = `${"scionReference" in item ? "#" : "@"}${name}`;
     const next = value.slice(0, selection.start) + prefix + text + " " + value.slice(selection.end);
     const start = selection.start + prefix.length;
     onChange(next, [...updateTaskPromptMentions(value, next, chosen), { ...item, start, end: start + text.length }]);
     pendingCaret.current = start + text.length + 1;
     setMention(null);
+    setScionMention(null);
     setDirectory("");
   }
 
@@ -163,6 +216,11 @@ export function useTaskPromptMentions({
     );
   }
 
+  function chooseScion(reference: ScionReference) {
+    if (!scionMention || disabled || reference.repository !== scionRepository) return;
+    insert(scionMention, { scionReference: reference });
+  }
+
   function referenceFile(reference: ComposerFileReference) {
     const editor = editorRef.current;
     if (!editor || disabled || reference.source !== "workspace" || reference.agent_id !== workspaceAgentID) return;
@@ -171,6 +229,7 @@ export function useTaskPromptMentions({
 
   function reset() {
     setMention(null);
+    setScionMention(null);
     setDirectory("");
   }
 
@@ -194,6 +253,25 @@ export function useTaskPromptMentions({
         editor.setRangeText("", adjacent.start, adjacent.end, "end");
         pendingCaret.current = adjacent.start;
         change(editor);
+        return true;
+      }
+    }
+    if (scionMention) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setScionMention(null);
+        return true;
+      }
+      if (scionCandidates.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+        event.preventDefault();
+        setActiveIndex((index) =>
+          (index + (event.key === "ArrowDown" ? 1 : -1) + scionCandidates.length) % scionCandidates.length,
+        );
+        return true;
+      }
+      if (scionCandidates.length && (event.key === "Enter" || event.key === "Tab") && !event.shiftKey) {
+        event.preventDefault();
+        chooseScion(scionCandidates[activeIndex] || scionCandidates[0]);
         return true;
       }
     }
@@ -240,6 +318,12 @@ export function useTaskPromptMentions({
 
   return {
     candidates,
+    scionCandidates,
+    scionOpen: Boolean(scionMention),
+    scionLoading,
+    scionError,
+    scionIndex: activeIndex,
+    chooseScion,
     directoryStatus:
       mention && !disabled && workspaceAgentID && (listing.errorLabel || !candidates.some((item) => item.fileReference))
         ? {
@@ -256,8 +340,10 @@ export function useTaskPromptMentions({
         : null,
     mentionRanges: scopedMentions
       .filter((item) => {
-        const label = "reference" in item ? item.reference.label : item.userName;
-        return value.slice(item.start, item.end) === `@${label}`;
+        const label = "scionReference" in item
+          ? `#${item.scionReference.label}`
+          : "reference" in item ? `@${item.reference.label}` : `@${item.userName}`;
+        return value.slice(item.start, item.end) === label;
       })
       .sort((a, b) => a.start - b.start),
     activeIndex,
@@ -273,11 +359,13 @@ export function useTaskPromptMentions({
     keyDown,
     dismiss: () => {
       setMention(null);
+      setScionMention(null);
       setDirectory("");
     },
     compositionStart: () => {
       composing.current = true;
       setMention(null);
+      setScionMention(null);
     },
     compositionEnd: (editor: HTMLTextAreaElement) => {
       composing.current = false;

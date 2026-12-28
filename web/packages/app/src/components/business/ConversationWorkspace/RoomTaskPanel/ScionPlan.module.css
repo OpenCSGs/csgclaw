@@ -334,6 +334,7 @@
 }
 .issueComments,
 .commentForm,
+.inlineReply,
 .issueEditForm {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -426,7 +427,7 @@
   margin: 0;
   color: var(--muted);
 }
-.commentForm .commentActions {
+:is(.commentForm, .inlineReply) .commentActions {
   --issue-action-height: var(--space-8);
   flex-wrap: wrap;
   justify-content: flex-end;
@@ -457,13 +458,13 @@
 .completedIcon {
   color: var(--violet-500);
 }
-.commentForm .commentActions .postComment {
+:is(.commentForm, .inlineReply) .commentActions .postComment {
   --button-background: var(--success-700);
   --button-border: var(--success-700);
   --button-hover-background: var(--success-800);
   --button-hover-border: var(--success-800);
 }
-.commentForm :is([role="alert"], [role="status"]) {
+:is(.commentForm, .inlineReply) :is([role="alert"], [role="status"]) {
   margin: 0;
 }
 .replyPreview {
@@ -479,6 +480,7 @@
 }
 .replyPreview > div {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .replyPreview p {
   overflow: hidden;
@@ -1091,10 +1093,55 @@
   list-style: none;
 }
 
-.issueComments ol > li {
+.issueComments > ol > .commentThread {
+  min-width: 0;
+}
+
+.commentThread > ol {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.commentThread > ol > li {
   display: flex;
   align-items: start;
   gap: var(--space-2);
+}
+
+.commentThread > ol > li + li {
+  padding-inline-start: var(--space-8);
+}
+
+.commentThread > ol > li + li .commentAvatar {
+  margin-top: var(--space-2);
+  flex-basis: var(--space-5);
+  height: var(--space-5);
+}
+
+.commentThread > ol > li + li .commentBody {
+  border-top: 0;
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+  background: var(--surface);
+}
+
+.commentThread > ol > li:not(:last-child) .commentBody {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.commentThread > ol > li + li .commentByline {
+  border-bottom: 0;
+  margin-bottom: var(--space-1);
+  padding-block: var(--space-1);
+}
+
+.inlineReply {
+  margin: var(--space-2) 0 0 var(--space-8);
+  min-width: 0;
+  font: var(--text-sm-normal);
 }
 
 .issueEvent {
@@ -1124,6 +1171,31 @@
   flex: 1;
 }
 
+.commentBody:focus {
+  outline: none;
+  scroll-margin: var(--space-4);
+  box-shadow: 0 0 0 2px var(--accent-text-strong);
+  background: color-mix(in srgb, var(--accent-text) 10%, var(--surface));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .commentBody:focus {
+    animation: commentHighlight 3s ease-out forwards;
+  }
+}
+
+@keyframes commentHighlight {
+  0%,
+  60% {
+    box-shadow: 0 0 0 2px var(--accent-text-strong);
+    background: color-mix(in srgb, var(--accent-text) 10%, var(--surface));
+  }
+  100% {
+    box-shadow: none;
+    background: var(--surface);
+  }
+}
+
 .commentByline {
   display: flex;
   flex-wrap: wrap;
@@ -1136,8 +1208,66 @@
   border-bottom: 1px solid var(--line);
 }
 
-.quoteAction {
+.commentByline strong {
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.commentThread .commentBody {
+  overflow-wrap: anywhere;
+}
+
+.commentTools {
   margin-inline-start: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.commentTools > button {
+  min-height: var(--space-6);
+  padding: var(--space-1) var(--space-2);
+  font: var(--text-xs-medium);
+}
+
+.commentBody .commentReference {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--space-6);
+  margin-bottom: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-inline-start: 2px solid var(--line);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  color: var(--muted);
+  background: var(--panel-soft);
+  font: var(--text-xs-normal);
+}
+
+.commentReference > span {
+  justify-content: flex-start;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.commentReference > span > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.commentReference:hover {
+  color: var(--accent-text-strong);
+}
+
+.commentExcerpt {
+  flex: 1;
+  min-width: 0;
+  margin-inline-start: var(--space-1);
+  text-align: start;
 }
 
 .issueComposer {
@@ -1156,6 +1286,19 @@
 }
 
 @container (max-width: 560px) {
+  .commentThread > ol > li + li {
+    padding-inline-start: var(--space-3);
+  }
+  .commentReference > span {
+    flex-wrap: wrap;
+  }
+  .commentExcerpt {
+    flex-basis: 100%;
+    margin-inline-start: 0;
+  }
+  .inlineReply {
+    margin-inline-start: var(--space-3);
+  }
   .issueDetailGrid {
     grid-template-columns: minmax(0, 1fr);
   }

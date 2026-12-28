@@ -31,7 +31,7 @@ type Props = {
 };
 export function ScionTasks({ room, tasks, t, onRefresh, loading, refreshing, error, usersById, currentUserID }: Props) {
   const mentionableAgents = scionMentionableAgents(room, usersById, currentUserID);
-  const scionRoom = room.type === RoomTypes.scion && !room.is_direct;
+  const scionRoom = room.type === RoomTypes.scion || room.is_direct;
   const [view, setView] = useState<"flow" | "plan" | "repo">(room.flow ? "flow" : scionRoom ? "repo" : "plan");
   const flowView = view === "flow" && !!room.flow;
   const repoView = view === "repo" || (scionRoom && !flowView);

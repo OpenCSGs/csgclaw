@@ -1,10 +1,11 @@
 import { useId, useState } from "react";
 import { ChevronDown } from "lucide-react";
-import { ScionIssueDetail } from "@/components/business/ConversationWorkspace/RoomTaskPanel";
+import { ScionIssueDetail, ScionReviewDetail } from "@/components/business/ConversationWorkspace/RoomTaskPanel";
 import { Button } from "@/components/ui";
 import {
   formatEventMessage,
   formatMessageTimestampParts,
+  scionCommentEvent,
   type IMConversation,
   type IMMessage,
   type LocaleCode,
@@ -35,21 +36,29 @@ export function ConversationEvents({
   inThread,
 }: ConversationEventsProps) {
   const [expanded, setExpanded] = useState(false);
-  const [selection, setSelection] = useState<{ number: number; title: string; trigger: HTMLButtonElement }>();
+  const [selection, setSelection] = useState<{
+    number: number;
+    title: string;
+    trigger: HTMLButtonElement;
+    review: boolean;
+    commentID?: number;
+  }>();
   const detailsId = useId();
   const grouped = events.length > 1;
 
   function renderEvent(message: IMMessage, index: number) {
     const issueChange = message.event?.key === "scion_issue_changed";
-    const issue = issueChange || message.event?.key === "scion_issue_mentioned" ? message.event?.title : "";
-    const number = issue && /^#[1-9]\d*$/.test(issue) ? Number(issue.slice(1)) : undefined;
+    const comment = scionCommentEvent(message);
+    const review = !!comment?.review;
+    const reference = issueChange || comment ? message.event?.title : "";
+    const number = reference && /^#[1-9]\d*$/.test(reference) ? Number(reference.slice(1)) : undefined;
     const time = formatMessageTimestampParts(message.created_at, locale, t);
     const text = formatEventMessage(message, usersById, locale);
     return (
       <div key={message.id || index} className={`message-event-row ${grouped ? styles.ruled : ""}`}>
         <div className={styles.text}>
           <span className={styles.eventSummary} title={text}>
-            {(grouped || inThread || issueChange) && time.dateTime && (
+            {(grouped || inThread || issueChange || comment?.commentID) && time.dateTime && (
               <time dateTime={time.dateTime} title={time.tooltip}>
                 {inThread ? time.label : time.shortLabel} ·{" "}
               </time>
@@ -63,19 +72,29 @@ export function ConversationEvents({
                 variant="linkColor"
                 size="sm"
                 aria-haspopup="dialog"
-                aria-label={t("taskEntryView") + " #" + number}
+                aria-label={
+                  comment?.commentID
+                    ? t("scionViewCommentFor", {
+                        object: t(review ? "scionReviews" : "scionIssues"),
+                        number,
+                        comment: comment.commentID,
+                      })
+                    : t("taskEntryView") + " #" + number
+                }
                 onClick={(event) =>
                   setSelection({
                     number,
+                    review,
+                    commentID: comment?.commentID,
                     title:
                       typeof message.metadata?.issue_title === "string"
                         ? message.metadata.issue_title
-                        : t("scionIssues"),
+                        : t(review ? "scionReviews" : "scionIssues"),
                     trigger: event.currentTarget,
                   })
                 }
               >
-                {t("taskEntryView")}
+                {t(comment?.commentID ? "scionViewComment" : "taskEntryView")}
               </Button>
             </span>
           )}
@@ -84,20 +103,34 @@ export function ConversationEvents({
     );
   }
 
-  const detail = selection && scionRoom?.scion_repository && (
-    <ScionIssueDetail
-      room={scionRoom.id}
-      repository={scionRoom.scion_repository}
-      trigger={selection.trigger}
-      issue={selection}
-      flow={scionRoom.flow}
-      url={scionURL(scionRoom.scion_repository)}
-      agents={scionMentionableAgents(scionRoom, usersById, currentUserID)}
-      canComment={!scionRoom.archived}
-      t={t}
-      onClose={() => setSelection(undefined)}
-    />
-  );
+  const detail =
+    selection &&
+    scionRoom?.scion_repository &&
+    (selection.review ? (
+      <ScionReviewDetail
+        commentID={selection.commentID}
+        room={scionRoom}
+        trigger={selection.trigger}
+        review={selection}
+        agents={scionMentionableAgents(scionRoom, usersById, currentUserID)}
+        t={t}
+        onClose={() => setSelection(undefined)}
+      />
+    ) : (
+      <ScionIssueDetail
+        commentID={selection.commentID}
+        room={scionRoom.id}
+        repository={scionRoom.scion_repository}
+        trigger={selection.trigger}
+        issue={selection}
+        flow={scionRoom.flow}
+        url={scionURL(scionRoom.scion_repository)}
+        agents={scionMentionableAgents(scionRoom, usersById, currentUserID)}
+        canComment={!scionRoom.archived}
+        t={t}
+        onClose={() => setSelection(undefined)}
+      />
+    ));
 
   if (!grouped)
     return (

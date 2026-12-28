@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { sign, type SignToolOptions } from "@electron/windows-sign";
+import type { SignToolOptions } from "@electron/windows-sign";
+import { signWindowsFiles } from "../src/shared/windowsSigning";
 
 export async function makeWindowsSetup(
   squirrelExe: string,
@@ -49,7 +50,7 @@ export async function makeWindowsSetup(
     } finally {
       fs.closeSync(log);
     }
-    if (signing) await sign({ ...signing, files: [output] });
+    if (signing) await signWindowsFiles(signing, [output]);
     fs.renameSync(output, squirrelExe);
   } finally {
     fs.rmSync(work, { recursive: true, force: true });

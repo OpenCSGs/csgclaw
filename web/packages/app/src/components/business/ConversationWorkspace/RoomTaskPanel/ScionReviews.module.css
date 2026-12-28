@@ -1,0 +1,51 @@
+.controls {
+  gap: var(--space-1);
+}
+
+.branch {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font: var(--text-xs-normal);
+  color: var(--muted);
+}
+
+.branch > :first-child {
+  flex: none;
+}
+
+.byline {
+  flex: 0 0 min(23%, 9rem);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  color: var(--muted);
+  font: var(--text-xs-normal);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.byline > * {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@container (max-width: 530px) {
+  .controls .option > span {
+    display: none;
+  }
+  .controls .option svg {
+    display: block;
+  }
+}
+
+@container (max-width: 360px) {
+  .byline {
+    flex-basis: 5rem;
+  }
+  .branch {
+    gap: var(--space-1);
+  }
+}

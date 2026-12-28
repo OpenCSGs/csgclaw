@@ -1,4 +1,4 @@
-import { isAutonomousCoordinationNotice, isScionIssueReply, parseAgentActivity } from "./agentActivity";
+import { isAutonomousCoordinationNotice, isScionCommentReply, parseAgentActivity } from "./agentActivity";
 import { messageResources } from "./conversationResources";
 import { isDirectConversation, localIdentitiesMatch, type IMConversation, type IMMessage } from "./conversations";
 import { parseTurnProgress, progressActive, turnProgressFailed, type TurnProgress } from "./turnProgress";
@@ -17,7 +17,7 @@ export function collaborationTranscript(messages: readonly IMMessage[]) {
   const publicMessages: IMMessage[] = [];
   for (const message of messages) {
     if (isAutonomousCoordinationNotice(message)) continue;
-    if (isScionIssueReply(message)) {
+    if (isScionCommentReply(message)) {
       activities.push(message);
       continue;
     }

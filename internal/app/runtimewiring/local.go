@@ -12,6 +12,16 @@ import (
 
 // NewLocalController opens the application registry and its native runtimes.
 func NewLocalController(cfg config.Config, managerImage string, opts ...agents.ControllerOption) (*agents.Controller, error) {
+	return newLocalController(cfg, managerImage, WithDSHRuntime(), opts...)
+}
+
+// Worker assignments stay fixed until all runs have been acknowledged.
+// DSH can therefore share its process without the exclusive room configuration gate.
+func NewWorkerController(cfg config.Config) (*agents.Controller, error) {
+	return newLocalController(cfg, "", withDSHRuntime(false), agents.WithPreservedModelDefaults())
+}
+
+func newLocalController(cfg config.Config, managerImage string, dsh agents.ControllerOption, opts ...agents.ControllerOption) (*agents.Controller, error) {
 	state, err := config.DefaultAgentsPath()
 	if err != nil {
 		return nil, err
@@ -20,7 +30,7 @@ func NewLocalController(cfg config.Config, managerImage string, opts ...agents.C
 	if err != nil {
 		return nil, err
 	}
-	defaults := []agents.ControllerOption{WithCodexRuntime(), WithDSHRuntime()}
+	defaults := []agents.ControllerOption{WithCodexRuntime(), dsh}
 	if workerID != "" {
 		defaults = append(defaults, agents.WithProvisionedTemplateWorker(workerID))
 	}

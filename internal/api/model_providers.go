@@ -26,19 +26,21 @@ import (
 var appCheckModelProvider = agent.CheckModelProvider
 
 type modelProviderRequest struct {
-	Region          string                       `json:"region,omitempty"`
-	APIProtocol     string                       `json:"api_protocol,omitempty"`
-	Connect         bool                         `json:"connect,omitempty"`
-	ModelOverrides  map[string]modelcap.Metadata `json:"model_overrides,omitempty"`
-	ID              string                       `json:"id,omitempty"`
-	DisplayName     string                       `json:"display_name,omitempty"`
-	Preset          string                       `json:"preset,omitempty"`
-	BaseURL         string                       `json:"base_url,omitempty"`
-	APIKey          string                       `json:"api_key,omitempty"`
-	Headers         map[string]string            `json:"headers,omitempty"`
-	Models          []string                     `json:"models,omitempty"`
-	ImageModels     []string                     `json:"image_models,omitempty"`
-	ReasoningEffort string                       `json:"reasoning_effort,omitempty"`
+	Region            string                       `json:"region,omitempty"`
+	APIProtocol       string                       `json:"api_protocol,omitempty"`
+	Connect           bool                         `json:"connect,omitempty"`
+	PreserveOnFailure bool                         `json:"preserve_on_failure,omitempty"`
+	DiscoveryOnly     bool                         `json:"discovery_only,omitempty"`
+	ModelOverrides    map[string]modelcap.Metadata `json:"model_overrides,omitempty"`
+	ID                string                       `json:"id,omitempty"`
+	DisplayName       string                       `json:"display_name,omitempty"`
+	Preset            string                       `json:"preset,omitempty"`
+	BaseURL           string                       `json:"base_url,omitempty"`
+	APIKey            string                       `json:"api_key,omitempty"`
+	Headers           map[string]string            `json:"headers,omitempty"`
+	Models            []string                     `json:"models,omitempty"`
+	ImageModels       []string                     `json:"image_models,omitempty"`
+	ReasoningEffort   string                       `json:"reasoning_effort,omitempty"`
 }
 
 type modelProviderCheckResponse struct {
@@ -389,11 +391,27 @@ func (h *Handler) checkModelProvider(w http.ResponseWriter, r *http.Request) {
 		}
 		checkConfig = providerConfigFromRequest(existing, req, true).Resolved()
 	}
+	if r.Context().Err() != nil {
+		return
+	}
+	checkInput := providerCheckInput(id, checkConfig, req.Connect && !req.DiscoveryOnly)
+	checkInput.DiscoveryOnly = req.DiscoveryOnly
 	response := modelProviderCheckResponse{
-		ModelProviderCheckResult: appCheckModelProvider(r.Context(), providerCheckInput(id, checkConfig, req.Connect)),
+		ModelProviderCheckResult: appCheckModelProvider(r.Context(), checkInput),
+	}
+	if r.Context().Err() != nil {
+		return
+	}
+	if req.PreserveOnFailure && response.Status != agent.ModelProviderStatusConnected {
+		writeJSON(w, http.StatusOK, response)
+		return
 	}
 	if sameModelProviderCheckConnection(existing, checkConfig) {
 		h.configMu.Lock()
+		if r.Context().Err() != nil {
+			h.configMu.Unlock()
+			return
+		}
 		response.Provider, err = h.persistModelProviderCheckLocked(r.Context(), id, existing, response.ModelProviderCheckResult, true)
 		h.configMu.Unlock()
 		if err != nil {
@@ -404,6 +422,9 @@ func (h *Handler) checkModelProvider(w http.ResponseWriter, r *http.Request) {
 			h.addModelProviderUsage(r.Context(), response.Provider, existing, true)
 		}
 	}
+	if r.Context().Err() != nil {
+		return
+	}
 	writeJSON(w, http.StatusOK, response)
 }
 
@@ -413,13 +434,14 @@ func sameModelProviderCheckConnection(a, b config.ProviderConfig) bool {
 
 func (h *Handler) persistModelProviderCheckLocked(ctx context.Context, id string, checked config.ProviderConfig, result agent.ModelProviderCheckResult, startManager bool) (*agent.ModelProviderSummary, error) {
 	// Discovery runs outside the lock. Re-read the catalog so a slow check
-	// cannot overwrite updates made while it was querying the upstream service.
+	// cannot overwrite updates made while it was querying the upstream service,
+	// including manual model-list edits.
 	cfg, path, err := h.loadBootstrapConfig()
 	if err != nil {
 		return nil, err
 	}
 	current, exists := cfg.Models.Providers[id]
-	if (!exists && !agent.IsBuiltinModelProviderID(id)) || !sameModelProviderCheckConnection(current, checked) {
+	if (!exists && !agent.IsBuiltinModelProviderID(id)) || !sameModelProviderCheckConnection(current, checked) || !slices.Equal(current.Models, checked.Models) {
 		return nil, nil
 	}
 	lastCheck, _ := time.Parse(time.RFC3339Nano, current.LastCheckedAt)
@@ -550,7 +572,13 @@ func (h *Handler) saveModelProviderCatalog(path string, cfg config.Config) error
 
 func (h *Handler) startManagerAfterModelProviderUpdate(ctx context.Context) {
 	if h != nil && h.svc != nil {
-		if err := h.startUnconfiguredManager(ctx); err != nil {
+		baseCtx := ctx
+		if baseCtx == nil {
+			baseCtx = context.Background()
+		}
+		startCtx, cancel := context.WithTimeout(context.WithoutCancel(baseCtx), 3*time.Second)
+		defer cancel()
+		if err := h.startUnconfiguredManager(startCtx); err != nil {
 			slog.Warn("start manager after model provider update failed", "error", err)
 		}
 	}

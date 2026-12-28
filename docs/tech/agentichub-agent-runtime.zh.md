@@ -154,6 +154,8 @@ sequenceDiagram
 - **受理与派发**
   - 入口验证身份后，Run Manager 按调用者和幂等键在 PG 登记 `POST /v1/responses` 提交的任务，同一会话同时只接受一个活跃 Run。
   - Worker 确认协议、工具和本轮配置就绪后才接单，每台 Computer 按资源容量限制并发。
+    Worker 在 WebSocket 连接参数 `max_concurrent_runs` 中上报[本地并发上限](cli.zh.md#csgclaw-worker)，控制平面可在此范围内并行派发不同会话的任务。
+    下调服务端并发配置后，在途任务仍可恢复，空出名额后才派发新任务。
 - **控制平面怎样告诉 Worker 做什么**
   - Worker 协议 v2 约定双方如何通过 WebSocket 传递操作指令。
     每条针对 Agent 的指令都带目标 Agent ID。
@@ -175,7 +177,9 @@ sequenceDiagram
     会话调用者按交互 ID 查询和回答，控制平面将已授权的答复转交给 Worker。
     重复答复只生效一次，过期或取消会释放占用。
 - **重连与故障**
-  - Worker 重连后按 `response_id + sequence` 补送未确认事件。
+  - Worker 重连时为每个在途或等待终态确认的 Run 各传一个 `last_run` 查询参数。
+    只有收到对应的 `run.start` 后，才按 `response_id + sequence` 补送该 Run 的未确认事件。
+    如果控制平面已提交终态，可直接重发 `run.ack` 释放该 Run 的名额。
     控制平面持久保存终态后再确认，重复派发同一 Run 只返回已有状态。
   - 心跳中断先标为待确认，用 Infra 状态和 Worker 记录核对。
     确认执行进程丢失后将 Run 标为中断，由用户决定是否重试。

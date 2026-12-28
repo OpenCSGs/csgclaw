@@ -629,11 +629,11 @@ func (m *appServerManager) Prompt(ctx context.Context, handle SessionHandle, req
 }
 
 func (m *appServerManager) EnsureSession(ctx context.Context, handle SessionHandle, conversationKey string) (string, error) {
-	return m.ensureSession(ctx, handle, conversationKey, false)
+	return m.ensureSession(ctx, handle, conversationKey, false, "")
 }
 
 func (m *appServerManager) EnsureEngineSession(ctx context.Context, handle SessionHandle, conversationKey string) (string, error) {
-	return m.ensureSession(ctx, handle, conversationKey, true)
+	return m.ensureSession(ctx, handle, conversationKey, true, "")
 }
 
 // Both Prompt and EnsureSession can prepare the default thread. Hold the
@@ -701,7 +701,7 @@ func (m *appServerManager) ensureDefaultThread(ctx context.Context, live *liveSe
 	return threadID, nil
 }
 
-func (m *appServerManager) ensureSession(ctx context.Context, handle SessionHandle, conversationKey string, publishFiles bool) (string, error) {
+func (m *appServerManager) ensureSession(ctx context.Context, handle SessionHandle, conversationKey string, publishFiles bool, requiredThread string) (string, error) {
 	live, err := m.ensureLiveSession(ctx, handle)
 	if err != nil {
 		return "", err
@@ -717,6 +717,14 @@ func (m *appServerManager) ensureSession(ctx context.Context, handle SessionHand
 		return m.ensureDefaultThread(ctx, live)
 	}
 
+	if requiredThread != "" {
+		// Strict recovery cannot replace a missing rollout, rewrite bindings
+		// or silently switch to a different thread.
+		if err := m.resumeBoundThread(ctx, live, conversationKey, requiredThread); err != nil {
+			return "", err
+		}
+		return requiredThread, nil
+	}
 	logicalKey := contract.LogicalRuntimeSessionKey(conversationKey)
 	if err := m.removeConversationBindings(live, logicalKey, conversationKey); err != nil {
 		return "", err
@@ -839,7 +847,7 @@ func (m *appServerManager) ExistingEngineSession(ctx context.Context, handle Ses
 	if !available {
 		return "", false, nil
 	}
-	resolved, err := m.ensureSession(ctx, handle, conversationKey, true)
+	resolved, err := m.ensureSession(ctx, handle, conversationKey, true, threadID)
 	if err != nil {
 		return "", false, err
 	}
@@ -2813,6 +2821,9 @@ func (m *appServerManager) waitAppServerTurn(ctx context.Context, live *liveSess
 			if result.success || result.err != nil {
 				return finish(result)
 			}
+		case <-updates.inputs.WorkerStalled:
+			updates.stalled = true
+			updates.schedule()
 		case <-updates.inputs.Ready:
 			updates.schedule()
 		case <-updates.due:

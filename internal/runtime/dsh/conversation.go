@@ -75,6 +75,11 @@ func (c *conversation) Run(ctx context.Context, request contract.TurnRequest, si
 		return contract.TurnResult{Status: contract.TurnFailed, Error: turnErr}
 	}
 
+	if request.BeforePrompt != nil {
+		if err := request.BeforePrompt(sessionID); err != nil {
+			return contract.TurnResult{Status: contract.TurnFailed, Error: err}
+		}
+	}
 	if record := diagnostics.From(ctx); record != nil {
 		stderrPath := ""
 		if proc.stderr != nil {
@@ -171,6 +176,24 @@ func (c *conversation) Run(ctx context.Context, request contract.TurnRequest, si
 			return contract.TurnResult{Status: contract.TurnCanceled, Output: output, Dispatched: dispatched, Error: &contract.TurnError{Code: contract.ErrorCanceled, Message: message}}
 		}
 		result := failed(err)
+		if request.Worker != nil && dispatched && contextErr == nil {
+			// ACP EOF can precede process reaping. Only resume once the old
+			// process tree has actually exited and cleanup succeeded.
+			select {
+			case <-proc.client.closed:
+				select {
+				case <-proc.done:
+					proc.mu.Lock()
+					if !proc.stopping && proc.cleanupErr == nil {
+						result.Error.Code = contract.ErrorRuntimeExited
+					}
+					proc.mu.Unlock()
+				case <-ctx.Done():
+				case <-time.After(dshHungProcessStopTimeout):
+				}
+			default:
+			}
+		}
 		if contextErr != nil {
 			result.Error = contextErr
 		}

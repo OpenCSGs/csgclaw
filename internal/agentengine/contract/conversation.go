@@ -5,7 +5,6 @@ import (
 	"csgclaw/internal/diagnostics"
 	"csgclaw/internal/modelcap"
 	"csgclaw/internal/taskconfig"
-	"time"
 )
 
 // ConversationInterface executes conversations for the Agent selected by
@@ -134,36 +133,38 @@ type TurnModel struct {
 	Metadata        modelcap.Resolved
 }
 
-// TurnLimits are selected by the trusted caller. A zero value is unlimited.
-// Token reports are cumulative for this turn and include cached inputs.
-type TurnLimits struct {
-	Tools    int
-	Tokens   int64
-	Duration time.Duration
+// WorkerDispatch identifies a single assignment across all native continuations.
+// The callbacks are local capabilities and never part of a serialized turn.
+type WorkerDispatch struct {
+	TaskID     string
+	Attempt    int
+	Current    func() bool
+	CanResume  func() bool
+	Checkpoint func(WorkerCheckpoint, bool) *TurnError
 }
 
 // WorkerCheckpoint is cumulative for one admitted turn. Never include
 // chain of thought, tool payloads, environment or raw command arguments.
 type WorkerCheckpoint struct {
-	TurnID        TurnID
-	Tools, Tokens int64
-	Note, Step    string
+	TurnID             TurnID
+	Tools, Tokens      int64
+	Completed, Pending int64
+	Note, Step         string
 }
 
 // TurnRequest contains conversation identity and caller-normalized input.
 type TurnRequest struct {
-	DirectFiles bool `json:"-"`
-	// Current rechecks dispatch ownership after queueing and startup. Never serialized.
-	Current           func() bool                             `json:"-"`
-	Checkpoint        func(WorkerCheckpoint, bool) *TurnError `json:"-"`
-	Limits            TurnLimits                              `json:"-"`
-	ImageToolGuidance string                                  `json:"-"`
-	VideoToolGuidance string                                  `json:"-"`
-	VideoRetry        *VideoGenerationRetry                   `json:"-"`
-	Model             *TurnModel                              `json:"-"`
-	MemorySource      *MemorySource                           `json:"-"`
-	RuntimeMemory     *RuntimeMemory                          `json:"-"`
-	Locale            string                                  `json:"-"`
+	DirectFiles bool            `json:"-"`
+	Worker      *WorkerDispatch `json:"-"`
+	// BeforePrompt verifies the native binding after runtime preparation.
+	BeforePrompt      func(sessionID string) *TurnError `json:"-"`
+	ImageToolGuidance string                            `json:"-"`
+	VideoToolGuidance string                            `json:"-"`
+	VideoRetry        *VideoGenerationRetry             `json:"-"`
+	Model             *TurnModel                        `json:"-"`
+	MemorySource      *MemorySource                     `json:"-"`
+	RuntimeMemory     *RuntimeMemory                    `json:"-"`
+	Locale            string                            `json:"-"`
 	// RespondingTo identifies the detached answer reserved for this turn.
 	RespondingTo string `json:"-"`
 	// PreservePendingInteractions prevents this turn from superseding a pending form.
@@ -185,6 +186,7 @@ type TurnRequest struct {
 type TurnEventKind string
 
 const (
+	TurnEventWorkerResume       TurnEventKind = "worker_resume"
 	TurnEventTextDelta          TurnEventKind = "text_delta"
 	TurnEventThoughtDelta       TurnEventKind = "thought_delta"
 	TurnEventToolCallStart      TurnEventKind = "tool_call_start"
@@ -339,10 +341,12 @@ const (
 
 // TurnError is a normalized failure returned by Engine operations.
 type TurnError struct {
-	Code        ErrorCode                `json:"code"`
-	Message     string                   `json:"message"`
-	ExitCode    *int                     `json:"exit_code,omitempty"`
-	RuntimeExit *diagnostics.ProcessExit `json:"runtime_exit,omitempty"`
+	// Interrupted by the runtime without an explicit stop or cancellation.
+	UnexpectedInterrupt bool                     `json:"-"`
+	Code                ErrorCode                `json:"code"`
+	Message             string                   `json:"message"`
+	ExitCode            *int                     `json:"exit_code,omitempty"`
+	RuntimeExit         *diagnostics.ProcessExit `json:"runtime_exit,omitempty"`
 	// Limit is measured in calls, tokens or seconds according to Code.
 	Limit int64 `json:"limit,omitempty"`
 }
@@ -383,6 +387,10 @@ type TurnResult struct {
 	Dispatched   bool                 `json:"dispatched"`
 	Error        *TurnError           `json:"error,omitempty"`
 	Interactions []InteractionRequest `json:"interactions,omitempty"`
+
+	// WorkerRecoveryRequired travels with the terminal outcome even when the
+	// progress store could not persist the last outstanding operation.
+	WorkerRecoveryRequired bool `json:"-"`
 
 	// RuntimeFiles transfers immutable snapshots from the Adapter to Engine.
 	RuntimeFiles []*OutputFile `json:"-"`

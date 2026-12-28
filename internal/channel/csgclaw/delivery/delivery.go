@@ -154,6 +154,12 @@ func (r *TranscriptRenderer) Emit(ctx context.Context, turn channel.TurnContext,
 		}
 	}
 	switch event.Kind {
+	case contract.TurnEventWorkerResume:
+		r.mu.Lock()
+		state.renderer.ReplaceText("")
+		state.hasText = false
+		r.mu.Unlock()
+		return nil
 	case agentengine.TurnEventTextDelta:
 		if event.Text == "" || event.Phase == "commentary" {
 			return nil

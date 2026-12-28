@@ -58,7 +58,10 @@ func recoverScionPublication(ctx context.Context, c scionClient, room string, it
 	if refs.Default == "" || item.Branch == refs.Default || !strings.HasPrefix(item.Branch, "task/csgclaw-") || !scionRevision.MatchString(item.Base) {
 		return "", "", errors.New("unexpected Scion publication branch")
 	}
-	tip := refs.tip(item.Branch)
+	return recoverScionPublicationTip(ctx, c, room, item, refs.tip(item.Branch))
+}
+
+func recoverScionPublicationTip(ctx context.Context, c scionClient, room string, item apitypes.ScionWorkItem, tip string) (commit, content string, err error) {
 	if tip == "" || tip == item.Base {
 		return "", "", nil
 	}

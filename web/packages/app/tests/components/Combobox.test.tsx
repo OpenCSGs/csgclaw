@@ -59,6 +59,21 @@ test("search, keyboard selection and focus restoration work without selecting di
   expect(trigger).toHaveTextContent("Beta");
 });
 
+test("action options are disabled in the native form select", () => {
+  const { container } = render(
+    <Combobox
+      name="model"
+      options={[...options, { value: "__retry__", label: "Retry", action: true }]}
+      searchPlaceholder="Find"
+    />,
+  );
+  const select = container.querySelector('select[name="model"]');
+  expect(select).not.toBeNull();
+  const retry = select?.querySelector('option[value="__retry__"]') as HTMLOptionElement | null;
+  expect(retry).not.toBeNull();
+  expect(retry?.disabled).toBe(true);
+});
+
 test("IME confirmation does not select an option and Tab leaves the picker", async () => {
   const user = userEvent.setup();
   const changed = vi.fn();

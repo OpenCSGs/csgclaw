@@ -18,6 +18,7 @@ export type ChatSideTab =
       messageID?: string;
     }
   | { id: string; kind: "tasks" }
+  | { id: string; kind: "reviews" }
   | { id: string; kind: "browser"; url: string; browserID?: string }
   | {
       id: string;
@@ -123,7 +124,14 @@ export function restoreChatSideState(value: string | null): ChatSideState {
       )
         continue;
       const tab = entry as ChatSideTab;
-      if (tab.kind === "new" || tab.kind === "files" || tab.kind === "activity" || tab.kind === "tasks") tabs.push(tab);
+      if (
+        tab.kind === "new" ||
+        tab.kind === "files" ||
+        tab.kind === "activity" ||
+        tab.kind === "tasks" ||
+        tab.kind === "reviews"
+      )
+        tabs.push(tab);
       else if (tab.kind === "browser" && typeof tab.url === "string") {
         const url = tab.url ? normalizeBrowserURL(tab.url) : "";
         if (url !== null) tabs.push({ ...tab, url });

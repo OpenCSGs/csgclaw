@@ -8,6 +8,7 @@ import {
 } from "./fileReferences";
 
 export type ComposerSegment =
+  | { type: "scion-reference"; repository: string; objectType: "issue" | "review" | "pipeline"; objectID: string; revision?: string; label: string; url: string }
   | { type: "resource"; text: string; resource: ResourceSnapshot; agentID?: string }
   | { type: "file"; reference: ComposerFileReference; text: string }
   | {
@@ -36,6 +37,8 @@ export type ComposerMentionState = {
   startOffset: number;
   textNode?: Node;
 };
+
+export type ComposerScionReferenceState = ComposerMentionState;
 
 export type ComposerSlashState = {
   endOffset: number;
@@ -87,6 +90,36 @@ export function createFileReferenceToken(reference: ComposerFileReference): HTML
   token.textContent = `@${reference.label}`;
   token.title = reference.source === "workspace" ? `${reference.agent_id}: ${reference.path}` : reference.name;
   return token;
+}
+
+export function createScionReferenceTokenElement(
+  reference: Extract<ComposerSegment, { type: "scion-reference" }>,
+  removeLabel?: string,
+): HTMLSpanElement {
+  const token = document.createElement("span");
+  token.className = "composer-mention-token composer-scion-reference-token";
+  token.dataset.composerScionReference = JSON.stringify(reference);
+  token.contentEditable = "false";
+  token.textContent = `#${reference.label}`;
+  token.title = `${reference.repository} · ${reference.objectType} · ${reference.objectID}${reference.revision ? ` · ${reference.revision}` : ""}`;
+  if (removeLabel) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "resource-tag-remove";
+    button.dataset.composerScionReferenceRemove = "true";
+    button.setAttribute("aria-label", `${removeLabel} ${reference.label}`);
+    token.append(button);
+  }
+  return token;
+}
+
+function isScionReference(value: unknown): value is Extract<ComposerSegment, { type: "scion-reference" }> {
+  if (!value || typeof value !== "object") return false;
+  const item = value as Record<string, unknown>;
+  return typeof item.repository === "string" && Boolean(item.repository) &&
+    (item.objectType === "issue" || item.objectType === "review" || item.objectType === "pipeline") &&
+    typeof item.objectID === "string" && Boolean(item.objectID) &&
+    typeof item.label === "string" && typeof item.url === "string";
 }
 
 export function composerFileReferences(segments: readonly ComposerSegment[]): FileReference[] {
@@ -158,8 +191,10 @@ export function updateComposerResourceLabels(root: HTMLElement, removeLabel: str
 }
 
 export function removeComposerResourceToken(root: HTMLElement | null | undefined, target: EventTarget | null): boolean {
-  const button = target instanceof Element ? target.closest("[data-composer-resource-remove]") : null;
-  const token = button?.closest("[data-composer-resource]");
+  const button = target instanceof Element
+    ? target.closest("[data-composer-resource-remove], [data-composer-scion-reference-remove]")
+    : null;
+  const token = button?.closest("[data-composer-resource], [data-composer-scion-reference]");
   if (!root || !token || !root.contains(token)) return false;
   const range = document.createRange();
   range.setStartBefore(token);
@@ -186,6 +221,10 @@ export function normalizeComposerSegmentsForDisplay(
     }
     if (segment.type === "mention") {
       normalized.push({ type: "mention", userId: segment.userId, userName: segment.userName });
+      continue;
+    }
+    if (segment.type === "scion-reference") {
+      normalized.push(segment);
       continue;
     }
     if (segment.type === "file") {
@@ -224,6 +263,10 @@ export function appendComposerSegments(
           name: segment.userName,
         }),
       );
+      continue;
+    }
+    if (segment.type === "scion-reference") {
+      parent.append(createScionReferenceTokenElement(segment, resourceRemoveLabel));
       continue;
     }
     if (segment.type === "file") {
@@ -304,6 +347,15 @@ export function collectComposerSegments(node: Node, segments: ComposerSegment[])
         /* Invalid tokens are read as plain text. */
       }
     }
+    if (element.dataset?.composerScionReference) {
+      try {
+        const reference: unknown = JSON.parse(element.dataset.composerScionReference);
+        if (isScionReference(reference)) segments.push(reference);
+      } catch {
+        /* Invalid references remain absent from the structured draft. */
+      }
+      return;
+    }
     if (element.dataset?.userId) {
       segments.push({
         type: "mention",
@@ -359,6 +411,10 @@ export function normalizeComposerSegments(
       normalized.push(segment);
       continue;
     }
+    if (segment.type === "scion-reference") {
+      normalized.push(segment);
+      continue;
+    }
     if (segment.type === "slash") {
       normalized.push(segment);
       continue;
@@ -393,6 +449,7 @@ export function segmentsToPlainText(segments: readonly ComposerSegment[] | null 
       if (segment.type === "mention") {
         return `@${segment.userName || segment.userId}`;
       }
+      if (segment.type === "scion-reference") return `#${segment.label}`;
       return segment.text ?? "";
     })
     .join("");
@@ -428,9 +485,12 @@ export function areComposerSegmentsEqual(
     }
     if (segment.type === "file")
       return other.type === "file" && JSON.stringify(segment.reference) === JSON.stringify(other.reference);
+    if (segment.type === "scion-reference")
+      return other.type === "scion-reference" && JSON.stringify(segment) === JSON.stringify(other);
     if (other.type === "mention") {
       return false;
     }
+    if (other.type === "scion-reference") return false;
     return segment.text === other.text;
   });
 }
@@ -469,6 +529,7 @@ export function updateDrafts(
 }
 
 const messageMentionMarkupPattern = /<at\s+user_id="([^"]+)">([\s\S]*?)<\/at>/g;
+const messageScionReferencePattern = /<scion_ref>([^<]*)<\/scion_ref>/g;
 
 // Restore a message's serialized content as composer segments. A queued source
 // event keeps the original content, including <at> tags; treating that markup
@@ -482,16 +543,26 @@ export function composerSegmentsFromMessageContent(
   const segments: ComposerSegment[] = [];
   let lastIndex = 0;
   let match: RegExpExecArray | null;
-  messageMentionMarkupPattern.lastIndex = 0;
-  while ((match = messageMentionMarkupPattern.exec(text)) !== null) {
+  const markup = new RegExp(`${messageMentionMarkupPattern.source}|${messageScionReferencePattern.source}`, "g");
+  while ((match = markup.exec(text)) !== null) {
     if (match.index > lastIndex) {
       segments.push(...splitTextSegmentByMentions(text.slice(lastIndex, match.index), mentionableUsersByName));
     }
-    segments.push({
-      type: "mention",
-      userId: match[1],
-      userName: match[2] || match[1],
-    });
+    if (match[1]) {
+      segments.push({ type: "mention", userId: match[1], userName: match[2] || match[1] });
+    } else if (match[3]) {
+      try {
+        const payload = JSON.parse(match[3]) as Record<string, unknown>;
+        const reference: unknown = {
+          repository: payload.repository, objectType: payload.type, objectID: payload.id, revision: payload.revision,
+          label: payload.label, url: payload.url, type: "scion-reference",
+        };
+        if (isScionReference(reference)) segments.push(reference);
+        else segments.push({ type: "text", text: match[0] });
+      } catch {
+        segments.push({ type: "text", text: match[0] });
+      }
+    }
     lastIndex = match.index + match[0].length;
   }
   if (lastIndex < text.length) {
@@ -504,6 +575,17 @@ export function serializeComposerSegments(segments: readonly ComposerSegment[] |
   return (segments ?? [])
     .map((segment) => {
       if (segment.type === "resource") return "";
+      if (segment.type === "scion-reference") {
+        const payload = JSON.stringify({
+          repository: segment.repository,
+          type: segment.objectType,
+          id: segment.objectID,
+          ...(segment.revision ? { revision: segment.revision } : {}),
+          label: segment.label,
+          url: segment.url,
+        }).replaceAll("<", "\\u003c");
+        return `<scion_ref>${payload}</scion_ref>`;
+      }
       if (segment.type === "mention") {
         const userID = segment.userId || "";
         const userName = segment.userName || userID;
@@ -586,7 +668,7 @@ export function normalizeTextMentions(
     if (!segment) {
       continue;
     }
-    if (segment.type === "mention" || segment.type === "file") {
+    if (segment.type === "mention" || segment.type === "file" || segment.type === "scion-reference") {
       normalized.push(segment);
       continue;
     }
@@ -633,6 +715,37 @@ export function mentionTokenSeparator(textBefore: string): string {
 }
 
 export function getComposerMentionState(root: HTMLElement | null | undefined): ComposerMentionState | null {
+  return getComposerTextQueryState(root, "@");
+}
+
+export function getComposerScionReferenceState(root: HTMLElement | null | undefined): ComposerScionReferenceState | null {
+  return getComposerTextQueryState(root, "#");
+}
+
+export function replaceScionReferenceQueryWithToken(
+  root: HTMLElement | null | undefined,
+  state: ComposerScionReferenceState | null | undefined,
+  reference: Extract<ComposerSegment, { type: "scion-reference" }>,
+): boolean {
+  if (!root || !state?.textNode || !root.contains(state.textNode)) return false;
+  const range = document.createRange();
+  range.setStart(state.textNode, state.startOffset);
+  range.setEnd(state.textNode, state.endOffset);
+  range.deleteContents();
+  const token = createScionReferenceTokenElement(reference);
+  range.insertNode(token);
+  const space = document.createTextNode(" ");
+  token.after(space);
+  const selection = window.getSelection();
+  const caret = document.createRange();
+  caret.setStart(space, 1);
+  caret.collapse(true);
+  selection?.removeAllRanges();
+  selection?.addRange(caret);
+  return true;
+}
+
+function getComposerTextQueryState(root: HTMLElement | null | undefined, marker: "@" | "#"): ComposerMentionState | null {
   if (!root) {
     return null;
   }
@@ -648,7 +761,19 @@ export function getComposerMentionState(root: HTMLElement | null | undefined): C
   if (!context) {
     return null;
   }
-  const query = mentionQueryBeforeCursor(context.textBeforeCursor);
+  if (marker === "#") {
+    if (context.textNode.parentElement?.closest("a, code, pre")) return null;
+    const prefix = range.cloneRange();
+    prefix.selectNodeContents(root);
+    prefix.setEnd(range.startContainer, range.startOffset);
+    const beforeCaret = prefix.toString();
+    const fenceCount = beforeCaret.match(/```/g)?.length ?? 0;
+    const inlineCodeCount = beforeCaret.replace(/```/g, "").match(/`/g)?.length ?? 0;
+    if (fenceCount % 2 === 1 || inlineCodeCount % 2 === 1) return null;
+  }
+  const query = marker === "#"
+    ? (/(?:^|\s)#(?!#)([^\n#]*)$/u.exec(context.textBeforeCursor)?.[1] ?? null)
+    : mentionQueryBeforeCursor(context.textBeforeCursor);
   if (query === null) {
     return null;
   }
@@ -672,13 +797,20 @@ export function getActiveTextQueryContext(node: Node, offset: number): ComposerT
     return null;
   }
   const child = node.childNodes[offset - 1];
-  if (!child || child.nodeType !== Node.TEXT_NODE) {
+  if (!child) {
     return null;
   }
+  let textNode: Text | null = child.nodeType === Node.TEXT_NODE ? (child as Text) : null;
+  if (!textNode) {
+    const walker = document.createTreeWalker(child, NodeFilter.SHOW_TEXT);
+    let current: Node | null;
+    while ((current = walker.nextNode())) textNode = current as Text;
+  }
+  if (!textNode) return null;
   return {
-    textNode: child as Text,
-    offset: child.textContent?.length ?? 0,
-    textBeforeCursor: child.textContent ?? "",
+    textNode,
+    offset: textNode.textContent?.length ?? 0,
+    textBeforeCursor: textNode.textContent ?? "",
   };
 }
 
@@ -1026,7 +1158,8 @@ export function findAdjacentMentionToken(
 
 function isComposerShortcutToken(node: Node | null | undefined): node is HTMLElement {
   return (
-    node instanceof HTMLElement && (Boolean(node.dataset.composerSlashToken) || node.dataset.resourceType === "skill")
+    node instanceof HTMLElement &&
+    (Boolean(node.dataset.composerSlashToken) || Boolean(node.dataset.composerScionReference) || node.dataset.resourceType === "skill")
   );
 }
 
@@ -1039,7 +1172,8 @@ function isComposerTokenNode(node: Node | null | undefined): node is HTMLElement
     element.dataset?.userId ||
     element.dataset?.composerSlashToken ||
     element.dataset?.composerResource ||
-    element.dataset?.composerFile,
+    element.dataset?.composerFile ||
+    element.dataset?.composerScionReference,
   );
 }
 
@@ -1062,7 +1196,7 @@ function getAdjacentSlashTokenContext(node: Node, offset: number): { element: HT
 function replacementEndsWithWhitespace(segments: readonly ComposerSegment[] | null | undefined): boolean {
   for (let index = (segments?.length ?? 0) - 1; index >= 0; index -= 1) {
     const segment = segments?.[index];
-    if (!segment || segment.type === "mention" || segment.type === "file") {
+    if (!segment || segment.type === "mention" || segment.type === "file" || segment.type === "scion-reference") {
       continue;
     }
     const text = String(segment.text ?? "");

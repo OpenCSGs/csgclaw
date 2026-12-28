@@ -65,6 +65,39 @@ function renderConversationComposer(overrideProps: Partial<React.ComponentProps<
 }
 
 describe("ConversationComposer working activity", () => {
+  it("shows Scion reference results and applies the selected object", async () => {
+    const user = userEvent.setup();
+    const onApplyScionReference = vi.fn();
+    const reference = {
+      repository: "demo/project",
+      object_type: "review" as const,
+      object_id: "32",
+      revision: "2",
+      label: "review · #32 · v2 → release",
+      url: "https://scion.opencsg.com/demo/project/reviews/32?revision=2",
+    };
+    renderConversationComposer({
+      scionReferenceOpen: true,
+      scionReferences: [reference],
+      onApplyScionReference,
+    });
+    await user.click(screen.getByRole("option", { name: /review · #32 · v2/ }));
+    expect(onApplyScionReference).toHaveBeenCalledWith(reference);
+  });
+
+  it("offers repository switching after a repository is selected", async () => {
+    const user = userEvent.setup();
+    const onSwitchScionReferenceRepository = vi.fn();
+    renderConversationComposer({
+      scionReferenceOpen: true,
+      scionReferenceRepository: "acme/demo",
+      scionReferences: [],
+      onSwitchScionReferenceRepository,
+    });
+    await user.click(screen.getByRole("button", { name: /acme\/demo · scionReferenceSwitchRepository/ }));
+    expect(onSwitchScionReferenceRepository).toHaveBeenCalledOnce();
+  });
+
   it("shows composer errors in the standard dismissible error style", async () => {
     const user = userEvent.setup();
     const { container } = renderConversationComposer({ composerError: "Failed to fetch" });

@@ -49,14 +49,14 @@ type Task struct {
 	ScionApproved     bool   `json:"scion_approved,omitempty"`
 	// Cumulative Worker usage survives redispatch. Checkpoints are unverified
 	// work, separate from a submitted Result or an accepted deliverable.
-	WorkerTools       int64  `json:"worker_tools,omitempty"`
-	WorkerTokens      int64  `json:"worker_tokens,omitempty"`
-	WorkerToolLimit   int64  `json:"worker_tool_limit,omitempty"`
-	WorkerTokenLimit  int64  `json:"worker_token_limit,omitempty"`
-	CheckpointTurn    string `json:"checkpoint_turn,omitempty"`
-	CheckpointAttempt int    `json:"checkpoint_attempt,omitempty"`
-	CheckpointNote    string `json:"checkpoint_note,omitempty"`
-	CheckpointStep    string `json:"checkpoint_step,omitempty"`
+	WorkerTools         int64  `json:"worker_tools,omitempty"`
+	WorkerTokens        int64  `json:"worker_tokens,omitempty"`
+	CheckpointCompleted int64  `json:"checkpoint_completed,omitempty"`
+	CheckpointPending   int64  `json:"checkpoint_pending,omitempty"`
+	CheckpointTurn      string `json:"checkpoint_turn,omitempty"`
+	CheckpointAttempt   int    `json:"checkpoint_attempt,omitempty"`
+	CheckpointNote      string `json:"checkpoint_note,omitempty"`
+	CheckpointStep      string `json:"checkpoint_step,omitempty"`
 	// ParentID is a recursive relation, not a task type. Room orchestration
 	// currently exposes only one level of worker tasks below a manager task.
 	WaitingOnTaskID string `json:"waiting_on_task_id,omitempty"`

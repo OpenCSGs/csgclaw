@@ -2,9 +2,41 @@ package auth
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 )
+
+// SandboxOAuthCallbackURL returns the fixed callback on the sandbox's own
+// gateway, independently of the OAuth provider being authorized.
+func SandboxOAuthCallbackURL() (string, error) {
+	if strings.TrimSpace(os.Getenv("CSGCLAW_NAME")) == "" {
+		return "", nil
+	}
+	raw := strings.TrimSpace(os.Getenv("CSGHUB_AIGATEWAY_URL"))
+	if raw == "" {
+		raw = strings.TrimSpace(os.Getenv("CSGCLAW_LLM_BASE_URL"))
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return "", fmt.Errorf("sandbox OAuth requires an HTTPS CSGHUB_AIGATEWAY_URL or CSGCLAW_LLM_BASE_URL")
+	}
+	path := strings.TrimRight(u.Path, "/")
+	path = strings.TrimSuffix(path, "/v1")
+	u.Path = path + "/v1/sandbox-oauth/callback"
+	u.RawPath = ""
+	return u.String(), nil
+}
+
+// SandboxOAuthState adds the sandbox routing name to an independently generated
+// nonce. The complete state is still verified when the callback arrives.
+func SandboxOAuthState(nonce string) string {
+	name := strings.TrimSpace(os.Getenv("CSGCLAW_NAME"))
+	if name == "" {
+		return nonce
+	}
+	return name + ":" + nonce
+}
 
 // UsesSandboxEgress identifies the platform's outbound credential replacement.
 // Older CSGHub sandboxes supply a user access token and retain token login.
