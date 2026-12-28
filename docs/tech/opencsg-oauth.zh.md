@@ -18,7 +18,7 @@
 | --- | --- | --- |
 | STG | 已启用 `csgclaw`。桌面端完成浏览器登录、获取模型列表、使用 `deepseek-v4-flash` 聊天、刷新令牌并继续聊天。 | 保持当前登记和网关配置。 |
 | QA | `/api/v1/oauth/metadata` 可用，桌面端授权请求返回 `invalid_client`。当前测试账号无权管理 OAuth 应用。 | 请 [QA 平台管理员](https://qa.opencsg.com/admin_panel/oauth_clients) 按下方配置登记或启用应用。仍需验证登录和聊天。 |
-| PROD | 需要在 `https://opencsg.com` 验证 OAuth 发现接口。 | 确认 OAuth 上线时间、签发方、网关域名、客户端登记和测试账号。上线前使用原有 SSO。 |
+| PROD | `https://opencsg.com/api/v1/oauth/metadata` 已返回生产 OAuth 元数据。 | 确认各托管环境的网关转发、生产客户端回调登记和真实账号授权。 |
 
 ## 平台管理员登记
 
@@ -35,7 +35,7 @@
 }
 ```
 
-三个环境均登记 `http://127.0.0.1/oauth/callback`，省略端口。客户端授权和交换授权码时使用相同的完整回调地址，包含本地服务实际监听的端口，例如 `http://127.0.0.1:30301/oauth/callback`。原有 SSO 和 Scion 继续使用 `/api/v1/auth/callback`。应用通过 PKCE S256 交换授权码。授权范围 `*` 允许访问和操作账号的业务资源，并支持刷新登录状态。平台管理权限由服务端单独限制。
+为各环境的桌面端登记 `http://127.0.0.1/oauth/callback`，省略端口。客户端授权和交换授权码时使用相同的完整回调地址，包含本地服务实际监听的端口，例如 `http://127.0.0.1:30301/oauth/callback`。旧版 SSO 使用 `/api/v1/auth/callback`。CSGScion 使用生产 OpenCSG 的 OAuth 授权，桌面端和本地浏览器通过 `/oauth/callback` 接收回调。应用通过 PKCE S256 交换授权码。授权范围 `*` 允许访问和操作账号的业务资源，并支持刷新登录状态。平台管理权限由服务端单独限制。
 
 ## 托管沙箱固定回调
 
@@ -43,7 +43,9 @@
 
 授权请求的 `state` 格式为 `<CSGCLAW_NAME>:<随机 nonce>`。网关校验沙盒归属后，将原始查询参数转发到该沙盒的 `/oauth/callback`。CSGClaw 校验完整 `state`，并使用授权时相同的固定地址交换 Token。未设置沙盒名时继续使用本地回调逻辑。
 
-目标 OAuth 应用需登记对应沙盒环境的固定回调地址。GitHub 连接器需在其 OAuth 应用配置中登记该地址。旧版 SSO 仍使用原有回调流程。
+CSGScion 始终向 `https://opencsg.com` 请求授权。生产 OpenCSG 的 `csgclaw` 应用需登记各启用环境实际发送的完整 `redirect_uri`，即使沙盒位于 QA 或 STG。生产沙盒使用 `https://ai.space.opencsg.com` 作为网关时，登记 `https://ai.space.opencsg.com/v1/sandbox-oauth/callback`。核对登记时以目标沙盒「使用 OpenCSG 账号连接」实际发出的 `redirect_uri` 为准。GitHub 连接器需在其 OAuth 应用配置中登记该地址。旧版 SSO 仍使用原有回调流程。
+
+部署时先验证固定回调路由能到达网关，再用真实账号完成连接和断开。未登录时授权入口可能先跳转到登录页，这一步无法验证回调是否已登记。固定回调端点返回 404 时，需确认网关已发布该路由，并检查其是否能把请求转发到归属沙盒。
 
 ## 每个环境需要确认的内容
 

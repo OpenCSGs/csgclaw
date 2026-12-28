@@ -173,6 +173,30 @@ func TestScionRepositoryRejectsForeignOriginsAndGlobs(t *testing.T) {
 }
 
 func TestScionLoginStartsProductionAuthorizationWhileSignedInToQA(t *testing.T) {
+	for _, tc := range []struct {
+		name, sandboxName, gateway, publicBase, startURL, redirectURI string
+	}{
+		{
+			name: "local", startURL: "http://localhost:18080/",
+			redirectURI: "http://127.0.0.1:18080/oauth/callback",
+		},
+		{
+			name: "hosted", sandboxName: "sandbox-123", gateway: "https://qa.opencsg.com/aigateway/v1",
+			publicBase:  "https://qa.opencsg.com/aigateway/v1/sandboxes/sandbox-123",
+			startURL:    "http://sandbox.internal/",
+			redirectURI: "https://qa.opencsg.com/aigateway/v1/sandbox-oauth/callback",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CSGCLAW_NAME", tc.sandboxName)
+			t.Setenv("CSGHUB_AIGATEWAY_URL", tc.gateway)
+			testScionProductionLogin(t, tc.publicBase, tc.startURL, tc.redirectURI, tc.sandboxName)
+		})
+	}
+}
+
+func testScionProductionLogin(t *testing.T, publicBase, startURL, redirectURI, sandboxName string) {
+	t.Helper()
 	previousBegin := beginScionOAuth
 	t.Cleanup(func() { beginScionOAuth = previousBegin })
 	beginScionOAuth = func(ctx context.Context, callback string) (*auth.ExternalOAuthLogin, string, error) {
@@ -199,9 +223,13 @@ func TestScionLoginStartsProductionAuthorizationWhileSignedInToQA(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &Handler{apps: s}
-	const returnURL = "http://localhost:18080/#/new?team=example&agent=dev"
-	req := httptest.NewRequest(http.MethodPost, "http://localhost:18080/", strings.NewReader(`{"return_url":"`+returnURL+`"}`))
+	h := &Handler{apps: s, advertiseBaseURL: publicBase}
+	returnBase := publicBase + "/"
+	if publicBase == "" {
+		returnBase = startURL
+	}
+	returnURL := returnBase + "#/new?team=example&agent=dev"
+	req := httptest.NewRequest(http.MethodPost, startURL, strings.NewReader(`{"return_url":"`+returnURL+`"}`))
 	req.SetPathValue("resource_id", resource.InstallationID)
 	rec := httptest.NewRecorder()
 	h.handleScionLogin(rec, req)
@@ -224,12 +252,17 @@ func TestScionLoginStartsProductionAuthorizationWhileSignedInToQA(t *testing.T) 
 	query := loginURL.Query()
 	if loginURL.Scheme+"://"+loginURL.Host+loginURL.Path != "https://opencsg.com/api/v1/oauth/authorize" ||
 		query.Get("client_id") != "csgclaw" || query.Get("code_challenge_method") != "S256" ||
-		query.Get("redirect_uri") != "http://127.0.0.1:18080/oauth/callback" || query.Get("state") == "" {
+		query.Get("redirect_uri") != redirectURI || query.Get("state") == "" {
 		t.Fatal("expected production OAuth with PKCE")
+	}
+	statePrefix, _, hasPrefix := strings.Cut(query.Get("state"), ":")
+	if hasPrefix != (sandboxName != "") || (hasPrefix && statePrefix != sandboxName) {
+		t.Fatal("only hosted authorization should carry the sandbox routing prefix")
 	}
 	callback := httptest.NewRequest(http.MethodGet, "/oauth/callback?"+url.Values{"state": {query.Get("state")}, "iss": {"https://wrong.example"}, "code": {"fixture"}}.Encode(), nil)
 	result := httptest.NewRecorder()
-	h.handleAuthCallback(result, callback)
+	routes := h.Routes()
+	routes.ServeHTTP(result, callback)
 	if !strings.Contains(result.Body.String(), "OpenCSG authorization failed") {
 		t.Fatal("the callback must reach Scion token validation")
 	}
@@ -243,7 +276,7 @@ func TestScionLoginStartsProductionAuthorizationWhileSignedInToQA(t *testing.T) 
 		t.Fatal("QA workspace login must not invalidate distinct Scion authorization")
 	}
 
-	req = httptest.NewRequest(http.MethodPost, "http://localhost:18080/", strings.NewReader(`{"return_url":"`+returnURL+`","complete_in_new_tab":true}`))
+	req = httptest.NewRequest(http.MethodPost, startURL, strings.NewReader(`{"return_url":"`+returnURL+`","complete_in_new_tab":true}`))
 	req.SetPathValue("resource_id", resource.InstallationID)
 	rec = httptest.NewRecorder()
 	h.handleScionLogin(rec, req)
@@ -256,9 +289,32 @@ func TestScionLoginStartsProductionAuthorizationWhileSignedInToQA(t *testing.T) 
 		}
 	}
 	result = httptest.NewRecorder()
-	h.handleAuthCallback(result, callback)
+	routes.ServeHTTP(result, callback)
 	if result.Code != http.StatusBadRequest || strings.Contains(result.Body.String(), "window.close()") {
 		t.Fatal("a replayed callback must leave the authorization error visible")
+	}
+}
+
+func TestScionLoginReportsInvalidSandboxCallbackConfiguration(t *testing.T) {
+	t.Setenv("CSGCLAW_NAME", "sandbox-123")
+	t.Setenv("CSGHUB_AIGATEWAY_URL", "http://gateway.internal")
+	s, err := apps.NewService("", apps.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	resource, err := s.Create(t.Context(), "", apps.CreateRequest{AppID: "scion", Kind: apps.KindCLI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{apps: s, advertiseBaseURL: "https://gateway.example.test/v1/sandboxes/sandbox-123"}
+	req := httptest.NewRequest(http.MethodPost, "http://sandbox.internal/", strings.NewReader(`{}`))
+	req.SetPathValue("resource_id", resource.InstallationID)
+	rec := httptest.NewRecorder()
+	h.handleScionLogin(rec, req)
+	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), `"code":"scion_callback_unavailable"`) ||
+		strings.Contains(rec.Body.String(), "gateway.internal") || len(h.scionLogins) != 0 {
+		t.Fatalf("unexpected callback configuration response: %d %s", rec.Code, rec.Body.String())
 	}
 }
 

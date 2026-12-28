@@ -9,6 +9,22 @@ import (
 )
 
 func TestExternalOAuthDoesNotChangeWorkspaceLogin(t *testing.T) {
+	for _, tc := range []struct {
+		name, sandboxName, gateway, redirectURI string
+	}{
+		{"local", "", "", "http://127.0.0.1:30971/oauth/callback"},
+		{"hosted", "sandbox-123", "https://qa.opencsg.com/aigateway/v1", "https://qa.opencsg.com/aigateway/v1/sandbox-oauth/callback"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CSGCLAW_NAME", tc.sandboxName)
+			t.Setenv("CSGHUB_AIGATEWAY_URL", tc.gateway)
+			testExternalOAuthGrant(t, tc.redirectURI)
+		})
+	}
+}
+
+func testExternalOAuthGrant(t *testing.T, redirectURI string) {
+	t.Helper()
 	store := newTestStore(t)
 	original := Record{Account: Account{UserID: "workspace", BaseURL: QACSGHubBaseURL}, Tokens: Tokens{AccessToken: "existing"}}
 	if err := store.Save(original); err != nil {
@@ -49,8 +65,14 @@ func TestExternalOAuthDoesNotChangeWorkspaceLogin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, _ := url.Parse(loginURL)
+	u, err := url.Parse(loginURL)
+	if err != nil {
+		t.Fatal(err)
+	}
 	authorize = u.Query()
+	if authorize.Get("redirect_uri") != redirectURI {
+		t.Fatalf("unexpected authorization callback %q", authorize.Get("redirect_uri"))
+	}
 	values := url.Values{"state": {pending.State()}, "iss": {DefaultOpenCSGBaseURL}, "code": {"one-use"}}
 	bad := url.Values{"state": {pending.State()}, "iss": {StageOpenCSGBaseURL}, "code": {"one-use"}}
 	if _, err := service.CompleteExternalOAuth(t.Context(), pending, bad); err == nil || exchanges != 0 {

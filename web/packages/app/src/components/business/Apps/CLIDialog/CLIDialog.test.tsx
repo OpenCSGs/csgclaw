@@ -584,7 +584,7 @@ it("starts OpenCSG authorization without choosing a repository", async () => {
   };
   vi.mocked(createAppResource).mockResolvedValue(configured);
   vi.mocked(fetchAppResource).mockResolvedValue(configured);
-  vi.mocked(beginScionLogin).mockResolvedValue({ login_url: "" });
+  vi.mocked(beginScionLogin).mockRejectedValue({ code: "scion_callback_unavailable" });
   render(<CLIDialog definition={scion} existing={null} t={t} onClose={vi.fn()} onChanged={vi.fn()} />);
 
   const connect = screen.getByRole("button", { name: "Connect with OpenCSG" });
@@ -598,6 +598,10 @@ it("starts OpenCSG authorization without choosing a repository", async () => {
   });
   expect(startCLIOperation).not.toHaveBeenCalled();
   expect(createAppResource).toHaveBeenCalledWith(expect.objectContaining({ credentials: {} }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The CSGScion authorization callback is misconfigured. Contact your deployment administrator.",
+  );
+  expect(connect).toBeEnabled();
 });
 
 it("shows the GitHub device code and browser link only while authorization is pending", async () => {

@@ -4769,6 +4769,7 @@ export const messages = {
       scion_repository_required: "请为这个智能体授权一个 CSGScion 仓库。",
       scion_invalid_repository: "请输入包含所有者和仓库名的 CSGScion 链接。",
       scion_login_unavailable: "暂时无法启动 CSGScion 登录，请重试。",
+      scion_callback_unavailable: "CSGScion 授权回调配置有误，请联系部署管理员。",
       cli_operation_failed: "连接器操作未完成，请重试。",
       app_not_found: "找不到此连接器，请刷新列表。",
       app_mcp_connection_closed: "MCP 会话已断开，请检查服务状态。",
@@ -9894,6 +9895,8 @@ export const messages = {
       scion_repository_required: "Authorize a CSGScion repository for this agent.",
       scion_invalid_repository: "Enter a CSGScion URL that includes the owner and repository name.",
       scion_login_unavailable: "CSGScion sign-in is unavailable. Try again.",
+      scion_callback_unavailable:
+        "The CSGScion authorization callback is misconfigured. Contact your deployment administrator.",
       cli_operation_failed: "The connector operation could not be completed. Try again.",
       app_not_found: "This connector was not found. Refresh the list.",
       app_mcp_connection_closed: "The MCP session closed. Check the service status.",

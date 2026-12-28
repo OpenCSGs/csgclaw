@@ -132,14 +132,14 @@ func (h *Handler) handleScionLogin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if fixed, err := auth.SandboxOAuthCallbackURL(); err != nil {
-		writeCodedAPIError(w, http.StatusBadGateway, "scion_login_unavailable", "Scion sign-in is unavailable")
+		writeCodedAPIError(w, http.StatusBadGateway, "scion_callback_unavailable", err.Error())
 		return
 	} else if fixed != "" {
 		callbackURL = fixed
 	}
 	callback, err := url.Parse(callbackURL)
 	if err != nil || callback.Host == "" {
-		writeCodedAPIError(w, http.StatusBadRequest, "scion_login_unavailable", "Scion sign-in is unavailable")
+		writeCodedAPIError(w, http.StatusBadRequest, "scion_callback_unavailable", "Scion sign-in requires a trusted callback URL")
 		return
 	}
 	oauth, loginURL, err := beginScionOAuth(r.Context(), callback.String())
