@@ -107,6 +107,27 @@ type Credentials struct {
 	AppSecret string            `json:"app_secret,omitempty"`
 	Headers   map[string]string `json:"headers,omitempty"`
 	Env       map[string]string `json:"env,omitempty"`
+	// OAuth2 holds credentials obtained through an OAuth authorization flow.
+	// API request handling strips this field so it can only be written by the flow.
+	OAuth2 *OAuth2Credentials `json:"oauth2,omitempty"`
+}
+
+// OAuth2Credentials is the durable grant for an OAuth-protected MCP resource.
+type OAuth2Credentials struct {
+	AccessToken  string    `json:"access_token,omitempty"`
+	RefreshToken string    `json:"refresh_token,omitempty"`
+	TokenType    string    `json:"token_type,omitempty"`
+	Expiry       time.Time `json:"expiry,omitempty"`
+	ClientID     string    `json:"client_id,omitempty"`
+	ClientSecret string    `json:"client_secret,omitempty"`
+	TokenURL     string    `json:"token_url,omitempty"`
+	AuthStyle    int       `json:"auth_style,omitempty"`
+	Scopes       []string  `json:"scopes,omitempty"`
+	RedirectURL  string    `json:"redirect_url,omitempty"`
+}
+
+func (c OAuth2Credentials) authorized() bool {
+	return c.AccessToken != "" || c.RefreshToken != ""
 }
 
 func (Credentials) String() string { return "[redacted]" }
@@ -175,6 +196,9 @@ type ProbeRequest struct {
 	InstallationID    string      `json:"installation_id,omitempty"`
 	Config            Config      `json:"config"`
 	Credentials       Credentials `json:"credentials"`
+	// resourceID keeps persisted resources attached to refreshed OAuth grants
+	// during probes that do not hydrate credentials through InstallationID.
+	resourceID string
 }
 
 type ProbeResult struct {

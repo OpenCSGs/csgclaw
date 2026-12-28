@@ -111,13 +111,18 @@ func validateConfig(c Config, appID string) error {
 	if c.AuthMode == "feishu" && appID != "feishu" {
 		return fmt.Errorf("%w: Feishu application authentication is only available for the Feishu App", ErrInvalid)
 	}
-	if c.AuthMode == "oauth2" || c.AuthMode == "connector" {
+	if c.AuthMode == "connector" {
 		if appID != "gitlab" || c.Transport != "http" || strings.TrimSpace(c.ConnectorID) == "" || strings.TrimSpace(c.GitLabBaseURL) == "" {
 			return ErrUnsupportedOAuth
 		}
 		base, err := url.Parse(c.GitLabBaseURL)
 		if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
 			return fmt.Errorf("%w: GitLab base URL must be an absolute HTTP(S) URL", ErrInvalid)
+		}
+	}
+	if c.AuthMode == "oauth2" {
+		if appID == "gitlab" || c.Transport != "http" {
+			return ErrUnsupportedOAuth
 		}
 	}
 	if c.StartupTimeoutSec > 120 || c.ToolTimeoutSec > 600 {
@@ -167,7 +172,7 @@ func (s *Service) resolve(ctx context.Context, agentID string, c Config, credent
 	return credentials, nil
 }
 
-func (s *Service) buildTransport(ctx context.Context, agentID, appID string, c Config, credentials Credentials, dirs processDirs, tokenSources ...feishutransport.TenantTokenSource) (mcp.Transport, error) {
+func (s *Service) buildTransport(ctx context.Context, agentID, appID, resourceID string, c Config, credentials Credentials, dirs processDirs, tokenSources ...feishutransport.TenantTokenSource) (mcp.Transport, error) {
 	if c.Transport == "stdio" {
 		vars := map[string]string{}
 		// Deliberately inherit only process essentials, never the host's secrets.
@@ -264,7 +269,15 @@ func (s *Service) buildTransport(ctx context.Context, agentID, appID string, c C
 	if err != nil {
 		return nil, err
 	}
-	return &mcp.StreamableClientTransport{Endpoint: c.URL, HTTPClient: client}, nil
+	transport := &mcp.StreamableClientTransport{Endpoint: c.URL, HTTPClient: client}
+	if c.AuthMode == "oauth2" {
+		handler, err := s.oauthHandler(resourceID, c, credentials)
+		if err != nil {
+			return nil, err
+		}
+		transport.OAuthHandler = handler
+	}
+	return transport, nil
 }
 
 func setHeaderValue(headers map[string]string, name, value string) {
@@ -375,6 +388,11 @@ func connectorHTTPClient(c Config, credentials Credentials, tokenSources ...feis
 			return nil, err
 		}
 	}
+	if c.AuthMode == "oauth2" {
+		if _, ok := headers["Authorization"]; ok {
+			return nil, fmt.Errorf("%w: OAuth2 manages the Authorization header", ErrInvalid)
+		}
+	}
 	switch c.AuthMode {
 	case "bearer":
 		if c.PlatformCredentialSource != "opencsg_login" {
@@ -411,7 +429,7 @@ func connectorHTTPClient(c Config, credentials Credentials, tokenSources ...feis
 		}
 	}
 	u, _ := url.Parse(c.URL)
-	client := &http.Client{Transport: &headerTransport{base: http.DefaultTransport, headers: headers, origin: u.Scheme + "://" + u.Host, tokens: tokens, manualToken: platformManualToken(c, credentials)}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Transport: &headerTransport{base: http.DefaultTransport, headers: headers, origin: u.Scheme + "://" + u.Host, tokens: tokens, manualToken: platformManualToken(c, credentials), passAuth: c.AuthMode == "oauth2"}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return client, nil
 }
 
@@ -432,6 +450,8 @@ type headerTransport struct {
 	base          http.RoundTripper
 	headers       http.Header
 	origin        string
+	// passAuth leaves 401/403 responses to the MCP SDK's OAuth handler.
+	passAuth bool
 }
 
 const mcpSessionCleanupTimeout = 5 * time.Second
@@ -498,6 +518,9 @@ func (t *headerTransport) roundTrip(req *http.Request) (*http.Response, error) {
 	}
 	response, err := t.base.RoundTrip(cloned)
 	if err == nil {
+		if t.passAuth && (response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden) {
+			return response, nil
+		}
 		if response.StatusCode == 401 || response.StatusCode == 403 || response.StatusCode >= 500 {
 			body, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
 			response.Body.Close()
@@ -518,7 +541,13 @@ func (t *headerTransport) roundTrip(req *http.Request) (*http.Response, error) {
 	return response, err
 }
 
-func (s *Service) open(ctx context.Context, agentID, appID string, c Config, credentials Credentials, dirs processDirs, skipTools bool, onToolsChanged func()) (*connection, *ProbeResult, error) {
+func (s *Service) open(ctx context.Context, agentID, appID, resourceID string, c Config, credentials Credentials, dirs processDirs, skipTools bool, onToolsChanged func()) (*connection, *ProbeResult, error) {
+	if c.AuthMode == "oauth2" && !s.supportsOAuth2App(appID) {
+		return nil, nil, ErrUnsupportedOAuth
+	}
+	if c.AuthMode == "oauth2" && (credentials.OAuth2 == nil || !credentials.OAuth2.authorized()) {
+		return nil, nil, oauthLoginRequiredError()
+	}
 	if c.PlatformCredentialSource == "opencsg_login" {
 		if _, err := s.openCSGToken(ctx, c.URL); err != nil {
 			logMCPConnectionFailure("platform_auth", agentID, appID, c, credentials, err, nil)
@@ -550,7 +579,7 @@ func (s *Service) open(ctx context.Context, agentID, appID string, c Config, cre
 			return nil, nil, connectionError("app_feishu_token_failed", "Cannot obtain a Feishu application token. Check the connector App ID/App Secret, application status and Feishu connectivity.", 0, true)
 		}
 	}
-	transport, err := s.buildTransport(ctx, agentID, appID, c, resolved, dirs, tokens)
+	transport, err := s.buildTransport(ctx, agentID, appID, resourceID, c, resolved, dirs, tokens)
 	if err != nil {
 		logMCPConnectionFailure("build_transport", agentID, appID, c, credentials, err, nil)
 		return nil, nil, err
@@ -578,6 +607,9 @@ func (s *Service) open(ctx context.Context, agentID, appID string, c Config, cre
 	if err != nil {
 		cancel()
 		detail := transportFailure(transport, err)
+		if detail == nil {
+			detail = oauthConnectionError(err)
+		}
 		logMCPConnectionFailure("initialize", agentID, appID, c, credentials, err, detail)
 		if detail != nil {
 			return nil, nil, detail

@@ -15,6 +15,7 @@ import (
 
 	"csgclaw/internal/localstore"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/sync/singleflight"
 )
 
 const installationsSection = "app_installations"
@@ -68,6 +69,10 @@ type Service struct {
 	cliDrain             chan chan struct{}
 	cliWG                sync.WaitGroup
 	mu                   sync.Mutex
+	oauthMu              sync.Mutex
+	oauthFlows           map[string]*oauthFlow
+	oauthByResource      map[string]*oauthFlow
+	oauthRefreshes       singleflight.Group
 	restoreInFlight      int
 	deferredRecoveryIDs  map[string]struct{}
 	path                 string
@@ -104,7 +109,7 @@ func NewService(statePath string, options Options) (*Service, error) {
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Service{path: statePath, options: options, packages: packages, healthWake: make(chan struct{}, 1), cliWake: make(chan struct{}, 1), cliDrain: make(chan chan struct{}), scionWake: make(chan struct{}, 1), scionDrain: make(chan chan struct{}), cliCancel: make(map[string]context.CancelFunc), entries: map[string]*entry{}, gateways: map[string]*gateway{}, ctx: ctx, cancel: cancel}
+	s := &Service{path: statePath, options: options, packages: packages, healthWake: make(chan struct{}, 1), cliWake: make(chan struct{}, 1), cliDrain: make(chan chan struct{}), scionWake: make(chan struct{}, 1), scionDrain: make(chan chan struct{}), cliCancel: make(map[string]context.CancelFunc), entries: map[string]*entry{}, gateways: map[string]*gateway{}, oauthFlows: map[string]*oauthFlow{}, oauthByResource: map[string]*oauthFlow{}, ctx: ctx, cancel: cancel}
 	if statePath != "" {
 		s.dataRoot, err = filepath.Abs(filepath.Join(filepath.Dir(statePath), "apps"))
 	} else {
@@ -190,7 +195,7 @@ func view(e *entry) Installation {
 	if e.connection != nil {
 		result.Tools = copyJSON(e.connection.tools)
 	}
-	result.CredentialsSet = map[string]bool{"token": e.record.Credentials.Token != "", "app_id": e.record.Credentials.AppID != "", "app_secret": e.record.Credentials.AppSecret != ""}
+	result.CredentialsSet = map[string]bool{"token": e.record.Credentials.Token != "", "app_id": e.record.Credentials.AppID != "", "app_secret": e.record.Credentials.AppSecret != "", "oauth": e.record.Credentials.OAuth2 != nil && e.record.Credentials.OAuth2.authorized()}
 	for key := range e.record.Credentials.Headers {
 		result.CredentialsSet["headers."+key] = true
 	}
@@ -367,8 +372,18 @@ func (s *Service) Create(ctx context.Context, agentID string, in CreateRequest) 
 		pkg.CLI = nil
 	}
 	in.Name = strings.TrimSpace(in.Name)
+	in.Credentials.OAuth2 = nil
 	in.Config = s.packageConfig(in.AppID, in.Config, in.Credentials)
 	clearConnectorOwnedCredentials(in.Config, &in.Credentials)
+	if in.Config.AuthMode == "oauth2" {
+		if !s.supportsOAuth2App(in.AppID) {
+			return Installation{}, ErrUnsupportedOAuth
+		}
+		in.Credentials.Token, in.Credentials.AppID, in.Credentials.AppSecret, in.Credentials.Env = "", "", "", nil
+		if err := validateConfig(in.Config, in.AppID); err != nil {
+			return Installation{}, err
+		}
+	}
 	protect(&in.Config, &in.Credentials)
 	clearReferencedPlatformCredentials(in.Config, &in.Credentials)
 	if in.Connect {
@@ -492,6 +507,10 @@ func (s *Service) connectWithRecovery(ctx context.Context, agentID, id string, e
 		return out, nil
 	}
 	r := copyJSON(e.record)
+	if r.Config.AuthMode == "oauth2" && !s.supportsOAuth2App(r.AppID) {
+		s.mu.Unlock()
+		return Installation{}, ErrUnsupportedOAuth
+	}
 	if err := validateConfig(r.Config, r.AppID); err != nil {
 		s.mu.Unlock()
 		return Installation{}, err
@@ -533,7 +552,7 @@ func (s *Service) connectWithRecovery(ctx context.Context, agentID, id string, e
 	old.close()
 	s.notify(agentID, revision)
 	defer cancelOperation()
-	conn, _, connectErr := s.open(operationCtx, agentID, r.AppID, r.Config, r.Credentials, dirs, false, func() { go s.refreshTools(agentID, id, generation) })
+	conn, _, connectErr := s.open(operationCtx, agentID, r.AppID, r.ResourceID, r.Config, r.Credentials, dirs, false, func() { go s.refreshTools(agentID, id, generation) })
 	s.mu.Lock()
 	e, err = s.findLocked(agentID, id)
 	if err != nil || e.generation != generation || (r.Config.AuthMode == "connector" && s.credentialGeneration != credentialGeneration) || s.ctx.Err() != nil {
@@ -703,6 +722,7 @@ func (s *Service) Probe(ctx context.Context, agentID string, in ProbeRequest) (P
 	s.mu.Lock()
 	credentialGeneration := s.credentialGeneration
 	s.mu.Unlock()
+	resourceID := in.resourceID
 	if in.InstallationID != "" {
 		s.mu.Lock()
 		e, err := s.findLocked(agentID, in.InstallationID)
@@ -711,7 +731,14 @@ func (s *Service) Probe(ctx context.Context, agentID string, in ProbeRequest) (P
 			return ProbeResult{}, err
 		}
 		in.AppID = e.record.AppID
+		resourceID = e.record.ResourceID
+		if resourceID == "" && agentID == "" {
+			resourceID = e.record.InstallationID
+		}
 		stored := e.record.Credentials
+		if in.Credentials.OAuth2 != nil {
+			in.Credentials.OAuth2 = nil
+		}
 		if in.Config.AuthMode == "connector" || in.Config.AuthMode == "oauth2" {
 			stored.Token = ""
 		}
@@ -722,6 +749,12 @@ func (s *Service) Probe(ctx context.Context, agentID string, in ProbeRequest) (P
 		return ProbeResult{}, ErrNotFound
 	}
 	in.Config = s.packageConfig(in.AppID, in.Config, in.Credentials)
+	if in.Config.AuthMode == "oauth2" && !s.supportsOAuth2App(in.AppID) {
+		return ProbeResult{}, ErrUnsupportedOAuth
+	}
+	if in.Config.AuthMode == "oauth2" && resourceID == "" {
+		return ProbeResult{}, connectionError("app_oauth_login_required", "Save this OAuth connector before testing its connection.", 0, false)
+	}
 	protect(&in.Config, &in.Credentials)
 	if err := validateConfig(in.Config, in.AppID); err != nil {
 		return ProbeResult{}, err
@@ -739,7 +772,7 @@ func (s *Service) Probe(ctx context.Context, agentID string, in ProbeRequest) (P
 		}
 	}
 	skipTools := in.SkipToolDiscovery && in.AppID == "gitlab" && in.Config.Transport == "http"
-	conn, result, err := s.open(ctx, agentID, in.AppID, in.Config, in.Credentials, dirs, skipTools, nil)
+	conn, result, err := s.open(ctx, agentID, in.AppID, resourceID, in.Config, in.Credentials, dirs, skipTools, nil)
 	if err != nil {
 		return ProbeResult{}, err
 	}

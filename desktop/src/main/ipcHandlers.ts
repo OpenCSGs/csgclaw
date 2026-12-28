@@ -190,7 +190,8 @@ function parseOAuthInput(input: unknown): DesktopOAuthInput {
   if (
     source.purpose !== "opencsg-auth" &&
     source.purpose !== "github-connector" &&
-    source.purpose !== "gitlab-connector"
+    source.purpose !== "gitlab-connector" &&
+    source.purpose !== "kling-connector"
   ) {
     throw new Error("OAuth purpose is invalid.");
   }
@@ -214,6 +215,12 @@ async function authorizeOAuthHost(
   if (purpose === "github-connector") {
     if (hostname !== "github.com") {
       throw new Error("GitHub OAuth must use github.com.");
+    }
+    return true;
+  }
+  if (purpose === "kling-connector") {
+    if (hostname !== "klingai.com") {
+      throw new Error("Kling OAuth must use klingai.com.");
     }
     return true;
   }

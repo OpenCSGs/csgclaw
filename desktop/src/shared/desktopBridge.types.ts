@@ -35,7 +35,8 @@ export const DesktopIPC = {
 export type OAuthPurpose =
   | "opencsg-auth"
   | "github-connector"
-  | "gitlab-connector";
+  | "gitlab-connector"
+  | "kling-connector";
 export type DesktopThemeSource = "system" | "light" | "dark";
 export type DesktopWindowChromeAppearance = "default" | "onboarding";
 export type DesktopUpdateChannel = "release" | "beta";

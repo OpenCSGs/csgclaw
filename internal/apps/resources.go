@@ -217,6 +217,9 @@ func (s *Service) viewLocked(e *entry) Installation {
 		item.LastError, item.LastErrorCode, item.LastErrorHTTPStatus = health.status.LastError, health.status.LastErrorCode, health.status.LastErrorHTTPStatus
 		item.Tools = copyJSON(health.tools)
 	}
+	if item.Config.AuthMode == "oauth2" && (e.record.Credentials.OAuth2 == nil || !e.record.Credentials.OAuth2.authorized()) && item.Status == "not_connected" {
+		item.Status = "authorization_required"
+	}
 	if item.Config.CredentialSource == "feishu_channel" {
 		item.Status = "needs_configuration"
 	}
@@ -319,19 +322,35 @@ func (s *Service) updateResource(ctx context.Context, id string, in UpdateReques
 		next.Enabled = *in.Enabled
 	}
 	if in.Credentials != nil {
-		next.Credentials = mergeCredentials(next.Credentials, *in.Credentials)
+		incoming := *in.Credentials
+		incoming.OAuth2 = nil
+		next.Credentials = mergeCredentials(next.Credentials, incoming)
 	}
 	if in.Config != nil {
 		next.Config = normalizeConfig(*in.Config, next.AppID, next.Credentials)
 	}
+	oldURL := resource.record.Config.URL
+	if next.Config.AuthMode == "oauth2" {
+		if !s.supportsOAuth2App(next.AppID) {
+			s.mu.Unlock()
+			return Installation{}, ErrUnsupportedOAuth
+		}
+		next.Credentials.Token, next.Credentials.AppID, next.Credentials.AppSecret, next.Credentials.Env = "", "", "", nil
+		if err := validateConfig(next.Config, next.AppID); err != nil {
+			s.mu.Unlock()
+			return Installation{}, err
+		}
+		if next.Config.URL != oldURL || resource.record.Config.AuthMode != "oauth2" {
+			next.Credentials.OAuth2 = nil
+		}
+	} else {
+		next.Credentials.OAuth2 = nil
+	}
 	clearConnectorOwnedCredentials(next.Config, &next.Credentials)
 	protect(&next.Config, &next.Credentials)
 	clearReferencedPlatformCredentials(next.Config, &next.Credentials)
-	if next.Config.AuthMode == "oauth2" {
-		s.mu.Unlock()
-		return Installation{}, ErrUnsupportedOAuth
-	}
 	next.UpdatedAt = time.Now().UTC()
+	s.cancelOAuthFlow(id)
 	if err = s.persistLocked(id, &next); err != nil {
 		s.mu.Unlock()
 		return Installation{}, err
@@ -393,6 +412,7 @@ func (s *Service) updateResource(ctx context.Context, id string, in UpdateReques
 }
 
 func (s *Service) deleteResource(ctx context.Context, id string) error {
+	s.cancelOAuthFlow(id)
 	s.mu.Lock()
 	var skillBindings []Installation
 	for _, e := range s.entries {
@@ -490,7 +510,7 @@ func (s *Service) ProbeResourceUpdateResult(ctx context.Context, id string, expe
 	if in.Credentials != nil {
 		r.Credentials = mergeCredentials(r.Credentials, *in.Credentials)
 	}
-	return s.Probe(ctx, "", ProbeRequest{AppID: r.AppID, Config: r.Config, Credentials: r.Credentials, SkipToolDiscovery: in.BackgroundToolDiscovery})
+	return s.Probe(ctx, "", ProbeRequest{AppID: r.AppID, Config: r.Config, Credentials: r.Credentials, SkipToolDiscovery: in.BackgroundToolDiscovery, resourceID: id})
 }
 func (s *Service) UpdateResourceAt(ctx context.Context, id string, in UpdateRequest, expected time.Time) (Installation, error) {
 	return s.updateResource(ctx, id, in, expected)

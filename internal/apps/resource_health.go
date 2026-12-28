@@ -37,6 +37,11 @@ func (s *Service) CheckResource(ctx context.Context, id string, force bool) (Ins
 		return out, nil
 	}
 	previous := e.resourceHealth
+	if e.record.Config.AuthMode == "oauth2" && (e.record.Credentials.OAuth2 == nil || !e.record.Credentials.OAuth2.authorized()) {
+		out := s.viewLocked(e)
+		s.mu.Unlock()
+		return out, nil
+	}
 	if previous != nil && previous.version.Equal(e.record.UpdatedAt) && (previous.checking || (!force && time.Since(previous.checkedAt) < resourceHealthTTL)) {
 		out := s.viewLocked(e)
 		s.mu.Unlock()
@@ -47,7 +52,7 @@ func (s *Service) CheckResource(ctx context.Context, id string, force bool) (Ins
 	e.resourceHealth = health
 	s.mu.Unlock()
 	// Probe enforces the configured startup and tool-discovery timeouts.
-	result, probeErr := s.Probe(ctx, "", ProbeRequest{AppID: r.AppID, Config: r.Config, Credentials: r.Credentials})
+	result, probeErr := s.Probe(ctx, "", ProbeRequest{AppID: r.AppID, Config: r.Config, Credentials: r.Credentials, resourceID: id})
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current, err := s.findLocked("", id)

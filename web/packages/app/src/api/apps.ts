@@ -278,6 +278,10 @@ export function beginScionLogin(
   });
 }
 
+export function startAppOAuth(resourceID: string): Promise<{ auth_url: string }> {
+  return post(`/api/v1/connectors/resources/${encodeURIComponent(resourceID)}/oauth/start`);
+}
+
 export function disconnectScionAccount(resourceID: string) {
   return del(`/api/v1/connectors/resources/${encodeURIComponent(resourceID)}/scion/login`);
 }

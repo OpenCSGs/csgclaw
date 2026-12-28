@@ -409,6 +409,10 @@ func connectorLocalCallbackURL(r *http.Request, _ string) string {
 	} else if fixed != "" {
 		return fixed
 	}
+	return localRequestCallbackURL(r, githubConnectorCallbackPath)
+}
+
+func localRequestCallbackURL(r *http.Request, path string) string {
 	if r == nil {
 		return ""
 	}
@@ -426,7 +430,7 @@ func connectorLocalCallbackURL(r *http.Request, _ string) string {
 	u := url.URL{
 		Scheme: scheme,
 		Host:   host,
-		Path:   githubConnectorCallbackPath,
+		Path:   path,
 	}
 	return u.String()
 }

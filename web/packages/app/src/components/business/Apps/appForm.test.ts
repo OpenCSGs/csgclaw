@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AppDefinition, AppInstallation } from "@/api/apps";
-import { appFormPayload, initialAppForm } from "./appForm";
+import { appDescription, appFormPayload, appName, initialAppForm } from "./appForm";
+import { createTranslator } from "@/shared/i18n";
 
 const definition: AppDefinition = {
   app_id: "gitlab",
@@ -160,5 +161,27 @@ describe("Catalog connection defaults", () => {
   });
   it("does not replace saved configuration with newer catalog defaults", () => {
     expect(initialAppForm(configured, installation).config).toMatchObject(installation.config);
+  });
+  it("presents Kling AI with its OAuth2 catalog defaults", () => {
+    const kling: AppDefinition = {
+      ...definition,
+      app_id: "kling",
+      name: "Kling AI",
+      auth_methods: ["oauth2"],
+      oauth_supported: true,
+      config_schema: {
+        properties: {
+          url: { type: "string", default: "https://klingai.com/mcp/plugin" },
+          auth_mode: { type: "string", default: "oauth2" },
+        },
+      },
+    };
+    const t = createTranslator("en");
+    expect(appName("kling", t, "Kling AI")).toBe("Kling AI");
+    expect(appDescription(kling, t)).toBe(t("appKlingDescription"));
+    expect(initialAppForm(kling, null).config).toMatchObject({
+      url: "https://klingai.com/mcp/plugin",
+      auth_mode: "oauth2",
+    });
   });
 });

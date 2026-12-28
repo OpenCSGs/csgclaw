@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode, type ComponentProps } from "react";
 import { Eye, EyeOff, CircleCheck, CircleAlert } from "lucide-react";
-import type { AppConfig, AppDefinition, AppInstallation, AppProbeResult } from "@/api/apps";
+import {
+  startAppOAuth,
+  type AppConfig,
+  type AppDefinition,
+  type AppInstallation,
+  type AppProbeResult,
+} from "@/api/apps";
 import { errorMessage } from "@/api/client";
 import {
   Button,
@@ -18,6 +24,8 @@ import {
 } from "@/components/ui";
 import type { TranslateFn } from "@/models/conversations";
 import { localizeAPIError } from "@/shared/i18n";
+import { getDesktopBridge } from "@/shared/platform/desktopBridge";
+import { prepareOAuthNavigation } from "@/shared/platform/externalNavigation";
 import {
   appFormPayload,
   defaultPlatformCredentialSource,
@@ -62,8 +70,10 @@ export function AppSettingsDialog({
   onSave,
 }: Props) {
   const [form, setForm] = useState<AppForm>(() => initialAppForm(definition, existing));
-  const [busy, setBusy] = useState<"probe" | "save" | "connect" | "">("");
+  const [busy, setBusy] = useState<"probe" | "save" | "connect" | "authorize" | "">("");
   const [error, setError] = useState("");
+  const [oauthWaiting, setOAuthWaiting] = useState(false);
+  const [oauthBlockedURL, setOAuthBlockedURL] = useState("");
   const [probe, setProbe] = useState<{ signature: string; result: AppProbeResult } | null>(null);
   const signature = JSON.stringify(form);
   const [initialSignature] = useState(signature);
@@ -82,6 +92,17 @@ export function AppSettingsDialog({
   const platformSource = config.platform_credential_source || defaultPlatformCredentialSource(config);
   const appCredentials = config.auth_mode === "feishu";
   const oauthUnsupported = config.auth_mode === "oauth2" && !definition.oauth_supported;
+  const globalOAuth = globalResource && config.auth_mode === "oauth2" && definition.oauth_supported;
+  const oauthDirty = signature !== initialSignature;
+  const oauthSignedIn = Boolean(existing?.credentials_set?.oauth);
+  useEffect(() => {
+    if (existing?.status === "connected" || existing?.last_error_code) {
+      setOAuthWaiting(false);
+    }
+    if (existing?.status === "connected") {
+      setOAuthBlockedURL("");
+    }
+  }, [existing?.status, existing?.last_error_code]);
   const hasSavedCredential = (key: string) =>
     Boolean(existing?.credentials_set[key]) &&
     !(
@@ -123,6 +144,36 @@ export function AppSettingsDialog({
     } catch (failure) {
       setError(localizeAPIError(failure, t) || errorMessage(failure, t("appActionFailed")));
       setProbe(null);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function authorizeOAuth() {
+    if (!existing || !globalOAuth || oauthDirty || !requiredFieldsFilled || busy) return;
+    setBusy("authorize");
+    setError("");
+    setOAuthBlockedURL("");
+    const navigation = prepareOAuthNavigation("kling-connector");
+    try {
+      const result = await startAppOAuth(existing.installation_id);
+      const authURL = safeOAuthURL(result.auth_url);
+      if (!authURL) {
+        navigation.close();
+        setError(t("appOAuthOpenFailed"));
+        return;
+      }
+      const opened = await navigation.open(authURL);
+      if (!opened) {
+        navigation.close();
+        setOAuthBlockedURL(authURL);
+        setError(t("appOAuthOpenFailed"));
+        return;
+      }
+      setOAuthWaiting(true);
+    } catch (failure) {
+      navigation.close();
+      setError(localizeAPIError(failure, t) || errorMessage(failure, t("appActionFailed")));
     } finally {
       setBusy("");
     }
@@ -489,6 +540,23 @@ export function AppSettingsDialog({
             </div>
           ) : null}
           {probe && !tested ? <p className={styles.hint}>{t("appProbeStale")}</p> : null}
+          {oauthWaiting && existing?.status !== "connected" && !existing?.last_error_code ? (
+            <p className={styles.hint} role="status">
+              {t("appOAuthWaiting")}
+            </p>
+          ) : null}
+          {oauthBlockedURL && !getDesktopBridge() ? (
+            <p className={styles.hint}>
+              <a href={oauthBlockedURL} target="_blank" rel="noopener noreferrer">
+                {t("appOAuthOpenLink")}
+              </a>
+            </p>
+          ) : null}
+          {existing && globalOAuth && oauthDirty ? (
+            <p className={styles.hint} role="status">
+              {t("appOAuthSaveFirstHint")}
+            </p>
+          ) : null}
           {!tested ? savedConnectionStatus : null}
           {resourceDetails}
           <div ref={probeResultRef}>
@@ -530,28 +598,72 @@ export function AppSettingsDialog({
               {t("appSaveConfiguration")}
             </Button>
           ) : null}
-          <Button
-            size="md"
-            variant="secondaryGray"
-            disabled={Boolean(busy) || !requiredFieldsFilled || oauthUnsupported}
-            loading={busy === "probe"}
-            onClick={() => void execute("probe")}
-          >
-            {t("appTestConnection")}
-          </Button>
-          <Button
-            size="md"
-            variant="primary"
-            disabled={Boolean(busy) || !requiredFieldsFilled || !tested || oauthUnsupported}
-            loading={busy === (globalResource ? "save" : "connect")}
-            onClick={() => void execute(globalResource ? "save" : "connect")}
-          >
-            {globalResource ? t("appSaveConfiguration") : existing ? t("appSaveAndConnect") : t("appAddAndConnect")}
-          </Button>
+          {globalOAuth && existing ? (
+            <Button
+              size="md"
+              variant="secondaryGray"
+              disabled={Boolean(busy) || !requiredFieldsFilled || oauthUnsupported || !oauthDirty}
+              loading={busy === "save"}
+              onClick={() => void execute("save")}
+            >
+              {t("appSaveConfiguration")}
+            </Button>
+          ) : null}
+          {!globalOAuth ? (
+            <Button
+              size="md"
+              variant="secondaryGray"
+              disabled={Boolean(busy) || !requiredFieldsFilled || oauthUnsupported}
+              loading={busy === "probe"}
+              onClick={() => void execute("probe")}
+            >
+              {t("appTestConnection")}
+            </Button>
+          ) : null}
+          {globalOAuth && existing ? (
+            <Button
+              size="md"
+              variant="primary"
+              disabled={Boolean(busy) || !requiredFieldsFilled || oauthUnsupported || oauthDirty}
+              loading={busy === "authorize"}
+              onClick={() => void authorizeOAuth()}
+            >
+              {t(oauthSignedIn ? "appOAuthReauthorize" : "appOAuthSignIn", {
+                name: appName(definition.app_id, t, definition.name),
+              })}
+            </Button>
+          ) : (
+            <Button
+              size="md"
+              variant="primary"
+              disabled={Boolean(busy) || !requiredFieldsFilled || oauthUnsupported || (!globalOAuth && !tested)}
+              loading={busy === (globalResource ? "save" : "connect")}
+              onClick={() => void execute(globalResource ? "save" : "connect")}
+            >
+              {globalResource ? t("appSaveConfiguration") : existing ? t("appSaveAndConnect") : t("appAddAndConnect")}
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </DialogRoot>
   );
+}
+
+function safeOAuthURL(raw: string): string {
+  try {
+    const url = new URL(raw);
+    if (url.username || url.password) return "";
+    if (url.protocol === "https:") return raw;
+    if (
+      url.protocol === "http:" &&
+      (url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]")
+    ) {
+      return raw;
+    }
+    return "";
+  } catch {
+    return "";
+  }
 }
 
 function AppValueFields({

@@ -48,7 +48,30 @@ func (s *Service) Definition(appID string) (Definition, error) {
 	authMethods := pkg.MCP.AuthMethods
 	return Definition{Kind: KindMCP, AppID: appID, Name: pkg.Manifest.Interface.DisplayName, Description: pkg.Manifest.Description,
 		Version: pkg.Manifest.Version, Interface: pkg.Manifest.Interface, ConfigSchema: configSchema(appID, pkg.MCP.config()),
-		AuthMethods: authMethods, OAuthSupported: false}, nil
+		AuthMethods: authMethods, OAuthSupported: supportsOAuth2(authMethods)}, nil
+}
+
+func supportsOAuth2(methods []string) bool {
+	for _, method := range methods {
+		if method == "oauth2" {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) supportsOAuth2App(appID string) bool {
+	pkg, ok := s.packages[appID]
+	return ok && pkg.MCP != nil && supportsOAuth2(pkg.MCP.AuthMethods)
+}
+
+// IsOAuth2Config reports whether the normalized effective auth mode of a
+// resource is OAuth2. Callers use it to avoid probing before the user signs in.
+func (s *Service) IsOAuth2Config(appID string, config Config) bool {
+	if !s.supportsOAuth2App(appID) {
+		return false
+	}
+	return s.packageConfig(appID, config, Credentials{}).AuthMode == "oauth2"
 }
 
 func configSchema(appID string, defaults Config) map[string]any {

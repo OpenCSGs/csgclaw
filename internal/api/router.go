@@ -208,6 +208,7 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 			r.Post("/resources:probe", h.handleConnectorResourceProbe)
 			r.Post("/resources/{resource_id}/scion/login", h.handleScionLogin)
 			r.Delete("/resources/{resource_id}/scion/login", h.handleScionLogout)
+			r.Post("/resources/{resource_id}/oauth/start", h.handleAppResourceOAuthStart)
 			r.Post("/resources/{resource_id}/cli/{cli_action:connect|login|logout|disconnect|check}", h.handleConnectorCLI)
 			r.Get("/resources/{resource_id}/cli/sessions/{session_id}", h.handleConnectorCLI)
 			r.Delete("/resources/{resource_id}/cli/sessions/{session_id}", h.handleConnectorCLI)
@@ -215,6 +216,7 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 			r.Patch("/resources/{resource_id}", h.handleConnectorResources)
 			r.Delete("/resources/{resource_id}", h.handleConnectorResources)
 			r.Get("/", h.handleConnectors)
+			r.Get("/oauth/callback", h.handleAppResourceOAuthCallback)
 			r.Route("/gitlab", func(r chi.Router) {
 				r.Get("/", h.handleGitLabConnector)
 				r.Put("/config", h.handleGitLabConnectorConfig)

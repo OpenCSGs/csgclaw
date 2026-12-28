@@ -18,7 +18,7 @@ export type DesktopBrowserState = {
 };
 
 export type DesktopPlatform = "darwin" | "win32" | "linux";
-export type DesktopOAuthPurpose = "opencsg-auth" | "github-connector" | "gitlab-connector";
+export type DesktopOAuthPurpose = "opencsg-auth" | "github-connector" | "gitlab-connector" | "kling-connector";
 export type DesktopThemeSource = "system" | "light" | "dark";
 export type DesktopWindowChromeAppearance = "default" | "onboarding";
 export type DesktopUpdateChannel = "release" | "beta";

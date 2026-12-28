@@ -1,5 +1,5 @@
 import type { ComponentProps } from "react";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Routes, Route, useLocation, useNavigate } from "react-router-dom";
@@ -710,4 +710,214 @@ it("offers GitHub sign-in by default and keeps the MCP preset under advanced set
   expect(screen.queryByDisplayValue(url)).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: /Advanced setup/ }));
   expect(screen.getByDisplayValue(url)).toBeVisible();
+});
+
+const klingDefinition: AppDefinition = {
+  ...definition,
+  app_id: "kling",
+  name: "Kling AI",
+  interface: { displayName: "Kling AI", shortDescription: "Generate videos and images with Kling AI" },
+  config_schema: {
+    type: "object",
+    properties: {
+      url: { type: "string", default: "https://klingai.com/mcp/plugin" },
+      auth_mode: { type: "string", default: "oauth2" },
+    },
+  },
+  auth_methods: ["oauth2"],
+  oauth_supported: true,
+};
+
+function klingResource(overrides: Partial<AppInstallation> = {}): AppInstallation {
+  return {
+    installation_id: "kling-1",
+    agent_id: "",
+    app_id: "kling",
+    name: "Kling AI",
+    kind: "mcp",
+    enabled: true,
+    disconnected: false,
+    status: "authorization_required",
+    config: { transport: "http", url: "https://klingai.com/mcp/plugin", auth_mode: "oauth2" },
+    credentials_set: { oauth: false },
+    tools: [],
+    bindings: [],
+    created_at: "",
+    updated_at: "",
+    ...overrides,
+  };
+}
+
+it("saves a Kling OAuth2 connector without probing, then signs in from the saved dialog", async () => {
+  const authURL = "https://klingai.com/auth/authorize?client_id=client-1&state=state-1";
+  let resources: AppInstallation[] = [];
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    const path = String(url);
+    if (path.endsWith("catalog")) return Response.json({ items: [klingDefinition] });
+    if (path.endsWith("oauth/start")) return Response.json({ auth_url: authURL });
+    if (init?.method === "POST" && path.endsWith("resources")) {
+      const body = JSON.parse(String(init.body));
+      expect(body).toMatchObject({
+        app_id: "kling",
+        name: "Kling AI",
+        config: { transport: "http", url: "https://klingai.com/mcp/plugin", auth_mode: "oauth2" },
+      });
+      resources = [klingResource({ config: body.config })];
+      return Response.json(resources[0], { status: 201 });
+    }
+    return Response.json({ items: resources });
+  });
+  vi.stubGlobal("fetch", fetch);
+  const popup = { opener: null as Window | null, location: { href: "about:blank" }, close: vi.fn() };
+  const openSpy = vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
+  try {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <GlobalAppsPanel embedded search="Kling AI" t={t} />
+      </MemoryRouter>,
+    );
+    await user.click(await screen.findByRole("button", { name: /Kling AI/ }));
+    const addDialog = within(screen.getByRole("dialog"));
+    expect(addDialog.getByRole("heading", { name: "Add Kling AI" })).toBeVisible();
+    expect(addDialog.getByLabelText("MCP service URL")).toHaveValue("https://klingai.com/mcp/plugin");
+    expect(addDialog.queryByRole("button", { name: "Test connection" })).not.toBeInTheDocument();
+    const save = addDialog.getByRole("button", { name: "Save configuration" });
+    expect(save).toBeEnabled();
+    await user.click(save);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await screen.findByText("Authorization required")).toBeVisible();
+
+    await user.click(within(screen.getByRole("article")).getByRole("button"));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByRole("heading", { name: "Settings for Kling AI" })).toBeVisible();
+    expect(dialog.queryByRole("button", { name: "Test connection" })).not.toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Save configuration" })).toBeDisabled();
+    const signIn = dialog.getByRole("button", { name: "Sign in with Kling AI" });
+    expect(signIn).toBeEnabled();
+    await user.click(signIn);
+    await waitFor(() => expect(popup.location.href).toBe(authURL));
+    expect(
+      fetch.mock.calls.some(
+        ([url, init]) =>
+          String(url).endsWith("api/v1/connectors/resources/kling-1/oauth/start") && init?.method === "POST",
+      ),
+    ).toBe(true);
+    expect(await screen.findByText(t("appOAuthWaiting"))).toBeVisible();
+    expect(openSpy).toHaveBeenCalledWith("about:blank", "_blank");
+  } finally {
+    openSpy.mockRestore();
+  }
+});
+
+it("shows the authorization link when the browser blocks the sign-in window", async () => {
+  const authURL = "https://klingai.com/auth/authorize?client_id=client-1&state=state-1";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ auth_url: authURL })),
+  );
+  const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+  try {
+    const user = userEvent.setup();
+    render(
+      <AppSettingsDialog
+        globalResource
+        definition={klingDefinition}
+        existing={klingResource()}
+        t={t}
+        onClose={vi.fn()}
+        onProbe={vi.fn()}
+        onSave={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Sign in with Kling AI" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(t("appOAuthOpenFailed"));
+    expect(screen.getByRole("link", { name: t("appOAuthOpenLink") })).toHaveAttribute("href", authURL);
+    expect(screen.queryByText(t("appOAuthWaiting"))).not.toBeInTheDocument();
+    expect(openSpy).toHaveBeenNthCalledWith(1, "about:blank", "_blank");
+    expect(openSpy).toHaveBeenNthCalledWith(2, authURL, "_blank");
+  } finally {
+    openSpy.mockRestore();
+  }
+});
+
+it("rejects unsafe authorization URLs before opening the browser", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ auth_url: "http://169.254.169.254/latest/meta-data" })),
+  );
+  const popup = { opener: null as Window | null, location: { href: "about:blank" }, close: vi.fn() };
+  const openSpy = vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
+  try {
+    const user = userEvent.setup();
+    render(
+      <AppSettingsDialog
+        globalResource
+        definition={klingDefinition}
+        existing={klingResource()}
+        t={t}
+        onClose={vi.fn()}
+        onProbe={vi.fn()}
+        onSave={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Sign in with Kling AI" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(t("appOAuthOpenFailed"));
+    expect(screen.queryByRole("link", { name: t("appOAuthOpenLink") })).not.toBeInTheDocument();
+    expect(popup.close).toHaveBeenCalled();
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    expect(openSpy).toHaveBeenCalledWith("about:blank", "_blank");
+    expect(popup.location.href).toBe("about:blank");
+  } finally {
+    openSpy.mockRestore();
+  }
+});
+
+it("shows a declined Kling reauthorization error without disconnecting", async () => {
+  const resource = klingResource({
+    status: "connected",
+    credentials_set: { oauth: true },
+    last_error_code: "app_oauth_authorization_denied",
+    last_error: "Authorization was declined.",
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) =>
+      Response.json({ items: String(path).endsWith("catalog") ? [klingDefinition] : [resource] }),
+    ),
+  );
+  const user = userEvent.setup();
+  render(
+    <MemoryRouter>
+      <GlobalAppsPanel embedded search="Kling AI" t={t} />
+    </MemoryRouter>,
+  );
+  await user.click(within(await screen.findByRole("article")).getByRole("button"));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByText("Connected")).toBeVisible();
+  expect(dialog.getByRole("alert")).toHaveTextContent(t("errors.app_oauth_authorization_denied"));
+});
+
+it("requires saving edited settings before reauthorizing Kling AI", async () => {
+  const user = userEvent.setup();
+  render(
+    <AppSettingsDialog
+      globalResource
+      definition={klingDefinition}
+      existing={klingResource({ status: "connected", credentials_set: { oauth: true } })}
+      t={t}
+      onClose={vi.fn()}
+      onProbe={vi.fn()}
+      onSave={vi.fn()}
+    />,
+  );
+  const reauthorize = screen.getByRole("button", { name: "Reauthorize Kling AI" });
+  expect(reauthorize).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Save configuration" })).toBeDisabled();
+  const url = screen.getByLabelText("MCP service URL");
+  await user.clear(url);
+  await user.type(url, "https://klingai.com/mcp/plugin-cn");
+  expect(reauthorize).toBeDisabled();
+  expect(screen.getByText(t("appOAuthSaveFirstHint"))).toBeVisible();
+  expect(screen.getByRole("button", { name: "Save configuration" })).toBeEnabled();
 });

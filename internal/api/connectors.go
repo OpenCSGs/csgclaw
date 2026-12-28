@@ -465,7 +465,7 @@ func writeConnectorError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.As(err, &detail):
 		code, message = detail.Code, detail.Message
-		if errors.Is(err, apps.ErrInvalid) {
+		if errors.Is(err, apps.ErrInvalid) || detail.HTTPStatus == http.StatusBadRequest {
 			status = http.StatusBadRequest
 		}
 	case errors.Is(err, apps.ErrNotFound):
@@ -538,6 +538,13 @@ func (h *Handler) handleConnectorResources(w http.ResponseWriter, r *http.Reques
 			status = http.StatusCreated
 			break
 		}
+		if h.apps.IsOAuth2Config(req.AppID, req.Config) {
+			// OAuth resources are saved before the browser grant exists; the
+			// authorization flow probes and records health after callback.
+			result, err = h.apps.Create(r.Context(), "", req)
+			status = http.StatusCreated
+			break
+		}
 		unlockConnector := h.lockGitLabConnectorSettings(req.AppID, req.Config, &req.Credentials)
 		defer unlockConnector()
 		probe, probeErr := h.apps.Probe(r.Context(), "", apps.ProbeRequest{AppID: req.AppID, Config: req.Config, Credentials: req.Credentials, SkipToolDiscovery: req.BackgroundToolDiscovery})
@@ -574,10 +581,11 @@ func (h *Handler) handleConnectorResources(w http.ResponseWriter, r *http.Reques
 		if req.Config != nil {
 			config = *req.Config
 		}
+		oauth2 := h.apps.IsOAuth2Config(current.AppID, config)
 		unlockConnector := h.lockGitLabConnectorSettings(current.AppID, config, req.Credentials)
 		defer unlockConnector()
 		var validated *apps.ProbeResult
-		if req.Config != nil || req.Credentials != nil {
+		if !oauth2 && (req.Config != nil || req.Credentials != nil) {
 			probe, probeErr := h.apps.ProbeResourceUpdateResult(r.Context(), id, current.UpdatedAt, req)
 			if probeErr != nil {
 				writeConnectorError(w, probeErr)
@@ -594,7 +602,7 @@ func (h *Handler) handleConnectorResources(w http.ResponseWriter, r *http.Reques
 		if err != nil {
 			rollbackConnector()
 		}
-		if err == nil {
+		if err == nil && !oauth2 {
 			if validated != nil {
 				result, err = h.apps.RecordResourceProbe(result.(apps.Installation), *validated)
 			} else {

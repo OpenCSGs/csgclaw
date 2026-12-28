@@ -25,6 +25,7 @@ export function appName(appID: string, t: TranslateFn, fallback?: string): strin
   if (appID === "dingtalk") return t("appDingTalkName");
   if (appID === "wecom") return t("appWeComName");
   if (appID === "tencent-meeting") return t("appTencentMeetingName");
+  if (appID === "kling") return t("appKlingName");
   if (appID === "gitlab") return "GitLab";
   return fallback || appID;
 }
@@ -36,6 +37,7 @@ export function appDescription(app: AppDefinition, t: TranslateFn): string {
     dingtalk: "appDingTalkDescription",
     wecom: "appWeComDescription",
     "tencent-meeting": "appTencentMeetingDescription",
+    kling: "appKlingDescription",
     gitlab: "appGitLabDescription",
     feishu: "appFeishuDescription",
     "llm-wiki": "appWikiDescription",

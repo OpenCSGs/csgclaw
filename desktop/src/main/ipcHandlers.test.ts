@@ -279,7 +279,7 @@ test("OpenCSG rejects credentials, non-web URLs and untrusted IPC senders", asyn
 
 test("connector OAuth retains its HTTPS requirement and GitHub host validation", async () => {
   const { invoke, opened } = createHarness();
-  for (const purpose of ["github-connector", "gitlab-connector"]) {
+  for (const purpose of ["github-connector", "gitlab-connector", "kling-connector"]) {
     await assert.rejects(
       invoke({ purpose, url: "http://github.com/login" }),
       /HTTPS URL/,
@@ -289,13 +289,27 @@ test("connector OAuth retains its HTTPS requirement and GitHub host validation",
     invoke({ purpose: "github-connector", url: "https://other.example/login" }),
     /must use github.com/,
   );
+  await assert.rejects(
+    invoke({ purpose: "kling-connector", url: "https://kling.ai/login" }),
+    /must use klingai.com/,
+  );
+  await assert.rejects(
+    invoke({ purpose: "kling-connector", url: "https://sub.klingai.com/login" }),
+    /must use klingai.com/,
+  );
   await invoke({
     purpose: "github-connector",
     url: "https://github.com/login/oauth/authorize",
   });
-  assert.deepEqual(opened, ["https://github.com/login/oauth/authorize"]);
+  await invoke({
+    purpose: "kling-connector",
+    url: "https://klingai.com/auth/authorize?client_id=example",
+  });
+  assert.deepEqual(opened, [
+    "https://github.com/login/oauth/authorize",
+    "https://klingai.com/auth/authorize?client_id=example",
+  ]);
 });
-
 
 test("renderer readiness is accepted only from the trusted main frame", async () => {
   const { invokeChannel, rendererReadyCalls } = createHarness();

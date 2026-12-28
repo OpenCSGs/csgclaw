@@ -299,3 +299,25 @@ it("lists cloud resources without exposing local management actions", async () =
   );
   expect(screen.queryByRole("link")).not.toBeInTheDocument();
 });
+
+it("uses the app id to resolve official connector logos in the picker", async () => {
+  vi.mocked(fetchConversationResourceBatch).mockResolvedValue({
+    items: [
+      {
+        ...item("installation-1"),
+        name: "我的钉钉",
+        description: "dingtalk",
+      },
+    ],
+    total: 1,
+    list_revision: "r",
+    has_more: false,
+  });
+  const { wrapper } = createQueryWrapper();
+  render(<ConversationResourcePicker agentID="agent" kind="connector" t={t} onClose={() => {}} onPick={() => {}} />, {
+    wrapper,
+  });
+
+  const option = await screen.findByRole("option");
+  expect(option.querySelector("img")).toHaveAttribute("src", "icons/dingtalk.png");
+});

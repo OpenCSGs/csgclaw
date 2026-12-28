@@ -1,0 +1,12 @@
+{
+  "auth_methods": [
+    "oauth2"
+  ],
+  "mcpServers": {
+    "kling": {
+      "transport": "http",
+      "url": "https://klingai.com/mcp/plugin",
+      "auth_mode": "oauth2"
+    }
+  }
+}

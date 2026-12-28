@@ -1,0 +1,19 @@
+{
+  "name": "kling",
+  "version": "0.1.0",
+  "description": "Connect to Kling AI's official remote MCP service.",
+  "author": {"name": "OpenCSG"},
+  "homepage": "https://klingai.com",
+  "keywords": ["kling", "video", "image", "content-creation"],
+  "kind": "mcp",
+  "mcp": "./mcp.json",
+  "interface": {
+    "displayName": "Kling AI",
+    "shortDescription": "Generate videos and images with Kling AI",
+    "developerName": "Kling AI",
+    "category": "Content Creation",
+    "websiteURL": "https://klingai.com",
+    "brandColor": "#000000",
+    "capabilities": ["Read", "Write"]
+  }
+}
