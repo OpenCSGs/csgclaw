@@ -301,6 +301,48 @@ func TestMigratedGeneratedTaskPreventsScheduledDuplicate(t *testing.T) {
 	}
 }
 
+func TestRestartRecoversStaleAssignedRunAndDoesNotDuplicate(t *testing.T) {
+	now := time.Date(2026, 12, 21, 16, 45, 0, 0, time.UTC)
+	triggeredAt := now.Add(-5 * 24 * time.Hour)
+	nextRunAt := triggeredAt.Add(15 * time.Minute)
+	runner := &fakeAgentTaskRunner{tasks: []taskcore.Task{{
+		ID: "task-scheduled-run-1", AssignmentType: taskcore.AssignmentTypeAgent,
+		AssignmentID: "worker", Status: taskcore.StatusAssigned,
+		CreatedAt: triggeredAt, UpdatedAt: triggeredAt,
+	}}}
+	store := &flakyStore{state: state{
+		NextTaskID: 2,
+		NextRunID:  2,
+		Tasks: []Task{{
+			ID: "scheduled-task-1", Title: "Daily check", AgentID: "worker", Prompt: "Check",
+			Recurrence: RecurrenceDaily, Enabled: true, NextRunAt: nextRunAt,
+			CreatedAt: triggeredAt, UpdatedAt: triggeredAt,
+		}},
+		Runs: []Run{{ID: "scheduled-run-1", ScheduledTaskID: "scheduled-task-1", TriggeredAt: triggeredAt, Status: StatusTriggered, TaskID: "task-scheduled-run-1"}},
+	}}
+	svc, err := NewService(store, nil, WithNowFunc(func() time.Time { return now }), WithAgentTaskRunner(runner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs := svc.TriggerDue(t.Context())
+	if len(runs) != 1 || runs[0].TaskID == "task-scheduled-run-1" {
+		t.Fatalf("TriggerDue(restart) = %+v, want one new run after retiring the stale task", runs)
+	}
+	if len(runner.tasks) != 2 || runner.tasks[0].Status != taskcore.StatusFailed {
+		t.Fatalf("generated tasks after recovery = %+v, want one failed legacy task and one new task", runner.tasks)
+	}
+	if got := svc.Runs("scheduled-task-1"); len(got) != 2 || got[1].Status != StatusFailed || got[1].Error == "" {
+		t.Fatalf("runs after recovery = %+v, want failed legacy run and one new run", got)
+	}
+	updated := svc.List()[0]
+	if updated.LastRunAt == nil || !updated.LastRunAt.Equal(now) || !updated.NextRunAt.After(now) {
+		t.Fatalf("schedule after recovery = %+v, want new run recorded and next occurrence advanced", updated)
+	}
+	if runs := svc.TriggerDue(t.Context()); len(runs) != 0 || len(runner.tasks) != 2 {
+		t.Fatalf("second recovery created a duplicate: runs=%+v tasks=%d", runs, len(runner.tasks))
+	}
+}
+
 func TestCreateDoesNotCommitMemoryStateWhenSaveFails(t *testing.T) {
 	now := time.Date(2026, 7, 7, 10, 40, 0, 0, time.Local)
 	store := &flakyStore{failOnSave: 1}
@@ -470,6 +512,17 @@ func (r *fakeAgentTaskRunner) CreateAgentTask(_ context.Context, input agenttask
 
 func (r *fakeAgentTaskRunner) List() []taskcore.Task {
 	return append([]taskcore.Task(nil), r.tasks...)
+}
+
+func (r *fakeAgentTaskRunner) Update(input agenttask.UpdateInput) (taskcore.Task, error) {
+	for idx := range r.tasks {
+		if r.tasks[idx].ID == input.TaskID {
+			r.tasks[idx].Status = input.Status
+			r.tasks[idx].Error = input.Error
+			return r.tasks[idx], nil
+		}
+	}
+	return taskcore.Task{}, taskcore.ErrTaskNotFound
 }
 
 type flakyStore struct {

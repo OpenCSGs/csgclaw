@@ -352,6 +352,18 @@ export function TasksView({
     }
     return activeIDs;
   }, [allScheduledTaskRuns, tasks]);
+  const failedScheduledTaskIDs = useMemo(() => {
+    const latestRunByTask = new Map<string, WorkspaceScheduledTaskRun>();
+    for (const run of allScheduledTaskRuns) {
+      const previous = latestRunByTask.get(run.scheduled_task_id);
+      if (!previous || previous.triggered_at < run.triggered_at) {
+        latestRunByTask.set(run.scheduled_task_id, run);
+      }
+    }
+    return new Set(
+      [...latestRunByTask.values()].filter((run) => run.status === "failed").map((run) => run.scheduled_task_id),
+    );
+  }, [allScheduledTaskRuns]);
   const hasActiveGeneratedTask = Boolean(selectedScheduledTask && activeScheduledTaskIDs.has(selectedScheduledTask.id));
   const parentDetailTask = useMemo(() => {
     const task = parentDetailTaskID ? (tasks.find((item) => item.id === parentDetailTaskID) ?? null) : selectedTask;
@@ -692,7 +704,9 @@ export function TasksView({
                           ? "disabled"
                           : activeScheduledTaskIDs.has(item.id)
                             ? "running"
-                            : "enabled";
+                            : failedScheduledTaskIDs.has(item.id)
+                              ? "failed"
+                              : "enabled";
                         const active = !showScheduledStart && selectedScheduledTask?.id === item.id;
                         return (
                           <button
@@ -712,7 +726,9 @@ export function TasksView({
                                     ? "scheduledTaskStatusDisabled"
                                     : status === "running"
                                       ? "scheduledTaskStatusRunning"
-                                      : "scheduledTaskStatusEnabled",
+                                      : status === "failed"
+                                        ? "scheduledTaskRunFailedStatus"
+                                        : "scheduledTaskStatusEnabled",
                                 )}
                               </span>
                             </span>

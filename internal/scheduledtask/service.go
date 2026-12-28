@@ -15,6 +15,7 @@ import (
 )
 
 const schedulerCreatedBy = "scheduler"
+const staleAssignedTaskTimeout = 30 * time.Minute
 
 var ErrActiveTask = errors.New("scheduled task already has an active generated task")
 
@@ -26,6 +27,10 @@ type agentTaskRunner interface {
 type taskStore interface {
 	Load() (state, error)
 	Save(state) error
+}
+
+type agentTaskUpdater interface {
+	Update(agenttask.UpdateInput) (taskcore.Task, error)
 }
 
 type Service struct {
@@ -286,6 +291,7 @@ func (s *Service) RunNow(ctx context.Context, id string) (Run, error) {
 
 func (s *Service) TriggerDue(ctx context.Context) []Run {
 	now := s.now()
+	s.reconcileRuns(now)
 	s.mu.Lock()
 	due := make([]Task, 0)
 	for _, item := range s.state.Tasks {
@@ -302,6 +308,86 @@ func (s *Service) TriggerDue(ctx context.Context) []Run {
 		}
 	}
 	return runs
+}
+
+// reconcileRuns repairs persisted scheduler runs whose generated task has
+// already failed, and retires old assigned tasks that never started. This is
+// intentionally limited to assigned tasks: an in-progress task may still be
+// doing useful work and must continue to block another occurrence.
+func (s *Service) reconcileRuns(now time.Time) {
+	if s == nil || s.agentTask == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	tasks := make(map[string]taskcore.Task)
+	for _, task := range s.agentTask.List() {
+		tasks[task.ID] = task
+	}
+	next := cloneServiceState(s.state)
+	changed := false
+	latestRunBySchedule := make(map[string]int)
+	for idx, run := range next.Runs {
+		if previous, ok := latestRunBySchedule[run.ScheduledTaskID]; !ok || next.Runs[previous].TriggeredAt.Before(run.TriggeredAt) {
+			latestRunBySchedule[run.ScheduledTaskID] = idx
+		}
+	}
+	for scheduledID, runIdx := range latestRunBySchedule {
+		run := next.Runs[runIdx]
+		if run.Status != StatusTriggered || strings.TrimSpace(run.TaskID) == "" {
+			continue
+		}
+		generated, ok := tasks[run.TaskID]
+		if !ok {
+			continue
+		}
+		if generated.Status == taskcore.StatusAssigned && now.Sub(run.TriggeredAt) >= staleAssignedTaskTimeout {
+			if updater, ok := s.agentTask.(agentTaskUpdater); ok {
+				updated, err := updater.Update(agenttask.UpdateInput{
+					TaskID:  generated.ID,
+					ActorID: schedulerCreatedBy,
+					Status:  taskcore.StatusFailed,
+					Error:   "scheduled task timed out before execution started",
+				})
+				if err == nil {
+					generated = updated
+					tasks[generated.ID] = generated
+				}
+			}
+		}
+		if generated.Status != taskcore.StatusFailed {
+			continue
+		}
+		run.Status = StatusFailed
+		run.Error = strings.TrimSpace(generated.Error)
+		if run.Error == "" {
+			run.Error = "scheduled task execution failed"
+		}
+		next.Runs[runIdx] = run
+		if taskIdx := indexTask(next.Tasks, scheduledID); taskIdx >= 0 {
+			item := next.Tasks[taskIdx]
+			triggeredAt := run.TriggeredAt
+			item.LastRunAt = &triggeredAt
+			item.UpdatedAt = now
+			// The scheduler advances next_run_at when it successfully creates a
+			// generated task. Only advance here when the failed run still owns the
+			// scheduled occurrence; RunNow and legacy runs may already have advanced
+			// it, in which case TriggerDue should dispatch that next occurrence.
+			if item.Enabled && !item.NextRunAt.IsZero() && !item.NextRunAt.After(run.TriggeredAt) {
+				scheduledNext, keepEnabled := nextRunAt(item, now)
+				item.NextRunAt = scheduledNext
+				item.Enabled = keepEnabled && !expired(item, scheduledNext)
+			}
+			next.Tasks[taskIdx] = item
+		}
+		changed = true
+	}
+	if changed {
+		if err := s.store.Save(next); err == nil {
+			s.state = next
+		}
+	}
 }
 
 func dueAt(item Task, now time.Time) bool {

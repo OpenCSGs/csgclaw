@@ -1243,7 +1243,7 @@ describe("TasksView", () => {
     expect(within(screen.getByRole("button", { name: /Weekly report/ })).getByText("Enabled")).toBeInTheDocument();
 
     view.rerender(<TasksView {...props} allScheduledTaskRuns={[{ ...runs[0], status: "failed" }]} />);
-    expect(within(screen.getByRole("button", { name: /Weekly report/ })).getByText("Enabled")).toBeInTheDocument();
+    expect(within(screen.getByRole("button", { name: /Weekly report/ })).getByText("Failed")).toBeInTheDocument();
   });
 
   it("disables run now as soon as a scheduled run is triggered", () => {
