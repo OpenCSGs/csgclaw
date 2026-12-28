@@ -37,6 +37,7 @@ import (
 	"csgclaw/internal/runtimecatalog"
 	"csgclaw/internal/sandbox"
 	"csgclaw/internal/scheduledtask"
+	"csgclaw/internal/taskconfig"
 	"csgclaw/internal/taskcore"
 	"csgclaw/internal/team"
 	hub "csgclaw/internal/template"
@@ -2724,6 +2725,8 @@ func writeAPIError(w http.ResponseWriter, err error, fallbackStatus int) {
 
 func knownAPIError(err error, fallbackStatus int) (string, int) {
 	switch {
+	case errors.Is(err, taskconfig.ErrWorkingDirectoryUnavailable):
+		return "working_directory_unavailable", fallbackStatus
 	case errors.Is(err, agent.ErrDriveSelectionDenied):
 		return "forbidden", http.StatusForbidden
 	case errors.Is(err, errFileReference):

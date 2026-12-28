@@ -15,6 +15,7 @@ import {
   Tooltip,
 } from "@/components/ui";
 import { getMissingDriveDirectories } from "@/api/driveWorkspace";
+import { listServerDirectories } from "@/api/agents";
 import { localizeAPIError } from "@/shared/i18n";
 import { ServerDirectoryPicker } from "@/components/business/ServerDirectoryPicker";
 import {
@@ -230,7 +231,7 @@ export function TaskDirectoryPicker({
     setOpen(false);
     if (kind === "cloud") setCloudOpen(true);
     else {
-      setDraft(effective);
+      setDraft(cloudDrive?.id ? defaultDirectory : effective);
       setManualOpen(true);
     }
   }
@@ -550,8 +551,16 @@ export function TaskDirectoryPicker({
               event.preventDefault();
               if (!draft.trim() || applying || disabled) return;
               setApplying(true);
+              setError("");
               try {
-                if (await choose(draft.trim())) setManualOpen(false);
+                const path = draft.trim();
+                try {
+                  await listServerDirectories(path);
+                } catch (cause) {
+                  setError(localizeAPIError(cause, t, t("errors.server_directory_unavailable")));
+                  return;
+                }
+                if (await choose(path)) setManualOpen(false);
               } finally {
                 setApplying(false);
               }
@@ -566,7 +575,10 @@ export function TaskDirectoryPicker({
                 placeholder="/path/to/workspace"
                 value={draft}
                 disabled={applying}
-                onChange={(event) => setDraft(event.target.value)}
+                onChange={(event) => {
+                  setDraft(event.target.value);
+                  setError("");
+                }}
               />
               {error ? (
                 <p role="alert" className={styles.error}>

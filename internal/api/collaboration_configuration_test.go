@@ -30,6 +30,13 @@ func TestCollaborationConfigurationOnlySharesDirectory(t *testing.T) {
 	}
 }
 
+func TestUnavailableWorkingDirectoryHasStableAPIErrorCode(t *testing.T) {
+	code, status := knownAPIError(taskconfig.ErrWorkingDirectoryUnavailable, http.StatusBadRequest)
+	if code != "working_directory_unavailable" || status != http.StatusBadRequest {
+		t.Fatalf("knownAPIError() = %q, %d", code, status)
+	}
+}
+
 func TestRoomTakesTeamGuideSnapshot(t *testing.T) {
 	svc := team.NewService()
 	meta, err := svc.CreateTeam(team.CreateTeamInput{Title: "Writers", LeadAgentID: "manager", CollaborationGuide: "Review shared files before delivery"})

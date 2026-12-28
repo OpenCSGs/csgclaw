@@ -24,7 +24,7 @@ func validateCollaborationConfiguration(room apitypes.Room, configuration *taskc
 		}
 		info, err := os.Stat(cfg.WorkspaceDir)
 		if err != nil || !info.IsDir() {
-			return nil, fmt.Errorf("working directory is unavailable")
+			return nil, taskconfig.ErrWorkingDirectoryUnavailable
 		}
 		cfg.WorkspaceDir = filepath.Clean(cfg.WorkspaceDir)
 	}

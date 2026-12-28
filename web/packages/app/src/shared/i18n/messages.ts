@@ -4566,13 +4566,14 @@ export const messages = {
 
       server_directory_unauthorized: "没有浏览服务端目录的权限，请检查 CSGClaw 服务认证。",
       workspace_unauthorized: "访问工作区需要 CSGClaw 服务认证，请检查服务访问凭证。",
-      server_directory_unavailable: "无法读取服务端目录。请重试，或返回主目录。",
+      server_directory_unavailable: "目录不存在或不可用，请检查路径并重试。",
       invalid_resource_reference: "资源选择无效，请重新选择",
       resource_not_attached: "所选资源未挂载到当前 Agent",
       resource_disabled: "所选资源已经停用",
       resource_unavailable: "所选资源暂时不可用，请检查连接或授权",
       resource_service_unavailable: "资源服务暂时不可用，请稍后重试",
       unknown_api_error: "操作失败，请稍后重试。",
+      working_directory_unavailable: "工作目录不存在或不可用，请选择一个可访问的目录。",
       image_reference_unavailable: "原始参考图片已不可用，请重新上传图片后发起新的编辑请求。",
       file_reference_unavailable: "引用文件不可用，请检查文件是否存在以及来源 Agent 是否仍在会话中。",
       workspace_file_unavailable: "工作区文件不可用。",
@@ -9530,13 +9531,15 @@ export const messages = {
       server_directory_unauthorized: "Browsing server directories requires CSGClaw service authentication.",
       workspace_unauthorized:
         "Workspace access requires CSGClaw service authentication. Check your service credentials.",
-      server_directory_unavailable: "Unable to read the server directory. Retry or return to the home directory.",
+      server_directory_unavailable: "The directory does not exist or is unavailable. Check the path and try again.",
       invalid_resource_reference: "The resource selection is invalid. Select resources again.",
       resource_not_attached: "A selected resource is not attached to the current Agent.",
       resource_disabled: "A selected resource is disabled.",
       resource_unavailable: "A selected resource is unavailable. Check its connection or authorization.",
       resource_service_unavailable: "The resource service is unavailable. Try again later.",
       unknown_api_error: "The operation failed. Try again later.",
+      working_directory_unavailable:
+        "The working directory does not exist or is unavailable. Choose an accessible directory.",
       image_reference_unavailable: "The original reference image is unavailable. Upload it again and start a new edit.",
       file_reference_unavailable:
         "Referenced file is unavailable. Check that it exists and its source agent is still in this conversation.",

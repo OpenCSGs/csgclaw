@@ -1122,6 +1122,7 @@ function StartTaskForm({
                     onChange={(event) => {
                       promptMentions.change(event.currentTarget);
                       syncSlash(event.currentTarget);
+                      if (error) setError("");
                     }}
                     onSelect={(event) => {
                       promptMentions.sync(event.currentTarget);
@@ -1365,6 +1366,7 @@ function StartTaskForm({
                           if (created.current) await entry.patch(created.current.id, { configuration: value });
                           else requestID.current = createUUID();
                           if (value.workspace_dir !== configuration.workspace_dir) {
+                            setError("");
                             const nextDraftKey = draftKeyForWorkspace(value.workspace_dir);
                             carryDraftTo(nextDraftKey);
                             promptMentions.reset();

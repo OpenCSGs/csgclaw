@@ -1,9 +1,14 @@
 package taskconfig
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 )
+
+// ErrWorkingDirectoryUnavailable is returned when a configured workspace does
+// not exist or cannot be used as a directory.
+var ErrWorkingDirectoryUnavailable = errors.New("working directory is unavailable")
 
 // NormalizeWorkspaceDir preserves absolute paths from directory pickers,
 // while accepting older manually entered paths with leading padding.

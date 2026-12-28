@@ -100,7 +100,7 @@ func (s *ModelConfiguration) ValidateTaskConfiguration(agentID string, cfg taskc
 		}
 		stat, err := os.Stat(cfg.WorkspaceDir)
 		if err != nil || !stat.IsDir() {
-			return cfg, fmt.Errorf("working directory is unavailable")
+			return cfg, taskconfig.ErrWorkingDirectoryUnavailable
 		}
 		cfg.WorkspaceDir = filepath.Clean(cfg.WorkspaceDir)
 	}
