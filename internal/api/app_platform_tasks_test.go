@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	agent "csgclaw/internal/agentengine/agents"
@@ -162,6 +163,32 @@ func TestAppMCPRoomTaskWorkflowAndIdentity(t *testing.T) {
 	if !found || current.ReportStatus != "delivered" {
 		t.Fatalf("report was not delivered: %+v", current)
 	}
+}
+
+func TestRoomTaskReportToolAdvertisesReadableMarkdown(t *testing.T) {
+	h := newAppTaskTestHandler(t)
+	manager := taskMCPClient(t, h, agent.ManagerUserID)
+	listed, err := manager.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range listed.Tools {
+		if tool.Name != "room_task_report" {
+			continue
+		}
+		if !strings.Contains(tool.Description, "readable Markdown") {
+			t.Fatalf("room_task_report description does not request readable Markdown: %q", tool.Description)
+		}
+		data, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), "Markdown report") {
+			t.Fatalf("room_task_report summary schema does not describe a Markdown report: %s", data)
+		}
+		return
+	}
+	t.Fatal("room_task_report tool is not listed")
 }
 
 func TestAppMCPDirectTaskOwnership(t *testing.T) {

@@ -9,7 +9,7 @@ func TestOnDemandPolicyInstructionsAreRoleSpecific(t *testing.T) {
 	manager := OnDemandPolicyInstructions(TurnRoleManager, "csgclaw-cli")
 	worker := OnDemandPolicyInstructions(TurnRoleWorker, "csgclaw-cli")
 
-	for _, want := range []string{`room_type="on_demand", role="manager", and policy_id="on-demand-manager/v1"`, "MUST create or continue tracked room work and dispatch it", "independent of domain, size, apparent simplicity", "Never silently switch to direct execution", "Before dispatch, do not use domain tools", "task submit --room <room_id>", "task plan --task", "task dispatch --task", "task review --task", "task report --task", "Split independent requested items", "csgclaw-cli"} {
+	for _, want := range []string{`room_type="on_demand", role="manager", and policy_id="on-demand-manager/v1"`, "MUST create or continue tracked room work and dispatch it", "independent of domain, size, apparent simplicity", "Never silently switch to direct execution", "Before dispatch, do not use domain tools", "task submit --room <room_id>", "task plan --task", "task dispatch --task", "task review --task", "task report --task", "Write the summary as readable Markdown", "Split independent requested items", "csgclaw-cli"} {
 		if !strings.Contains(manager, want) {
 			t.Fatalf("manager instructions missing %q", want)
 		}
@@ -35,7 +35,7 @@ func TestOnDemandPolicyInstructionsAreRoleSpecific(t *testing.T) {
 			t.Fatalf("worker instructions missing %q", want)
 		}
 	}
-	for _, unwanted := range []string{"task submit", "task plan", "Review the exact", "Report the parent"} {
+	for _, unwanted := range []string{"task submit", "task plan", "Review the exact", "Report the parent", "Write the summary as readable Markdown"} {
 		if strings.Contains(worker, unwanted) {
 			t.Fatalf("worker instructions contain Manager-only rule %q", unwanted)
 		}
@@ -120,6 +120,12 @@ func TestConversationInstructionsShareReplyRulesAcrossModes(t *testing.T) {
 		for _, rule := range []string{
 			"Answer a greeting or question addressed to you",
 			"even when it requires no task or tool",
+			"Format user-visible replies for human readability",
+			"Short conversational replies may stay in plain prose",
+			"use standard Markdown",
+			`use "-" or "1." list items with blank lines around lists and between sections`,
+			"Do not write dense walls of text or use circled numbers such as ①②③ as pseudo-lists.",
+			"This applies to final answers and to summaries you publish through tools.",
 			"only when no public response is needed or when you have already published the reply successfully",
 			"Never append the silence marker to a reply.",
 		} {

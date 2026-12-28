@@ -72,6 +72,7 @@ func (h *Handler) registerAppRoomTaskTools(agentID string) {
 	recoverFields["attempt"] = claim["attempt"]
 	report := taskToolFields("outcome", "summary")
 	report["outcome"] = map[string]any{"type": "string", "enum": []string{"succeeded", "issues", "failed", "stopped"}}
+	report["summary"] = map[string]any{"type": "string", "description": "User-visible Markdown report delivered to the room; lead with the outcome and use short sections, lists, and code formatting for paths and commands."}
 	browse := taskToolFields("path")
 	browse["attempt"] = claim["attempt"]
 	browse["operation"] = map[string]any{"type": "string", "enum": []string{"list", "read"}}
@@ -87,7 +88,7 @@ func (h *Handler) registerAppRoomTaskTools(agentID string) {
 		{"room_task_update", "Report progress or outcome for your assigned task and execution attempt.", http.MethodPatch, update, []string{"task_id", "attempt", "status"}, false, false, h.handleUpdateRoomTask},
 		{"room_task_dispatch", "Dispatch a task to its assigned worker or select an eligible room worker; room Manager only.", http.MethodPost, taskToolFields("assigned_to"), []string{"task_id"}, true, false, h.handleDispatchRoomTask},
 		{"room_task_review", "Record system acceptance of a submitted Worker attempt and release its dependencies; room Manager only. This does not replace independent content review required by the room guide.", http.MethodPost, review, []string{"task_id", "attempt", "accept", "summary"}, true, false, h.handleReviewRoomTask},
-		{"room_task_report", "Publish a parent's final outcome after checking the request and all mandatory room-guide steps, including required independent reviews; room Manager only.", http.MethodPost, report, []string{"task_id", "outcome", "summary"}, true, false, h.handleReportRoomTask},
+		{"room_task_report", "Publish a parent's final outcome after checking the request and all mandatory room-guide steps, including required independent reviews; write the summary as readable Markdown for the room; room Manager only.", http.MethodPost, report, []string{"task_id", "outcome", "summary"}, true, false, h.handleReportRoomTask},
 		{"room_task_stop", "Stop a parent task through the execution controller; room Manager only.", http.MethodPost, nil, []string{"task_id"}, true, false, h.handleRoomTaskStop},
 		{"room_task_recover", "Resolve a stopped or uncertain execution after checking the specified attempt; room Manager only.", http.MethodPost, recoverFields, []string{"task_id", "attempt", "assessment"}, true, false, h.handleRoomTaskRecover},
 		{"room_task_message", "Send a task-scoped message to the Manager or current assignee using a stable message ID.", http.MethodPost, taskToolFields("content", "message_id"), []string{"task_id", "content", "message_id"}, false, false, h.handleRoomTaskMessage},
