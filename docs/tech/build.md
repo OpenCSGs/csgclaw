@@ -8,6 +8,8 @@ The bundled Codex CLI is pinned to `0.179.0` in `scripts/codex-cli-version.txt`.
 Shell, PowerShell, Docker, and release builds download the same version from the official OpenAI Codex GitHub Release at `https://github.com/openai/codex/releases/download/rust-v<version>/<asset>` and verify `scripts/codex-cli-checksums.txt` before installing the runtime.
 `CODEX_CLI_DOWNLOAD_BASE_URL` overrides the GitHub release download root, not the version or checksum.
 To upgrade, update the pinned version and all six official release asset checksums together in source control.
+Also update the SHA-256 of OpenAI's `codex-<version>-linux-x64.tgz` npm package for Scion `auto-verify`.
+Only the native CI tests use this package; if the pin or download is unavailable they use the release package, but a checksum mismatch fails the job.
 Builds install the complete official Codex package, preserving its helper binaries, metadata, and resources beside `bin/`.
 Linux command execution requires the packaged `bwrap`; copying only the main Codex executable is insufficient.
 A CSGClaw source upgrade therefore determines the bundled Codex upgrade; builds never resolve `latest`.

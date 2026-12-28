@@ -8,6 +8,8 @@ CSGClaw 在 `scripts/codex-cli-version.txt` 中固定内置 Codex CLI 为 `0.179
 Shell、PowerShell、Docker 和发布构建均从 OpenAI Codex 官方 GitHub Release 的 `https://github.com/openai/codex/releases/download/rust-v<version>/<asset>` 下载同一版本，并在替换可执行文件前校验 `scripts/codex-cli-checksums.txt`。
 `CODEX_CLI_DOWNLOAD_BASE_URL` 只覆盖 GitHub Release 下载根地址，不覆盖版本或校验值。
 升级时，同时更新仓库内锁定的版本和六个平台官方 Release 资产的 SHA-256。
+还需更新 Scion `auto-verify` 使用的 OpenAI 官方 npm 包 `codex-<version>-linux-x64.tgz` 的 SHA-256。
+只有 CI 原生测试使用此包；未配置对应版本的校验值或下载失败时改用 Release 包，校验不匹配则直接报错。
 构建保留官方完整包的辅助程序、元数据和与 `bin/` 同级的资源目录。
 Linux 命令执行需要包内的 `bwrap`，不能只复制 Codex 主程序。
 内置 Codex 随 CSGClaw 源码升级，构建不再解析 `latest`。

@@ -11,7 +11,7 @@ default:
 auto-verify:
   tags: [docker, linux, x86_64]
   stage: verify
-  timeout: 20 minutes
+  timeout: 35 minutes
   variables:
     GIT_STRATEGY: clone
     GOTOOLCHAIN: local
@@ -40,7 +40,20 @@ auto-verify:
       go version
       go build -mod=readonly -o "$tools/csgclaw" ./cmd/csgclaw
       go test -mod=readonly -count=1 ./internal/llm ./internal/runtime/codex
-      bash scripts/fetch-codex-cli.sh "$(go env GOOS)" "$(go env GOARCH)" "$tools/codex/bin"
+      # Review runners may not have GitHub access. Use the same native CLI
+      # from OpenAI's Linux x64 npm package for these tests only.
+      version=$(tr -d '\r\n' < scripts/codex-cli-version.txt)
+      package="codex-$version-linux-x64.tgz"
+      digest=$(awk -v file="$package" '$2 == file {print $1}' scripts/codex-cli-checksums.txt)
+      if [ -n "$digest" ] && curl -fsSL --proto '=https' --connect-timeout 10 --max-time 180 --retry 1 \
+          "https://registry.npmjs.org/@openai/codex/-/$package" -o "$tools/$package"; then
+        echo "$digest  $tools/$package" | sha256sum -c -
+        mkdir -p "$tools/codex"
+        tar -xzf "$tools/$package" -C "$tools/codex" --strip-components=3 package/vendor/x86_64-unknown-linux-musl
+      else
+        echo "Pinned npm package unavailable; trying the release package" >&2
+        bash scripts/fetch-codex-cli.sh linux amd64 "$tools/codex/bin"
+      fi
       CSGCLAW_TEST_CODEX_BINARY="$tools/codex/bin/codex" go test -mod=readonly -v -count=1 \
         -run '^Test(AutoRouteAPIScope|PlatformDiscoveryStartup|ManagerInstructionRequest|PlatformDiscoveryNative|PlatformDiscoveryFallbackNative)$' \
         ./internal/runtime/codex ./internal/api > "$tools/auto-tests.log" 2>&1 || { cat "$tools/auto-tests.log"; exit 1; }
