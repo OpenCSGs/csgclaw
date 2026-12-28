@@ -207,6 +207,7 @@ func (s *Service) beginBrowserLogin(ctx context.Context, env Environment, callba
 
 func (s *Service) browserLoginURL(login *browserLogin, meta *oauthMetadata, callbackURL string) (string, error) {
 	if meta != nil {
+		// Omit scope so StarHub applies the registered workspace defaults.
 		return login.authorizationURL(meta, callbackURL)
 	}
 	if callbackURL == "" {
@@ -220,7 +221,7 @@ func (s *Service) browserLoginURL(login *browserLogin, meta *oauthMetadata, call
 	return s.buildLoginURL(u.String(), login.environment.OpenCSGBaseURL), nil
 }
 
-func (login *browserLogin) authorizationURL(meta *oauthMetadata, callbackURL string) (string, error) {
+func (login *browserLogin) authorizationURL(meta *oauthMetadata, callbackURL string, scopes ...string) (string, error) {
 	redirectURI, err := resolveOAuthRedirectURI(callbackURL)
 	if err != nil {
 		return "", err
@@ -236,7 +237,7 @@ func (login *browserLogin) authorizationURL(meta *oauthMetadata, callbackURL str
 	cfg := oauthConfig(login.oauth)
 	cfg.Endpoint.AuthURL = meta.Authorize
 	cfg.RedirectURL = login.redirectURI
-	cfg.Scopes = []string{"*"}
+	cfg.Scopes = scopes
 	return cfg.AuthCodeURL(login.state, oauth2.S256ChallengeOption(login.verifier)), nil
 }
 

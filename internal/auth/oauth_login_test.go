@@ -102,7 +102,7 @@ func TestOAuthBrowserLogin(t *testing.T) {
 			authorize = u.Query()
 			if u.Scheme+"://"+u.Host+u.Path != env.CSGHubBaseURL+"/api/v1/oauth/authorize" ||
 				authorize.Get("redirect_uri") != "http://127.0.0.1:30971/oauth/callback" ||
-				authorize.Get("client_id") != "csgclaw" || authorize.Get("scope") != "*" || authorize.Get("response_type") != "code" ||
+				authorize.Get("client_id") != "csgclaw" || authorize.Has("scope") || authorize.Get("response_type") != "code" ||
 				authorize.Get("code_challenge_method") != "S256" || len(authorize.Get("state")) < 32 ||
 				authorize.Has("code_verifier") || authorize.Has("return_url") || authorize.Has("auth_state") {
 				t.Fatal("invalid authorization request")
