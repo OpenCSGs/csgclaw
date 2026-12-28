@@ -4,6 +4,9 @@ default:
   image: opencsg-registry.cn-beijing.cr.aliyuncs.com/opencsghq/scion-rust-ci:2
 
 .scion:
+  checkout:
+    mode: scn
+    jobs: [auto-verify]
   tiers:
     change: [auto-verify, github-read-check]
     post-land: [github-mirror]
@@ -13,8 +16,6 @@ auto-verify:
   stage: verify
   timeout: 35 minutes
   variables:
-    GIT_STRATEGY: clone
-    GIT_DEPTH: "1"
     GOTOOLCHAIN: local
     GOPROXY: "https://goproxy.cn|https://proxy.golang.org"
     GONOPROXY: none
