@@ -154,7 +154,7 @@ func isDSHProfileDependencies(rel string) bool {
 // layers and failing on 0000-mode overlay whiteout files (.wh.*).
 func isBoxLiteExtractedImages(rel string) bool {
 	parts := strings.SplitN(filepath.ToSlash(rel), "/", 6)
-	return len(parts) >= 5 && parts[0] == "agents" && parts[2] == "boxlite" &&
+	return len(parts) >= 5 && parts[0] == "agents" && (parts[2] == "boxlite" || parts[2] == ".boxlite") &&
 		parts[3] == "images" && parts[4] == "extracted"
 }
 

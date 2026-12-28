@@ -94,13 +94,24 @@ func TestSiblingBackupExcludesDSHSharedModuleFallback(t *testing.T) {
 
 func TestSiblingBackupExcludesBoxLiteExtractedImages(t *testing.T) {
 	root := filepath.Join(t.TempDir(), ".csgclaw")
-	extracted := filepath.Join("agents", "agent-telfyc", "boxlite", "images", "extracted")
-	whiteout := filepath.Join(root, extracted, "sha256-21792bd8", "home", "node", ".config", ".wh.glab-cli")
-	writeFile(t, whiteout, "")
-	if err := os.Chmod(whiteout, 0o000); err != nil {
-		t.Fatal(err)
+	extractedDirs := []string{
+		filepath.Join("agents", "agent-telfyc", "boxlite", "images", "extracted"),
+		filepath.Join("agents", "agent-dotbox", ".boxlite", "images", "extracted"),
 	}
-	t.Cleanup(func() { os.Chmod(whiteout, 0o600) })
+	var whiteouts []string
+	for _, extracted := range extractedDirs {
+		whiteout := filepath.Join(root, extracted, "sha256-21792bd8", "home", "node", ".config", ".wh.glab-cli")
+		writeFile(t, whiteout, "")
+		if err := os.Chmod(whiteout, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		whiteouts = append(whiteouts, whiteout)
+	}
+	t.Cleanup(func() {
+		for _, whiteout := range whiteouts {
+			os.Chmod(whiteout, 0o600)
+		}
+	})
 
 	retained := []string{
 		"config.toml",
@@ -108,6 +119,10 @@ func TestSiblingBackupExcludesBoxLiteExtractedImages(t *testing.T) {
 		"agents/agent-telfyc/boxlite/images/extracted-custom/notes.txt",
 		"agents/agent-telfyc/workspace/boxlite/images/extracted/notes.txt",
 		"workspace/agents/agent-telfyc/boxlite/images/extracted/notes.txt",
+		"agents/agent-dotbox/.boxlite/config.json",
+		"agents/agent-dotbox/.boxlite/images/extracted-custom/notes.txt",
+		"agents/agent-dotbox/workspace/.boxlite/images/extracted/notes.txt",
+		"workspace/agents/agent-dotbox/.boxlite/images/extracted/notes.txt",
 	}
 	for _, rel := range retained {
 		writeFile(t, filepath.Join(root, filepath.FromSlash(rel)), "preserve "+rel)
@@ -117,15 +132,19 @@ func TestSiblingBackupExcludesBoxLiteExtractedImages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertMissing(t, filepath.Join(backup, extracted))
+	for _, extracted := range extractedDirs {
+		assertMissing(t, filepath.Join(backup, extracted))
+	}
 	for _, rel := range retained {
 		data, err := os.ReadFile(filepath.Join(backup, filepath.FromSlash(rel)))
 		if err != nil || string(data) != "preserve "+rel {
 			t.Fatalf("backup lost %s: %q, %v", rel, data, err)
 		}
 	}
-	if _, err := os.Stat(whiteout); err != nil {
-		t.Fatalf("live extracted image entry changed: %v", err)
+	for _, whiteout := range whiteouts {
+		if _, err := os.Stat(whiteout); err != nil {
+			t.Fatalf("live extracted image entry changed: %v", err)
+		}
 	}
 }
 
