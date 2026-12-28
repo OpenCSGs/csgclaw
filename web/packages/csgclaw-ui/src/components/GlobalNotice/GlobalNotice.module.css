@@ -1,5 +1,14 @@
 /*! Derived from CSGClaw. Modified for standalone csgclaw-ui distribution. */
 .global-notice-viewport {
+  /*
+   * Keep clear of right-aligned top notices (workspace auth login, outdated data).
+   * The consumer can reserve a right column width; the notice stays centered in the
+   * remaining area instead of reaching that column. Defaults to 0 for standalone use.
+   */
+  --global-notice-right-reserve: var(
+    --csgclaw-ui-app-notice-right-reserve,
+    var(--app-notice-right-reserve, 0px)
+  );
   position: fixed;
   top: calc(
     20px +
@@ -9,11 +18,11 @@
   z-index: var(--csgclaw-ui-z-tooltip);
   display: flex;
   flex-direction: column;
-  width: min(520px, calc(100vw - 32px));
+  width: min(520px, calc(100vw - var(--global-notice-right-reserve) - 32px));
   margin: 0;
   padding: 0;
   list-style: none;
-  transform: translateX(-50%);
+  transform: translateX(calc(-50% - var(--global-notice-right-reserve) / 2));
   outline: none;
   /* The desktop titlebar is an Electron drag region; keep the notice below it and clickable. */
   -webkit-app-region: no-drag;

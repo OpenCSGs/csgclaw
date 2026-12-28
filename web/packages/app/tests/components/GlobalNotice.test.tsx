@@ -51,4 +51,16 @@ describe("GlobalNotice", () => {
     expect(top).toMatch(/--app-overlay-top-inset,\s*0px\)/);
     expect(source).toMatch(/\.global-notice-viewport\s*\{[^}]*-webkit-app-region:\s*no-drag/);
   });
+
+  it("keeps the notice clear of right-aligned workspace notices", () => {
+    const source = readFileSync(resolve("../csgclaw-ui/src/components/GlobalNotice/GlobalNotice.module.css"), "utf8");
+    const tokens = readFileSync(resolve("src/shared/styles/tokens.css"), "utf8");
+    const viewport = styleRules(source).find((rule) => rule.selectorText === ".global-notice-viewport");
+
+    expect(viewport?.style.getPropertyValue("width")).toContain("--global-notice-right-reserve");
+    expect(viewport?.style.getPropertyValue("transform")).toContain("--global-notice-right-reserve");
+    expect(source).toMatch(/--global-notice-right-reserve:\s*var\(\s*--csgclaw-ui-app-notice-right-reserve,/);
+    expect(source).toMatch(/var\(--app-notice-right-reserve,\s*0px\)/);
+    expect(tokens).toMatch(/--app-notice-right-reserve:\s*clamp\(0px,\s*calc\(1504px - 100vw\),\s*492px\)/);
+  });
 });
