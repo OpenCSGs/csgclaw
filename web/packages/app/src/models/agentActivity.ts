@@ -271,20 +271,16 @@ export function isToolDeliveryMessage(message: IMMessage | null | undefined): bo
   return activityDeliveryKind(message) === "tool";
 }
 
-export function isScionCommentReply(message: IMMessage): boolean {
+export function isScionIssueReply(message: IMMessage): boolean {
   const channel = recordValue(recordValue(message.metadata)?.csgclaw);
-  return (
-    channel?.delivery_kind === "activity" &&
-    (typeof channel.scion_issue_reply === "string" || typeof channel.scion_review_reply === "string")
-  );
+  return channel?.delivery_kind === "activity" && typeof channel.scion_issue_reply === "string";
 }
 
 export function isAutonomousCoordinationNotice(message: IMMessage | null | undefined): boolean {
   const kind = activityDeliveryKind(message);
   return (
     kind === "autonomous_task_update" ||
-    (kind === "scion_issue_notification" &&
-      (message?.event?.key === "scion_issue_mentioned" || message?.event?.key === "scion_review_mentioned"))
+    (kind === "scion_issue_notification" && message?.event?.key === "scion_issue_mentioned")
   );
 }
 
@@ -411,9 +407,13 @@ export function desktopApproval(metadata: IMMessage["metadata"] | undefined) {
   const request = recordValue(recordValue(metadata?.csgclaw)?.computer_use_request);
   return {
     requestID: stringValue(request?.request_id),
+    agentID: stringValue(request?.agent_id),
     app: stringValue(request?.app),
     roomID: stringValue(request?.room_id),
     status: stringValue(request?.status),
+    expiresAt: typeof request?.expires_at === "number" && Number.isFinite(request.expires_at) ? request.expires_at : 0,
+    extended: request?.extended === true,
+    extensionSeconds: typeof request?.extension_seconds === "number" ? request.extension_seconds : 60,
   };
 }
 

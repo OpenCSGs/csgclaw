@@ -1,5 +1,5 @@
 import { DesktopPermissionHelp } from "@/components/business/DesktopPermissionHelp/DesktopPermissionHelp";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AppWindow, Square, Monitor, RefreshCw } from "lucide-react";
 import {
@@ -157,16 +157,39 @@ export function WindowApproval({
   requestID,
   disabled,
   app,
-}: Props & { requestID: string; disabled: boolean; app?: string }) {
+  expired,
+  approvalTiming,
+  onExpiredClose,
+}: Props & {
+  requestID: string;
+  disabled: boolean;
+  app?: string;
+  expired?: boolean;
+  approvalTiming?: ReactNode;
+  onExpiredClose?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <DialogRoot open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button disabled={disabled} variant="secondaryGray">
-          {t("computerUse.chooseWindow")}
-        </Button>
-      </DialogTrigger>
-      {open ? <Desktop room={room} t={t} requestID={requestID} app={app} onShared={() => setOpen(false)} /> : null}
+      {!expired || open ? (
+        <DialogTrigger asChild>
+          <Button disabled={disabled || expired} variant="secondaryGray">
+            {t("computerUse.chooseWindow")}
+          </Button>
+        </DialogTrigger>
+      ) : null}
+      {open ? (
+        <Desktop
+          room={room}
+          t={t}
+          requestID={requestID}
+          app={app}
+          approvalExpired={expired}
+          approvalTiming={approvalTiming}
+          onExpiredClose={onExpiredClose}
+          onShared={() => setOpen(false)}
+        />
+      ) : null}
     </DialogRoot>
   );
 }
@@ -184,6 +207,9 @@ function Desktop({
   stopError,
   requestID,
   app,
+  approvalExpired,
+  approvalTiming,
+  onExpiredClose,
   onShared,
 }: Props & {
   state?: DesktopState;
@@ -192,6 +218,9 @@ function Desktop({
   stopError?: string;
   requestID?: string;
   app?: string;
+  approvalExpired?: boolean;
+  approvalTiming?: ReactNode;
+  onExpiredClose?: () => void;
   onShared?: () => void;
 }) {
   const client = useQueryClient();
@@ -336,13 +365,15 @@ function Desktop({
         setError(
           desktopErrors.has(code)
             ? code
-            : isDesktopTransportFailure(err)
-              ? "operationUnconfirmed"
-              : status === 403
-                ? "accessDenied"
-                : status === 409
-                  ? "conflict"
-                  : "operationFailed",
+            : code === "desktop_approval_invalid"
+              ? "approvalExpired"
+              : isDesktopTransportFailure(err)
+                ? "operationUnconfirmed"
+                : status === 403
+                  ? "accessDenied"
+                  : status === 409
+                    ? "conflict"
+                    : "operationFailed",
         );
       }
     } finally {
@@ -361,7 +392,16 @@ function Desktop({
   const selection = choices?.find((window) => window.id === selectedWindow);
   const tr = (label: string) => t(`computerUse.${label}`);
   return (
-    <DialogContent scrollBody className={shared ? styles.dialog : undefined}>
+    <DialogContent
+      scrollBody
+      className={shared ? styles.dialog : undefined}
+      onCloseAutoFocus={(event) => {
+        if (approvalExpired && onExpiredClose) {
+          event.preventDefault();
+          onExpiredClose();
+        }
+      }}
+    >
       <DialogHeader>
         <div>
           <DialogTitle>{tr("title")}</DialogTitle>
@@ -370,6 +410,7 @@ function Desktop({
         <DialogCloseButton label={t("close")} variant="tertiaryGray" iconOnly size="sm" />
       </DialogHeader>
       <DialogBody className={styles.body}>
+        {approvalExpired ? <p role="status">{tr("approvalExpired")}</p> : approvalTiming}
         {!shared ? (
           <>
             {!requestID ? (
@@ -411,7 +452,7 @@ function Desktop({
                   <Button
                     size="sm"
                     variant="tertiaryGray"
-                    disabled={busy}
+                    disabled={busy || approvalExpired}
                     onClick={() => void run({ action: "list_windows" })}
                   >
                     <RefreshCw size={14} aria-hidden="true" />
@@ -426,7 +467,7 @@ function Desktop({
                     setSelectedWindow(Number(value));
                     setError("");
                   }}
-                  disabled={busy || !choices?.length}
+                  disabled={busy || approvalExpired || !choices?.length}
                   placeholder={
                     busy && !windows
                       ? tr("loadingWindows")
@@ -453,7 +494,7 @@ function Desktop({
                 <label className="flex items-start gap-2 text-sm break-words">
                   <Checkbox
                     checked={remember}
-                    disabled={busy}
+                    disabled={busy || approvalExpired}
                     onCheckedChange={(value) => setPermission(value === true ? "single" : "once")}
                   />
                   <span className="min-w-0 break-all">{t("computerUse.remember", { app: selection.app })}</span>
@@ -461,7 +502,7 @@ function Desktop({
                 {remember && (
                   <label className="flex items-start gap-2 text-sm">
                     <Checkbox
-                      disabled={busy}
+                      disabled={busy || approvalExpired}
                       checked={permission === "match"}
                       onCheckedChange={(value) => setPermission(value === true ? "match" : "single")}
                     />
@@ -582,7 +623,7 @@ function Desktop({
         <DialogFooter>
           <Button
             variant="primary"
-            disabled={busy || (scope !== "desktop" && !selection?.selection)}
+            disabled={busy || approvalExpired || (scope !== "desktop" && !selection?.selection)}
             onClick={() => {
               if (scope === "desktop") void run({ action: "share" });
               else if (scope === "window" && selection?.selection)

@@ -62,7 +62,7 @@ func TestDesktopSavedPermission(t *testing.T) {
 	if err := s.stop(session, room.ID, share); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := s.openWithPermission(session, room.ID, agent, time.Minute, turn, desktopTarget{}, func() (string, error) { t.Fatal("restored stopped turn"); return "", nil }); !errors.Is(err, errDesktopStopped) {
+	if _, _, _, err := s.openWithPermission(session, room.ID, agent, computerUseApprovalTiming(nil), turn, desktopTarget{}, func() (string, error) { t.Fatal("restored stopped turn"); return "", nil }); !errors.Is(err, errDesktopStopped) {
 		t.Fatal(err)
 	}
 	turn = &desktopLease{desktopTurnKey{room.ID, agent, "two"}, func() bool { return true }}
@@ -147,7 +147,7 @@ func TestDesktopDeniedTurnCannotRestore(t *testing.T) {
 	if err = s.deny(w.ID, "room"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err = s.openWithPermission(session, "room", "agent", time.Minute, turn, desktopTarget{}, func() (string, error) { t.Fatal("restored denied permission"); return "", nil }); !errors.Is(err, errDesktopStopped) {
+	if _, _, _, err = s.openWithPermission(session, "room", "agent", computerUseApprovalTiming(nil), turn, desktopTarget{}, func() (string, error) { t.Fatal("restored denied permission"); return "", nil }); !errors.Is(err, errDesktopStopped) {
 		t.Fatal(err)
 	}
 	next := &desktopLease{desktopTurnKey{"room", "agent", "next"}, func() bool { return true }}

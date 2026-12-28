@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"csgclaw/internal/computeruse"
 	agentruntime "csgclaw/internal/runtime"
 )
 
@@ -61,6 +62,8 @@ func (r *Runtime) projectAgentMCP(profile agentruntime.Profile, manual map[strin
 		"bearer_token_env_var": agentAccessTokenEnv,
 		"enabled":              true,
 		"required":             true,
+		// Let the server finish an extended desktop approval before Codex cancels the call.
+		"tool_timeout_sec": int(computeruse.ApprovalWait().Seconds()+computeruse.ApprovalExtension.Seconds()) + 30,
 	}
 	return servers, nil
 }

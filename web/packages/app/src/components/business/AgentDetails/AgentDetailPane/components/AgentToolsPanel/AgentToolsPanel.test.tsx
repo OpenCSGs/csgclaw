@@ -18,11 +18,25 @@ const t = createTranslator("en");
 afterEach(() => vi.resetAllMocks());
 
 describe("AgentToolsPanel", () => {
+  it.each([false, undefined])("hides saved app management with capability %s", async (capability) => {
+    vi.mocked(fetchAgentToolControls).mockResolvedValue({
+      resource_version: "v",
+      restart_required: false,
+      can_manage_desktop_permissions: capability,
+      tools: [{ id: "computer_use", group: "platform", enabled: true }],
+    });
+    render(<AgentToolsPanel agentID="a" t={t} />);
+    expect(await screen.findByRole("switch", { name: "Computer use" })).toBeChecked();
+    expect(screen.queryByRole("button", { name: "Manage approved apps" })).not.toBeInTheDocument();
+    expect(desktopPermissions).not.toHaveBeenCalled();
+  });
+
   it("revokes one saved app without enabling a disabled computer tool", async () => {
     const user = userEvent.setup();
     vi.mocked(fetchAgentToolControls).mockResolvedValue({
       resource_version: "v",
       restart_required: false,
+      can_manage_desktop_permissions: true,
       tools: [{ id: "computer_use", group: "platform", enabled: false }],
     });
     const permission = { room: "r", title: "Work", app: "Notes" };

@@ -1,6 +1,7 @@
 import { clearTestComposerDrafts } from "../helpers/composerDrafts";
 import { composerDraftKey } from "@/shared/storage/composerDrafts";
 import { createTranslator } from "@/shared/i18n";
+import { ACTION_RETRY_COMPUTER_USE } from "@/shared/constants/messages";
 import { CLOUD_SEND_CONSENT_STORAGE_KEY } from "@/shared/storage/keys";
 import { createQueryWrapper } from "../helpers/queryClient";
 import { cloudAgentFixture } from "../helpers/cloudAgentFixture";
@@ -265,6 +266,30 @@ function renderConversationController(
 }
 
 describe("useConversationController", () => {
+  it("prepares a desktop retry for the requesting agent without sending it", () => {
+    const { result } = renderConversationController();
+    const action = { id: ACTION_RETRY_COMPUTER_USE, label: "Draft a retry" };
+    const retry = (roomID: string) =>
+      result.current.conversationViewProps.onMessageAction(action, {
+        id: "expired",
+        metadata: {
+          csgclaw: {
+            computer_use_request: { room_id: roomID, agent_id: "u-demo", request_id: "approval", status: "expired" },
+          },
+        },
+      });
+    const sentBefore = apiMocks.sendMessageRequest.mock.calls.length;
+    act(() => void retry("another-room"));
+    expect(result.current.conversationViewProps.draftSegments).toEqual([]);
+    act(() => void retry(directConversation.id));
+    act(() => void retry(directConversation.id));
+    expect(result.current.conversationViewProps.draftSegments).toEqual([
+      { type: "mention", userId: "u-demo", userName: expect.any(String) },
+      { type: "text", text: " computerUse.approvalRetryPrompt" },
+    ]);
+    expect(apiMocks.sendMessageRequest).toHaveBeenCalledTimes(sentBefore);
+  });
+
   it.each([false, true])("keeps an explicit route missing from bootstrap (other rooms: %s)", (hasOtherRooms) => {
     const navigatePane = vi.fn();
     const selectComputer = vi.fn();

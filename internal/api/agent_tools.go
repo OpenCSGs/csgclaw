@@ -19,12 +19,13 @@ type agentToolState struct {
 }
 
 type agentToolsResponse struct {
-	DriveID               string           `json:"drive_id,omitempty"`
-	FixedTools            []string         `json:"fixed_tools,omitempty"`
-	Tools                 []agentToolState `json:"tools"`
-	ResourceVersion       string           `json:"resource_version"`
-	RestartRequired       bool             `json:"restart_required"`
-	RestartRetryAvailable bool             `json:"restart_retry_available"`
+	DriveID                     string           `json:"drive_id,omitempty"`
+	FixedTools                  []string         `json:"fixed_tools,omitempty"`
+	Tools                       []agentToolState `json:"tools"`
+	ResourceVersion             string           `json:"resource_version"`
+	RestartRequired             bool             `json:"restart_required"`
+	RestartRetryAvailable       bool             `json:"restart_retry_available"`
+	CanManageDesktopPermissions bool             `json:"can_manage_desktop_permissions,omitempty"`
 }
 
 func (h *Handler) handleAgentTools(w http.ResponseWriter, r *http.Request) {
@@ -103,6 +104,9 @@ func (h *Handler) handleAgentTools(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, control := range controls {
 		response.Tools = append(response.Tools, agentToolState{ToolControl: control, Enabled: agentruntime.ToolEnabled(current.Spec.Runtime.Options, control.ID), RequiresAuthorization: requiresToolAuthorization(control.ID)})
+		if control.ID == computerUseToolName {
+			response.CanManageDesktopPermissions = h.canManageDesktopPermissions(r)
+		}
 	}
 	writeJSON(w, http.StatusOK, response)
 }

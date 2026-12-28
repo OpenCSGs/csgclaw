@@ -3,6 +3,7 @@ export const CSGCLAW_NOTIFY_CARD_TYPE = "csgclaw.notify_card";
 export const ACTION_REBUILD_MANAGER = "rebuild-manager";
 export const ACTION_CONFIRM_COMPUTER_USE = "computer-use-share";
 export const ACTION_DENY_COMPUTER_USE = "computer-use-deny";
+export const ACTION_RETRY_COMPUTER_USE = "computer-use-retry";
 export const CSGCLAW_AGENT_ACTIVITY_TYPE = "com.opencsg.csgclaw.agent.activity";
 
 export const AgentActivityMsgTypes = {

@@ -53,6 +53,11 @@ func (h *Handler) desktopTurn(room, agent string) *desktopLease {
 
 var errDesktopStopped = errors.New("the user stopped desktop sharing; do not request it again in this turn. Ask the user to start sharing manually if needed")
 
+type desktopTurnBlock struct {
+	active func() bool
+	cause  error
+}
+
 // Serialize stopping with request creation so queued tool calls cannot post
 // another approval between revocation and recording the user's decision.
 func (s *computerUseApprovalStore) stop(session *computeruse.Session, room, share string) error {
@@ -69,30 +74,34 @@ func (s *computerUseApprovalStore) stopLocked(session *computeruse.Session, room
 	}
 	bound := s.boundID == share && len(s.boundTurns) > 0
 	if bound {
-		s.blockTurnsLocked(s.boundTurns, desktopTurnKey{})
+		s.blockTurnsLocked(s.boundTurns, desktopTurnKey{}, errDesktopStopped)
 	}
 	if !bound || s.unidentifiedShareID == share {
-		s.blockTurnsLocked(nil, desktopTurnKey{room: room})
+		s.blockTurnsLocked(nil, desktopTurnKey{room: room}, errDesktopStopped)
 	}
 	s.boundID, s.boundTurns, s.unidentifiedShareID = "", nil, ""
 	return nil
 }
 
-func (s *computerUseApprovalStore) blockTurnsLocked(turns []*desktopLease, unknown desktopTurnKey) {
+func (s *computerUseApprovalStore) blockTurnsLocked(turns []*desktopLease, unknown desktopTurnKey, cause error) {
 	if s.stopped == nil {
-		s.stopped = make(map[desktopTurnKey]func() bool)
+		s.stopped = make(map[desktopTurnKey]desktopTurnBlock)
 	}
-	for key, active := range s.stopped {
-		if !active() {
+	for key, block := range s.stopped {
+		if !block.active() {
 			delete(s.stopped, key)
 		}
 	}
 	for _, turn := range turns {
-		s.stopped[turn.key] = turn.active
+		s.stopped[turn.key] = desktopTurnBlock{turn.active, cause}
 	}
 	if unknown.room != "" {
 		until := time.Now().Add(30 * time.Minute)
-		s.stopped[unknown] = func() bool { return time.Now().Before(until) }
+		if errors.Is(cause, errDesktopApprovalTimedOut) {
+			// With no reliable turn identity, briefly suppress retries for this room and agent.
+			until = time.Now().Add(time.Minute)
+		}
+		s.stopped[unknown] = desktopTurnBlock{func() bool { return time.Now().Before(until) }, cause}
 	}
 }
 

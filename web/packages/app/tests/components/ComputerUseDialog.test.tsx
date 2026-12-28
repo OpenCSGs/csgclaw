@@ -1,8 +1,119 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ComputerUseDialog, WindowApproval } from "@/components/business/ChatSidePanel/ComputerUseDialog";
+import { ActionCard } from "@/components/business/MessageContent/ActionCard";
+import type { ActionCardPayload } from "@/components/business/MessageContent/types";
 import { createTranslator } from "@/shared/i18n";
+import {
+  ACTION_CONFIRM_COMPUTER_USE,
+  ACTION_DENY_COMPUTER_USE,
+  ACTION_RETRY_COMPUTER_USE,
+} from "@/shared/constants/messages";
 import { createQueryWrapper } from "../helpers/queryClient";
+
+const approvalCard: ActionCardPayload = {
+  kind: "action_card",
+  title: "Desktop access request",
+  actions: [
+    { id: ACTION_CONFIRM_COMPUTER_USE, label: "Share desktop" },
+    { id: ACTION_DENY_COMPUTER_USE, label: "Decline" },
+  ],
+};
+
+function approvalMessage(expiresAt: number) {
+  return {
+    id: "message",
+    metadata: {
+      csgclaw: {
+        computer_use_request: {
+          room_id: "room",
+          agent_id: "agent-dev",
+          request_id: "approval",
+          status: "pending",
+          expires_at: expiresAt,
+        },
+      },
+    },
+  };
+}
+
+it("extends a desktop approval from the open picker without losing the selected window", async () => {
+  const expiresAt = Date.now() + 25_000;
+  const calls: unknown[] = [];
+  vi.stubGlobal("fetch", async (_: RequestInfo | URL, options?: RequestInit) => {
+    if (options?.method !== "POST") return Response.json({ enabled: true, can_remember: false });
+    const command = JSON.parse(String(options.body));
+    calls.push(command);
+    if (command.action === "list_windows")
+      return Response.json([{ id: 8, title: "Notes", app: "Notes", selection: "selection" }]);
+    if (command.action === "extend_approval") return Response.json({ expires_at: expiresAt + 60_000 });
+    return Response.json({ shared: true, share_id: "active", window_id: 8 });
+  });
+  try {
+    const { wrapper } = createQueryWrapper();
+    const user = userEvent.setup();
+    render(
+      <ActionCard
+        data={approvalCard}
+        message={approvalMessage(expiresAt)}
+        onAction={vi.fn()}
+        t={createTranslator("en")}
+      />,
+      { wrapper },
+    );
+    expect(screen.getByRole("timer")).toHaveTextContent(/Time left to approve 0:2/);
+    await user.click(screen.getByRole("button", { name: "Choose a window" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.click(await dialog.findByRole("combobox"));
+    await user.click(await screen.findByRole("option", { name: /Notes/ }));
+    await user.click(dialog.getByRole("button", { name: "Add 1 minute" }));
+    expect(await dialog.findByText(/Time left to approve 1:2/)).toBeVisible();
+    expect(dialog.queryByRole("button", { name: "Add 1 minute" })).not.toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: "Share selected window" }));
+    expect(calls).toEqual([
+      { action: "list_windows" },
+      { action: "extend_approval", approval_id: "approval" },
+      { action: "share", approval_id: "approval", window_id: 8, window_selection: "selection" },
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps the picker open at expiry and offers a draft action after closing it", async () => {
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  vi.stubGlobal("fetch", async (_: RequestInfo | URL, options?: RequestInit) =>
+    options?.method === "POST"
+      ? Response.json([{ id: 8, title: "Notes", selection: "selection" }])
+      : Response.json({ enabled: true }),
+  );
+  try {
+    const { wrapper } = createQueryWrapper();
+    const user = userEvent.setup();
+    const message = approvalMessage(now + 120_000);
+    const onAction = vi.fn();
+    render(<ActionCard data={approvalCard} message={message} onAction={onAction} t={createTranslator("en")} />, {
+      wrapper,
+    });
+    expect(screen.getByRole("timer")).toHaveTextContent("2:00");
+    await user.click(screen.getByRole("button", { name: "Choose a window" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.click(await dialog.findByRole("combobox"));
+    await screen.findByRole("option", { name: /Notes/ });
+    clock.mockReturnValue(now + 121_000);
+    expect(await dialog.findByText(/^This request has expired/)).toBeVisible();
+    expect(dialog.getByRole("button", { name: "Share selected window" })).toBeDisabled();
+    await user.click(dialog.getByRole("button", { name: "Close" }));
+    const retry = await screen.findByRole("button", { name: "Draft a retry" });
+    await user.click(retry);
+    expect(onAction).toHaveBeenCalledWith({ id: ACTION_RETRY_COMPUTER_USE, label: "Draft a retry" }, message);
+    expect(screen.queryByRole("button", { name: "Share desktop" })).not.toBeInTheDocument();
+  } finally {
+    vi.unstubAllGlobals();
+    clock.mockRestore();
+  }
+});
 
 it("lets an operator stop sharing while screenshot requests are reconnecting", async () => {
   const fetchDesktop = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {

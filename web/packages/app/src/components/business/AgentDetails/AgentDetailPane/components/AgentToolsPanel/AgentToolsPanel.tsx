@@ -312,7 +312,9 @@ export function AgentToolsPanel({
                             }}
                           />
                         </div>
-                        {id === "computer_use" && <SavedApps key={agentID} agent={agentID} t={t} />}
+                        {id === "computer_use" && data.can_manage_desktop_permissions === true && (
+                          <SavedApps key={agentID} agent={agentID} t={t} />
+                        )}
                         {confirming && (
                           <div className="grid gap-2 rounded-md border border-[var(--line)] p-3">
                             <p role="alert" className="break-words text-sm">

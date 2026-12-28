@@ -664,6 +664,7 @@ export type AgentToolControl = {
 };
 
 export type AgentToolControls = {
+  can_manage_desktop_permissions?: boolean;
   fixed_tools?: string[];
   drive_id?: string;
   tools: AgentToolControl[];

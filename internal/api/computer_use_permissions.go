@@ -146,11 +146,16 @@ func (h *Handler) restoreDesktopLocked(ctx context.Context, room, agent, app, ti
 	return share, nil
 }
 
+func (h *Handler) canManageDesktopPermissions(r *http.Request) bool {
+	site := r.Header.Get("Sec-Fetch-Site")
+	return h.im != nil && h.localDesktopOperator(r) && h.validateServerAccessToken(r.Header.Get("Authorization")) &&
+		(site == "" || site == "same-origin" || site == "none")
+}
+
 func (h *Handler) handleDesktopPermissions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	site := r.Header.Get("Sec-Fetch-Site")
-	if h.im == nil || !h.localDesktopOperator(r) || !h.validateServerAccessToken(r.Header.Get("Authorization")) || (site != "" && site != "same-origin" && site != "none") {
-		writeCodedAPIError(w, 403, "desktop_access_denied", "Local desktop operator required")
+	if !h.canManageDesktopPermissions(r) {
+		writeCodedAPIError(w, 403, "desktop_permissions_unavailable", "Saved app permissions can only be managed on the Mac running CSGClaw")
 		return
 	}
 	agent, user := pathValue(r, "id"), h.im.CurrentUserID()

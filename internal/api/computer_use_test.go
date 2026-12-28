@@ -25,6 +25,7 @@ import (
 	"csgclaw/internal/computeruse"
 	"csgclaw/internal/im"
 	agentruntime "csgclaw/internal/runtime"
+	runtimedsh "csgclaw/internal/runtime/dsh"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -478,6 +479,16 @@ func TestComputerUseExpiredApproval(t *testing.T) {
 	if code := apiErrorCode(t, w.Body.String()); code != "desktop_approval_invalid" {
 		t.Fatalf("late card click error code = %q", code)
 	}
+	w = httptest.NewRecorder()
+	h.Routes().ServeHTTP(w, newDesktopOperatorRequest(http.MethodPost, url, `{"action":"extend_approval","approval_id":"`+requestID+`"}`))
+	if w.Code != http.StatusConflict {
+		t.Fatalf("late extension: %d %s", w.Code, w.Body)
+	}
+	denyTaskTool(t, client, "computer_use", map[string]any{"room_id": room.ID, "action": "screenshot"})
+	messages, err := h.im.ListMessages(room.ID)
+	if err != nil || len(messages) != 2 {
+		t.Fatalf("automatic retry posted another card: %d messages, error %v", len(messages), err)
+	}
 	if len(driver.commands) != 0 || h.computerUse().State(room.ID).Shared {
 		t.Fatal("a stale desktop card must not start a share")
 	}
@@ -694,14 +705,15 @@ func TestComputerUseToolControlRequiresSession(t *testing.T) {
 		if _, err := controller.SetDesiredState(item.ID, agent.DesiredStateStopped, false); err != nil {
 			t.Fatal(err)
 		}
-		h := &Handler{serverNoAuth: true, agentEngine: agentengine.New(controller), agentRuntime: controller}
+		h := &Handler{serverNoAuth: true, agentEngine: agentengine.New(controller), agentRuntime: controller, im: im.NewService()}
+		h.configPath = t.TempDir() + "/config.toml"
 		request := func(method string, payload any, status int) agentToolsResponse {
 			t.Helper()
 			var body []byte
 			if payload != nil {
 				body, _ = json.Marshal(payload)
 			}
-			r := httptest.NewRequest(method, "/api/v1/agents/"+item.ID+"/tools", bytes.NewReader(body))
+			r := newDesktopOperatorRequest(method, "/api/v1/agents/"+item.ID+"/tools", string(body))
 			r.SetPathValue("id", item.ID)
 			w := httptest.NewRecorder()
 			h.handleAgentTools(w, r)
@@ -736,7 +748,7 @@ func TestComputerUseToolControlRequiresSession(t *testing.T) {
 		h, _, request := harness(t)
 		// Without a desktop session there is nothing to toggle.
 		initial := request(http.MethodGet, nil, http.StatusOK)
-		if _, ok := state(initial); ok {
+		if _, ok := state(initial); ok || initial.CanManageDesktopPermissions {
 			t.Fatal("computer use control exposed without a desktop session")
 		}
 		request(http.MethodPut, map[string]any{"resource_version": initial.ResourceVersion, "states": map[string]bool{computerUseToolName: false}}, http.StatusUnprocessableEntity)
@@ -744,7 +756,7 @@ func TestComputerUseToolControlRequiresSession(t *testing.T) {
 	})
 
 	t.Run("with session", func(t *testing.T) {
-		h, _, request := harness(t)
+		h, agentID, request := harness(t)
 		enableSession(h)
 		// With a session the control appears enabled by default.
 		withSession := request(http.MethodGet, nil, http.StatusOK)
@@ -752,11 +764,46 @@ func TestComputerUseToolControlRequiresSession(t *testing.T) {
 		if !ok || shown.Group != agentruntime.PlatformTools || !shown.Enabled {
 			t.Fatalf("computer use control = %+v, enabled platform control wanted", shown)
 		}
+		if withSession.CanManageDesktopPermissions != (runtime.GOOS == "darwin") {
+			t.Fatalf("local saved app capability = %v on %s", withSession.CanManageDesktopPermissions, runtime.GOOS)
+		}
+		for _, tc := range []struct {
+			name string
+			edit func(*http.Request)
+			want bool
+		}{
+			{"local", func(*http.Request) {}, runtime.GOOS == "darwin"},
+			{"remote", func(r *http.Request) { r.RemoteAddr = "192.0.2.2:1234" }, false},
+			{"forwarded", func(r *http.Request) { r.Header.Set("Forwarded", "for=192.0.2.2") }, false},
+			{"cross-origin", func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") }, false},
+			{"agent", func(r *http.Request) { r.Header.Set("X-CSGClaw-Caller-Agent", agentID) }, false},
+			{"invalid credential", func(r *http.Request) { r.Header.Set("Authorization", "Bearer invalid") }, false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				get := func(path string, handler http.HandlerFunc) *httptest.ResponseRecorder {
+					r := newDesktopOperatorRequest(http.MethodGet, "/api/v1/agents/"+agentID+path, "")
+					r.SetPathValue("id", agentID)
+					tc.edit(r)
+					w := httptest.NewRecorder()
+					handler(w, r)
+					return w
+				}
+				w := get("/tools", h.handleAgentTools)
+				var snapshot agentToolsResponse
+				if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &snapshot) != nil || snapshot.CanManageDesktopPermissions != tc.want {
+					t.Fatalf("tools capability: %d %s", w.Code, w.Body)
+				}
+				w = get("/desktop-permissions", h.handleDesktopPermissions)
+				if tc.want && w.Code != http.StatusOK || !tc.want && (w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "desktop_permissions_unavailable")) {
+					t.Fatalf("permissions response: %d %s", w.Code, w.Body)
+				}
+			})
+		}
 
 		// The user can switch it off and on again; the state persists per Agent.
 		offResponse := request(http.MethodPut, map[string]any{"resource_version": withSession.ResourceVersion, "states": map[string]bool{computerUseToolName: false}}, http.StatusOK)
 		off, ok := state(offResponse)
-		if !ok || off.Enabled {
+		if !ok || off.Enabled || offResponse.CanManageDesktopPermissions != withSession.CanManageDesktopPermissions {
 			t.Fatalf("computer use control after disable = %+v", off)
 		}
 		on, ok := state(request(http.MethodPut, map[string]any{"resource_version": offResponse.ResourceVersion, "states": map[string]bool{computerUseToolName: true}}, http.StatusOK))
@@ -932,7 +979,7 @@ func TestComputerUseApprovalSurvivesOneWaiterCancellation(t *testing.T) {
 	if _, err := h.waitForComputerUseShare(ctx, first); !errors.Is(err, context.Canceled) {
 		t.Fatalf("first caller: %v", err)
 	}
-	if status, _ := store.decision(second.ID); status != computerUseApprovalPending {
+	if status, _, _ := store.decision(second.ID); status != computerUseApprovalPending {
 		t.Fatalf("other caller lost its approval: %v", status)
 	}
 	if _, err := h.waitForComputerUseShare(ctx, second); !errors.Is(err, context.Canceled) {
@@ -958,7 +1005,7 @@ func TestComputerUseCanRetryApprovalAfterShareFailure(t *testing.T) {
 	if err := store.share(ctx, session, "room", 0, request.ID, "", nil); !errors.Is(err, computeruse.ErrBusy) {
 		t.Fatalf("expected busy desktop: %v", err)
 	}
-	if status, _ := store.decision(request.ID); status != computerUseApprovalPending {
+	if status, _, _ := store.decision(request.ID); status != computerUseApprovalPending {
 		t.Fatalf("failed share consumed the approval: %v", status)
 	}
 	if err := session.Stop("other-room", ""); err != nil {
@@ -1139,7 +1186,7 @@ func TestComputerUseRoomDeletionRejectsShareThatPassedInitialAuthorization(t *te
 				t.Fatal("share request did not finish")
 			}
 			if approval != nil {
-				if status, _ := h.computerUseApprovals.decision(approval.ID); status != computerUseApprovalAbandoned {
+				if status, _, _ := h.computerUseApprovals.decision(approval.ID); status != computerUseApprovalAbandoned {
 					t.Fatalf("deleted room left an active approval: %v", status)
 				}
 			}
@@ -1478,6 +1525,139 @@ func TestDesktopApprovalBeforeDeadline(t *testing.T) {
 	})
 }
 
+func TestDesktopApprovalTimingFitsRuntime(t *testing.T) {
+	t.Setenv("CSGCLAW_COMPUTER_USE_SHARE_WAIT", "")
+	dsh := &mcp.CallToolRequest{Extra: &mcp.RequestExtra{Header: make(http.Header)}}
+	dsh.Extra.Header.Set(runtimedsh.AppMCPSessionHeader, "dsh-fixture")
+	if got := computerUseApprovalTiming(nil); got.wait != 2*time.Minute || got.extension != time.Minute {
+		t.Fatalf("default timing: %+v", got)
+	}
+	if got := computerUseApprovalTiming(dsh); got.wait != 45*time.Second || got.extension != 10*time.Second {
+		t.Fatalf("DSH timing: %+v", got)
+	}
+	t.Setenv("CSGCLAW_COMPUTER_USE_SHARE_WAIT", "20s")
+	if got := computerUseApprovalTiming(dsh); got.wait != 20*time.Second {
+		t.Fatalf("DSH timing ignored lower configured wait: %+v", got)
+	}
+}
+
+func TestDesktopApprovalExtensionKeepsWaitersAndScope(t *testing.T) {
+	t.Setenv("CSGCLAW_COMPUTER_USE_SHARE_WAIT", "30s")
+	h := newAppTaskTestHandler(t)
+	h.serverNoAuth = true
+	room, err := h.im.CreateRoom(im.CreateRoomRequest{Title: "Desktop", CreatorID: "admin", MemberIDs: []string{"dev"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := h.im.CreateRoom(im.CreateRoomRequest{Title: "Other", CreatorID: "admin", MemberIDs: []string{"dev"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		driver := &computerUseTestDriver{}
+		session := computeruse.New(driver)
+		defer session.Close()
+		h.computerUseOnce.Do(func() { h.computerUseSession = session })
+		const agent = "agent-dev"
+		start := time.Now()
+		a, _, err := h.requestComputerUseShare(room.ID, agent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		router := h.Routes()
+		post := func(roomID, action, caller string) *httptest.ResponseRecorder {
+			req := newDesktopOperatorRequest(http.MethodPost, "/api/v1/rooms/"+roomID+"/computer-use",
+				fmt.Sprintf(`{"action":%q,"approval_id":%q}`, action, a.ID))
+			req.Header.Set("X-CSGClaw-Caller-Agent", caller)
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			return w
+		}
+		if w := post(room.ID, "extend_approval", agent); w.Code != http.StatusForbidden {
+			t.Fatalf("agent could extend the card: %d %s", w.Code, w.Body)
+		}
+		if w := post(other.ID, "extend_approval", ""); w.Code != http.StatusConflict {
+			t.Fatalf("other room could extend the card: %d %s", w.Code, w.Body)
+		}
+		waiting := make(chan error, 1)
+		go func() {
+			_, err := h.waitForComputerUseShare(t.Context(), a)
+			waiting <- err
+		}()
+		time.Sleep(20 * time.Second)
+		b, _, err := h.requestComputerUseShare(room.ID, agent)
+		if err != nil || b.ID != a.ID {
+			t.Fatalf("second waiter did not reuse the card: %v", err)
+		}
+		_, _, original := h.computerUseApprovals.decision(a.ID)
+		if !original.Equal(start.Add(30 * time.Second)) {
+			t.Fatalf("joining waiter moved original deadline: %s", original)
+		}
+		want := original.Add(time.Minute).UnixMilli()
+		for range 2 {
+			w := post(room.ID, "extend_approval", "")
+			var reply map[string]int64
+			if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply["expires_at"] != want {
+				t.Fatalf("extension: %d %s", w.Code, w.Body)
+			}
+		}
+		messages, err := h.im.ListMessages(room.ID)
+		if err != nil || len(messages) != 2 {
+			t.Fatalf("extension did not update the existing card: %d messages, %v", len(messages), err)
+		}
+		meta := messages[1].Metadata["csgclaw"].(map[string]any)["computer_use_request"].(map[string]any)
+		if meta["status"] != "pending" || meta["extended"] != true || fmt.Sprint(meta["expires_at"]) != fmt.Sprint(want) {
+			t.Fatalf("extension metadata: %+v", meta)
+		}
+		time.Sleep(20 * time.Second)
+		select {
+		case err := <-waiting:
+			t.Fatalf("waiter returned at original deadline: %v", err)
+		default:
+		}
+		if session.State(room.ID).Shared || len(driver.commands) != 0 {
+			t.Fatal("extending a request must not invoke the desktop driver or start a share")
+		}
+		if w := post(room.ID, "share", ""); w.Code != http.StatusOK {
+			t.Fatalf("share after original deadline: %d %s", w.Code, w.Body)
+		}
+		if _, err := h.waitForComputerUseShare(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-waiting; err != nil {
+			t.Fatal(err)
+		}
+		if w := post(room.ID, "extend_approval", ""); w.Code != http.StatusConflict {
+			t.Fatalf("answered card accepted extension: %d %s", w.Code, w.Body)
+		}
+	})
+}
+
+func TestDesktopApprovalTimeoutBlocksOnlyWaitingTurn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := &Handler{}
+		store := &h.computerUseApprovals
+		session := computeruse.New(&computerUseTestDriver{})
+		defer session.Close()
+		turn := &desktopLease{desktopTurnKey{"room", "agent", "first"}, func() bool { return true }}
+		waiter, _, _, err := store.openTurnRequest(session, "room", "agent", time.Minute, turn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.waitForComputerUseShare(t.Context(), waiter); !errors.Is(err, errDesktopApprovalTimedOut) {
+			t.Fatalf("first wait: %v", err)
+		}
+		if _, _, _, err := store.openTurnRequest(session, "room", "agent", time.Minute, turn); !errors.Is(err, errDesktopApprovalTimedOut) {
+			t.Fatalf("same turn could open another card: %v", err)
+		}
+		next := &desktopLease{desktopTurnKey{"room", "agent", "second"}, func() bool { return true }}
+		fresh, created, share, err := store.openTurnRequest(session, "room", "agent", time.Minute, next)
+		if err != nil || !created || share != "" || fresh.ID == waiter.ID {
+			t.Fatalf("new turn did not receive a fresh request: %v", err)
+		}
+	})
+}
+
 func TestDesktopStopIsScopedToLease(t *testing.T) {
 	var s computerUseApprovalStore
 	session := computeruse.New(&computerUseTestDriver{})
@@ -1528,7 +1708,7 @@ func TestDesktopManualShareDiscardsStaleApproval(t *testing.T) {
 	if err := s.share(t.Context(), session, "room", 0, "", "", nil); err != nil {
 		t.Fatal(err)
 	}
-	if status, _ := s.decision(w.ID); status != computerUseApprovalAbandoned || !session.State("room").Shared {
+	if status, _, _ := s.decision(w.ID); status != computerUseApprovalAbandoned || !session.State("room").Shared {
 		t.Fatal("manual share consumed stale card or failed to start")
 	}
 }
@@ -1651,7 +1831,7 @@ func TestDesktopAppRequestRejectsFullShare(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, _, err := h.requestDesktop(t.Context(), room.ID, "agent-dev", true, "Editor", "")
+	w, _, err := h.requestDesktop(t.Context(), room.ID, "agent-dev", true, "Editor", "", computerUseApprovalTiming(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1662,7 +1842,7 @@ func TestDesktopAppRequestRejectsFullShare(t *testing.T) {
 	if err = h.computerUseApprovals.share(t.Context(), session, room.ID, 0, w.ID, "", nil); !errors.Is(err, computeruse.ErrScope) || len(d.commands) > 0 || session.State(room.ID).Shared {
 		t.Fatalf("broadened app request: %v", err)
 	}
-	if _, _, err = h.requestDesktop(t.Context(), room.ID, "agent-dev", false, "", ""); !errors.Is(err, computeruse.ErrBusy) {
+	if _, _, err = h.requestDesktop(t.Context(), room.ID, "agent-dev", false, "", "", computerUseApprovalTiming(nil)); !errors.Is(err, computeruse.ErrBusy) {
 		t.Fatalf("merged different scopes: %v", err)
 	}
 }

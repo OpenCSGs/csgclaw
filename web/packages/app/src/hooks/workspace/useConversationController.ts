@@ -3,6 +3,9 @@ import type { QueuedRestoreDraft, QueuedRestorePlan } from "@/components/busines
 import { scionRecipientIDs } from "@/models/scion";
 import { createUUID } from "@/shared/lib/uuid";
 import { CANONICAL_MANAGER_AGENT_ID } from "@/shared/constants/agents";
+import { ACTION_RETRY_COMPUTER_USE } from "@/shared/constants/messages";
+import { desktopApproval } from "@/models/agentActivity";
+import type { MessageAction, MessageLike } from "@/components/business/MessageContent/types";
 import { usePersistedComposerDraft } from "@/hooks/usePersistedComposerDraft";
 import {
   composerDraftKey,
@@ -60,7 +63,6 @@ import {
   appendReplyToThreadView,
   removeAttachmentFromThreadView,
   buildUsersById,
-  withAgentDisplayNames,
   applyThreadToData,
   conversationThreadViews,
   isDirectConversation,
@@ -86,7 +88,6 @@ import {
   type ComposerSegment,
   getMentionCandidates,
   getComposerMentionState,
-  getComposerScionReferenceState,
   getComposerSlashQueryAtSelection,
   composerSegmentsFromMessageContent,
   insertComposerLineBreak,
@@ -100,7 +101,6 @@ import {
   renderComposerSegments,
   updateComposerResourceLabels,
   replaceComposerSlashWithSegments,
-  replaceScionReferenceQueryWithToken,
   replaceMentionQueryWithToken,
   segmentsToPlainText,
   serializeComposerSegments,
@@ -144,7 +144,6 @@ import {
   type AttachmentDraft,
 } from "@/models/attachments";
 import { fetchWorkspaceDirectory } from "@/api/chatFiles";
-import { scionRepositories, searchScionReferences, type ScionReference } from "@/api/scionRooms";
 import {
   roomFileResolver,
   isLocalDocument,
@@ -666,14 +665,6 @@ export function useConversationController({
   const [threadLoading, setThreadLoading] = useState(false);
   const [threadError, setThreadError] = useState("");
   const [composerMentionState, setComposerMentionState] = useState<ComposerMentionState | null>(null);
-  const [composerScionReferenceState, setComposerScionReferenceState] = useState<ComposerMentionState | null>(null);
-  const [scionReferences, setScionReferences] = useState<ScionReference[]>([]);
-  const [scionReferenceRepositories, setScionReferenceRepositories] = useState<string[]>([]);
-  const [scionReferenceRepositoriesLoaded, setScionReferenceRepositoriesLoaded] = useState(false);
-  const [composerScionRepository, setComposerScionRepository] = useState("");
-  const [scionReferenceLoading, setScionReferenceLoading] = useState(false);
-  const [scionReferenceError, setScionReferenceError] = useState("");
-  const [scionReferenceIndex, setScionReferenceIndex] = useState(0);
   const [composerSlashQuery, setComposerSlashQuery] = useState<string | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [slashIndex, setSlashIndex] = useState(0);
@@ -753,10 +744,17 @@ export function useConversationController({
     };
   }, []);
 
+  const managerDisplayName = agents.find((agent) => agent.id === CANONICAL_MANAGER_AGENT_ID)?.display_name;
   const displayUsers = useMemo(() => {
     const users = withCloudAgentAvatars(data?.users, rooms, cloudAvatarMetadata ?? cloudCatalog);
-    return withAgentDisplayNames(users, agents);
-  }, [data?.users, rooms, cloudAvatarMetadata, cloudCatalog, agents]);
+    return managerDisplayName
+      ? users.map((user) =>
+          localIdentitiesMatch(user.id, CANONICAL_MANAGER_AGENT_ID)
+            ? { ...user, display_name: managerDisplayName }
+            : user,
+        )
+      : users;
+  }, [data?.users, rooms, cloudAvatarMetadata, cloudCatalog, managerDisplayName]);
   const usersById = useMemo(() => buildUsersById(displayUsers), [displayUsers]);
 
   useEffect(() => {
@@ -1059,89 +1057,6 @@ export function useConversationController({
         .map((user) => resolveUserByLocalIdentity(user.id, usersById) ?? user),
     );
   }, [data, activeConversation, usersById]);
-
-  useEffect(() => {
-    if (!composerScionReferenceState) {
-      setScionReferences([]);
-      setScionReferenceLoading(false);
-      setScionReferenceError("");
-      setScionReferenceIndex(0);
-      return;
-    }
-    const repository = activeConversation?.scion_repository || composerScionRepository;
-    if (!repository) {
-      if (scionReferenceRepositoriesLoaded) {
-        setScionReferences([]);
-        setScionReferenceLoading(false);
-        setScionReferenceRepositories(scionReferenceRepositories);
-        if (scionReferenceRepositories.length === 0 && !scionReferenceError) {
-          setScionReferenceError(t("scionReferenceNoRepositories"));
-        }
-        return;
-      }
-      const controller = new AbortController();
-      setScionReferences([]);
-      setScionReferenceLoading(true);
-      setScionReferenceError("");
-      setScionReferenceIndex(0);
-      void scionRepositories(controller.signal)
-        .then((response) => {
-          if (controller.signal.aborted) return;
-          const repos = response.repos ?? [];
-          setScionReferenceRepositoriesLoaded(true);
-          if (repos.length === 1) {
-            setComposerScionRepository(repos[0]);
-            return;
-          }
-          setScionReferenceRepositories(repos);
-          if (repos.length === 0) setScionReferenceError(t("scionReferenceNoRepositories"));
-        })
-        .catch((error: unknown) => {
-          if (!controller.signal.aborted) {
-            setScionReferenceRepositoriesLoaded(true);
-            setScionReferenceError(localizeAPIError(error, t, t("scionReferenceUnavailable")));
-          }
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setScionReferenceLoading(false);
-        });
-      return () => controller.abort();
-    }
-    const controller = new AbortController();
-    // Do not leave results from the previous query selectable while the new
-    // search is debouncing or in flight.
-    setScionReferences([]);
-    setScionReferenceIndex(0);
-    const timer = window.setTimeout(() => {
-      setScionReferenceLoading(true);
-      setScionReferenceError("");
-      void searchScionReferences(repository, composerScionReferenceState.query, controller.signal)
-        .then((response) => {
-          if (controller.signal.aborted) return;
-          setScionReferences(response.references ?? []);
-          setScionReferenceIndex(0);
-        })
-        .catch((error: unknown) => {
-          if (controller.signal.aborted) return;
-          setScionReferences([]);
-          setScionReferenceError(localizeAPIError(error, t, t("scionReferenceUnavailable")));
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setScionReferenceLoading(false);
-        });
-    }, 140);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [
-    activeConversation?.scion_repository,
-    composerScionReferenceState?.query,
-    composerScionRepository,
-    scionReferenceRepositoriesLoaded,
-    scionReferenceRepositories,
-    t,
-  ]);
 
   const draftSegments = useMemo(() => normalizeComposerSegmentsForDisplay(roomDraft.content), [roomDraft.content]);
   const draftText = useMemo(() => segmentsToPlainText(draftSegments), [draftSegments]);
@@ -1509,15 +1424,8 @@ export function useConversationController({
     if (!areComposerSegmentsEqual(parseComposerSegments(editor), draftSegments)) {
       renderComposerSegments(editor, draftSegments, t("remove"));
     }
-  }, [activeConversationId, draftSegments, t]);
-
-  useEffect(() => {
     setComposerMentionState(null);
-    setComposerScionReferenceState(null);
-    setComposerScionRepository("");
-    setScionReferenceRepositories([]);
-    setScionReferenceRepositoriesLoaded(false);
-  }, [activeConversationId]);
+  }, [activeConversationId, draftSegments, t]);
 
   useEffect(() => {
     if (!activeConversationId || showInvite) {
@@ -1577,46 +1485,6 @@ export function useConversationController({
     } finally {
       delete sendLocksRef.current[sendKey];
     }
-  }
-
-  async function validateScionReferencesForSend(
-    segments: readonly ComposerSegment[],
-    roomID: string,
-  ): Promise<boolean> {
-    const references = segments.filter(
-      (segment): segment is Extract<ComposerSegment, { type: "scion-reference" }> => segment.type === "scion-reference",
-    );
-    const checks = new Map<string, Promise<ScionReference[]>>();
-    for (const reference of references) {
-      const key = `${reference.repository}:${reference.objectType}:${reference.objectID}`;
-      let request = checks.get(key);
-      if (!request) {
-        request = searchScionReferences(reference.repository, reference.objectID, new AbortController().signal).then(
-          (response) => response.references ?? [],
-        );
-        checks.set(key, request);
-      }
-      try {
-        const current = await request;
-        const sameObject = current.filter(
-          (item) => item.object_type === reference.objectType && item.object_id === reference.objectID,
-        );
-        const selectedVersionExists = sameObject.some((item) => (item.revision || "") === (reference.revision || ""));
-        if (!selectedVersionExists) {
-          setComposerError(
-            reference.objectType === "review" && sameObject.length > 0
-              ? t("scionReferenceRevisionChanged")
-              : t("scionReferenceNoLongerAvailable"),
-            roomID,
-          );
-          return false;
-        }
-      } catch (error) {
-        setComposerError(localizeAPIError(error, t, t("scionReferenceValidationFailed")), roomID);
-        return false;
-      }
-    }
-    return true;
   }
 
   async function sendMessage(confirmed = false): Promise<void> {
@@ -1701,7 +1569,6 @@ export function useConversationController({
       return;
     }
     const fileReferences = cloudTask ? [] : composerFileReferences(outgoingSegments);
-    if (!(await validateScionReferencesForSend(outgoingSegments, roomID))) return;
     // Quotes ride along with the message text: see quoteContextText for why the
     // excerpts are still serialized rather than sent as their own payload field.
     const outgoingContent = files.content(withQuoteContext(content, quoteContextText(quoteChips)));
@@ -2403,41 +2270,6 @@ export function useConversationController({
     syncComposerFromEditor();
   }
 
-  function applyScionReference(reference: ScionReference | null | undefined) {
-    const editor = editorRef.current;
-    const repository = activeConversation?.scion_repository || composerScionRepository;
-    if (!editor || !repository || !reference) return;
-    if (reference.repository !== repository) return;
-    const state = getComposerScionReferenceState(editor);
-    if (
-      !replaceScionReferenceQueryWithToken(editor, state, {
-        type: "scion-reference",
-        repository: reference.repository,
-        objectType: reference.object_type,
-        objectID: reference.object_id,
-        ...(reference.revision ? { revision: reference.revision } : {}),
-        label: reference.label,
-        url: reference.url,
-      })
-    )
-      return;
-    setComposerScionReferenceState(null);
-    syncComposerFromEditor();
-  }
-
-  function selectScionReferenceRepository(repository: string) {
-    setScionReferenceRepositories([]);
-    setScionReferenceIndex(0);
-    setComposerScionRepository(repository);
-  }
-
-  function switchScionReferenceRepository() {
-    setComposerScionRepository("");
-    setScionReferenceRepositories([]);
-    setScionReferenceRepositoriesLoaded(false);
-    setScionReferenceError("");
-  }
-
   function applySlashCandidate(name: string | null | undefined, editor?: HTMLElement | null) {
     const skillName = String(name || "").trim();
     if (!skillName || !activeConversationId || (!managerDirect && suggestedSlashCommandNames.includes(skillName))) {
@@ -2527,31 +2359,6 @@ export function useConversationController({
       }
     }
 
-    if (composerScionReferenceState) {
-      const optionCount = scionReferences.length || scionReferenceRepositories.length;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setComposerScionReferenceState(null);
-        return;
-      }
-      if (optionCount > 0 && event.key === "ArrowDown") {
-        event.preventDefault();
-        setScionReferenceIndex((value) => (value + 1) % optionCount);
-        return;
-      }
-      if (optionCount > 0 && event.key === "ArrowUp") {
-        event.preventDefault();
-        setScionReferenceIndex((value) => (value - 1 + optionCount) % optionCount);
-        return;
-      }
-      if (optionCount > 0 && event.key === "Enter" && !event.shiftKey) {
-        event.preventDefault();
-        if (scionReferences.length > 0) applyScionReference(scionReferences[scionReferenceIndex]);
-        else selectScionReferenceRepository(scionReferenceRepositories[scionReferenceIndex]);
-        return;
-      }
-    }
-
     if (mentionCandidates.length > 0) {
       if (event.key === "ArrowDown") {
         event.preventDefault();
@@ -2619,9 +2426,39 @@ export function useConversationController({
       areComposerSegmentsEqual(current.content, segments) ? current : { ...current, content: segments },
     );
     setComposerMentionState(getComposerMentionState(editor) as ComposerMentionState | null);
-    const scionReferenceState = getComposerScionReferenceState(editor) as ComposerMentionState | null;
-    setComposerScionReferenceState(scionReferenceState);
     setComposerSlashQuery(getComposerSlashQueryAtSelection(editor));
+  }
+
+  function handleConversationMessageAction(action: MessageAction, message?: MessageLike | null) {
+    if (action.id !== ACTION_RETRY_COMPUTER_USE) return onMessageAction(action, message);
+    const approval = desktopApproval(message?.metadata);
+    if (approval.roomID !== activeConversationId || !roomDraftKey || sendLocksRef.current[activeConversationId]) return;
+    const agent = agents.find((candidate) => candidate.id === approval.agentID);
+    const recipient = agent && activeConversationMembers.find((user) => agentMatchesUser(agent, user));
+    if (!recipient) {
+      setComposerError(t("computerUse.approvalRetryUnavailable"));
+      return;
+    }
+    const prompt = t("computerUse.approvalRetryPrompt");
+    updateRoomDraft(roomDraftKey, (current) => {
+      if (segmentsToPlainText(current.content).endsWith(prompt)) return current;
+      return {
+        ...current,
+        content: [
+          ...current.content,
+          ...(current.content.length ? [{ type: "text", text: "\n\n" } as const] : []),
+          { type: "mention", userId: recipient.id, userName: recipient.display_name || recipient.name || recipient.id },
+          { type: "text", text: " " + prompt },
+        ],
+      };
+    });
+    const editor = editorRef.current;
+    requestAnimationFrame(() => {
+      if (editor && editorRef.current === editor && activeRoomIDRef.current === approval.roomID) {
+        editor.focus();
+        placeCaretAtEnd(editor);
+      }
+    });
   }
 
   function clearComposer(conversationID = activeConversationId, clearQuotes = true, expectedContent?: string) {
@@ -2669,7 +2506,6 @@ export function useConversationController({
     // not to the text that was just sent.
     if (conversationID === activeRoomIDRef.current && expectedDraftMatches) {
       setComposerMentionState(null);
-      setComposerScionReferenceState(null);
       setComposerSlashQuery(null);
     }
     if (conversationID && clearQuotes) {
@@ -2922,18 +2758,6 @@ export function useConversationController({
       onInviteAction: handleInviteAction,
       mentionCandidates,
       mentionIndex,
-      scionReferencePicker: {
-        scionReferences,
-        scionReferenceRepositories: activeConversation?.scion_repository ? [] : scionReferenceRepositories,
-        scionReferenceRepository: activeConversation?.scion_repository ? "" : composerScionRepository,
-        onSelectScionReferenceRepository: selectScionReferenceRepository,
-        onSwitchScionReferenceRepository: switchScionReferenceRepository,
-        scionReferenceOpen: Boolean(composerScionReferenceState),
-        scionReferenceIndex,
-        scionReferenceLoading,
-        scionReferenceError,
-        onApplyScionReference: applyScionReference,
-      },
       onApplyMention: applyMention,
       slashCandidates,
       slashIndex,
@@ -3014,7 +2838,7 @@ export function useConversationController({
       onDismissDraftSaveError: dismissRoomDraftSaveError,
       messageActionBusy,
       messageActionFeedback,
-      onMessageAction,
+      onMessageAction: handleConversationMessageAction,
       onPreserveMessageAnchor: messageListAutoScroll.preserveAnchor,
       activeThreadSelection: activeThreadSelection?.roomID === activeConversationId ? activeThreadSelection : null,
       activeThreadView,

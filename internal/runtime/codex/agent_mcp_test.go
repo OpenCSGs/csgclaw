@@ -21,6 +21,7 @@ func testAgentMCPProfile() agentruntime.Profile {
 }
 
 func TestAgentMCPProjectionPreservesManualServersAndScopedCredential(t *testing.T) {
+	t.Setenv("CSGCLAW_COMPUTER_USE_SHARE_WAIT", "3m")
 	r := New(Dependencies{})
 	r.SetAgentMCPRevisionSource(func(string) uint64 { return 7 })
 	profile := testAgentMCPProfile()
@@ -31,6 +32,9 @@ func TestAgentMCPProjectionPreservesManualServersAndScopedCredential(t *testing.
 	builtin := servers[AgentMCPServerName].(map[string]any)
 	if builtin["required"] != true {
 		t.Fatal("platform catalog must be ready before an Agent turn")
+	}
+	if builtin["tool_timeout_sec"] != 270 {
+		t.Fatalf("MCP timeout must cover the desktop request and its extension: %#v", builtin)
 	}
 	if builtin["url"] != "http://127.0.0.1:18080/api/v1/agents/agent-alice/mcp?catalog_revision=7" || builtin["bearer_token_env_var"] != agentAccessTokenEnv {
 		t.Fatalf("builtin = %#v", builtin)
