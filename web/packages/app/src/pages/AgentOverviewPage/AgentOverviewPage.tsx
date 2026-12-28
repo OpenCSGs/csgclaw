@@ -20,6 +20,7 @@ import {
   agentRoleLabel,
   isAgentAvailable,
   isManagerAgent,
+  resolveAgentAvatarSource,
   type AgentLike,
 } from "@/models/agents";
 import { useScionAgents } from "@/hooks/useScionAgents";
@@ -148,7 +149,7 @@ export function AgentOverviewPage() {
   const selectedCloudAgent = plaza.agents.find((agent) => agent.id === cloudID);
 
   const requestedTemplateID = templatesTab ? searchParams.get("template") || "" : "";
-  const activeID = controller.ready ? controller.activePane.id : "";
+  const activeID = controller.ready && !scionID && !cloudID ? controller.activePane.id : "";
   const marketFilterParam = searchParams.get("filter") || "";
 
   const marketFilter: TemplatesMarketFilter =
@@ -212,6 +213,13 @@ export function AgentOverviewPage() {
   const authed = isAuthenticated(props.authStatus) && !props.authExpired;
   const selectedTemplateID = templates.some((item) => item.id === requestedTemplateID) ? requestedTemplateID : "";
   const matches = (name: string) => name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
+  const scionAvatar = (localID?: string) =>
+    localID
+      ? resolveAgentAvatarSource(
+          props.workerAgentItems.find((item) => item.id === localID),
+          props.usersById,
+        )
+      : undefined;
   const agents = props.workerAgentItems.filter((agent) => matches(agent.name || agent.id || ""));
   const teams = props.teams.filter((team) => matches(team.title));
   const templateUsername = authed ? props.authStatus?.user_id : "";
@@ -376,14 +384,14 @@ export function AgentOverviewPage() {
                         onClick={() => {
                           closeList();
                           navigate({
-                            pathname: location.pathname,
+                            pathname: pathForPane({ type: WorkspacePaneTypes.agent }),
                             search: "?" + new URLSearchParams({ scion: item.agent_id }),
                           });
                         }}
                       >
                         <span className={styles.avatar}>
                           <AgentAvatarContent
-                            avatar="/icons/csgscion.svg"
+                            avatar={scionAvatar(item.local_id)}
                             fallback={scionAgentName(item).slice(0, 1)}
                           />
                         </span>
@@ -653,6 +661,7 @@ export function AgentOverviewPage() {
             {selectedScion ? (
               <ScionProfile
                 agent={selectedScion}
+                avatar={scionAvatar(selectedScion.local_id)}
                 t={t}
                 onRemove={() => navigate({ pathname: location.pathname, search: "" })}
               />
@@ -679,7 +688,7 @@ export function AgentOverviewPage() {
                     navigate({ pathname: pathForPane({ type: WorkspacePaneTypes.agent }), search: "" });
                 }}
               />
-            ) : cloudID ? (
+            ) : cloudID || scionID ? (
               <EmptyState
                 title={t("agentPlazaNotAdded")}
                 actions={

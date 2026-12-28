@@ -36,7 +36,15 @@ export function useAgentOverviewListState(onSearch: (query: string) => void) {
         ? "plaza"
         : "mine";
   const pane = paneFromLocation(location.pathname);
-  const selectedFilter = params.get("cloud") ? "cloud" : pane.id ? (pane.type === "team" ? "teams" : "agents") : "";
+  const selectedFilter = params.get("scion")
+    ? "agents"
+    : params.get("cloud")
+      ? "cloud"
+      : pane.id
+        ? pane.type === "team"
+          ? "teams"
+          : "agents"
+        : "";
   const previous = useRef<{ context: string; list: ListState } | null>(null);
   const historyState = location.state && typeof location.state === "object" ? location.state : {};
   const saved: unknown = historyState.agentOverviewList;
@@ -59,7 +67,14 @@ export function useAgentOverviewListState(onSearch: (query: string) => void) {
       prior?.context === context
         ? prior.list
         : { query: "", filter: selectedFilter && selectedFilter !== "cloud" ? selectedFilter : "all" };
-    if (context === "mine" && selectedFilter && list.filter !== "all" && list.filter !== selectedFilter) {
+    const scionInCloud = params.has("scion") && list.filter === "cloud";
+    if (
+      context === "mine" &&
+      selectedFilter &&
+      list.filter !== "all" &&
+      list.filter !== selectedFilter &&
+      !scionInCloud
+    ) {
       list = { query: "", filter: selectedFilter };
     }
   }

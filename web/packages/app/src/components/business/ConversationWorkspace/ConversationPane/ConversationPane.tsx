@@ -594,6 +594,7 @@ function ConversationPaneContent({
     <CollaborationStatus
       roomID={conversation.id}
       messages={mainMessages}
+      scionRoom={conversation.scion_remote_members?.length ? conversation : undefined}
       participants={[...roomTurns, ...messageControls.composerParticipants]}
       agents={agents}
       usersById={usersById}

@@ -309,19 +309,32 @@
   --csgclaw-ui-success-700: var(--success-text);
 }
 
-.scionProfile {
+.scionFields {
   display: grid;
-  align-content: start;
-  overflow: auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
-  padding: var(--space-4);
-  overflow-wrap: anywhere;
   min-width: 0;
 }
-.scionProfile h2,
-.scionProfile p {
-  margin: 0;
+
+.scionFields > :global(.entity-field) {
+  align-content: start;
 }
-.scionProfile > span {
-  color: var(--muted);
+
+@media (max-width: 960px) {
+  .scionFields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.scionValues {
+  display: grid;
+  gap: var(--space-1);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.scionSkills {
+  grid-column: 1 / -1;
 }

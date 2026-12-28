@@ -8,11 +8,14 @@ import { resolveAgentAvatarFallback, type AgentLike } from "@/models/agents";
 import {
   resolveUserByLocalIdentity,
   userDisplayName,
+  type IMConversation,
   type IMMessage,
   type TranslateFn,
   type UsersById,
 } from "@/models/conversations";
 import { collaborationWork, collaborationWorkSummary, type CollaborationWork } from "@/models/collaborationWork";
+import { scionRoomWork } from "@/models/cloudTasks";
+import { scionChatUserID } from "@/models/scion";
 import { progressActive } from "@/models/turnProgress";
 import { resolveMessageAgent } from "../MessageTimeline";
 import { ContextUsageRing } from "../ContextUsageRing";
@@ -22,6 +25,7 @@ import styles from "./CollaborationStatus.module.css";
 
 type Props = {
   roomID: string;
+  scionRoom?: IMConversation;
   messages: readonly IMMessage[];
   participants?: readonly ConversationWorkingParticipant[];
   agents?: AgentLike[];
@@ -35,6 +39,7 @@ const noAgents: AgentLike[] = [];
 
 export function CollaborationStatus({
   roomID,
+  scionRoom,
   messages,
   participants = noParticipants,
   agents = noAgents,
@@ -43,7 +48,19 @@ export function CollaborationStatus({
   onOpenActivity,
   onStop,
 }: Props) {
-  const work = useMemo(() => collaborationWork(roomID, messages, participants), [roomID, messages, participants]);
+  const work = useMemo(() => {
+    const active = collaborationWork(roomID, messages, participants);
+    if (scionRoom) {
+      for (const [member, label] of scionRoomWork(scionRoom)) {
+        active.push({
+          id: member.id,
+          senderID: scionChatUserID(member.agent_id),
+          remote: { name: member.name + " · Scion", label },
+        });
+      }
+    }
+    return active;
+  }, [roomID, messages, participants, scionRoom]);
   if (!work.length) return null;
   const active = work.filter((item) => !item.progress || progressActive(item.progress));
   const activeCount = new Set(active.map((item) => item.senderID)).size;
@@ -129,8 +146,9 @@ function Member({
   const active = !progress || progressActive(progress);
   const user = resolveUserByLocalIdentity(work.senderID, usersById);
   const agent = user ? resolveMessageAgent(agents, user, work.senderID) : undefined;
-  const name = user ? userDisplayName(work.senderID, usersById) : participant?.name || work.senderID;
-  const avatar = user?.avatar || agent?.avatar;
+  const name =
+    work.remote?.name ?? (user ? userDisplayName(work.senderID, usersById) : participant?.name || work.senderID);
+  const avatar = work.remote ? undefined : user?.avatar || agent?.avatar;
   const fallback = agent
     ? resolveAgentAvatarFallback(agent, usersById)
     : avatarFallbackText(avatar, name, work.senderID);
@@ -141,7 +159,7 @@ function Member({
       (item) => item.tool && ["completed", "complete", "success", "succeeded"].includes(item.tool.status),
     ).length || 0;
   const detail =
-    summary.label === "modelRequestWorkWaiting" || summary.label === "modelRequestQueued"
+    work.remote || summary.label === "modelRequestWorkWaiting" || summary.label === "modelRequestQueued"
       ? ""
       : summary.detail.replace(/\s+/g, " ").trim() ||
         (completedTools ? t("collaborationWorkSteps", { count: completedTools }) : t("collaborationWorkStarting"));
@@ -181,7 +199,7 @@ function Member({
       data-work-turn-id={progress?.id}
       data-work-lease-id={progress ? undefined : participant?.leaseID || participant?.id}
     >
-      {onOpenActivity ? (
+      {onOpenActivity && !work.remote ? (
         <Button
           variant="ghost"
           size="sm"

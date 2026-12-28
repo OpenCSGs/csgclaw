@@ -17,6 +17,7 @@ export type CollaborationWork = {
   note?: string;
   progress?: TurnProgress;
   participant?: ConversationWorkingParticipant;
+  remote?: { name: string; label: string };
 };
 
 // Live leases own controls. Persisted progress owns presentation, including the
@@ -74,6 +75,7 @@ export function collaborationWork(
 }
 
 export function collaborationWorkSummary(work: CollaborationWork, t?: TranslateFn): { label: string; detail: string } {
+  if (work.remote) return { label: work.remote.label, detail: "" };
   const { progress, participant } = work;
   if (participant?.stopError) return { label: "collaborationWorkStopFailed", detail: participant.stopError };
   if (participant?.stopping || participant?.stopSending) return { label: "conversationWorkingStopping", detail: "" };

@@ -4,6 +4,7 @@ import { changeScionMember } from "@/api/scionRegistry";
 import { useScionAgents } from "@/hooks/useScionAgents";
 import { Button, Combobox, InlineError } from "@/components/ui";
 import type { IMConversation, TranslateFn } from "@/models/conversations";
+import { scionRoomWork } from "@/models/cloudTasks";
 import { scionAgentName, scionAgentStatus } from "@/models/scion";
 import styles from "./RoomMembersPanel.module.css";
 
@@ -12,12 +13,7 @@ export function ScionRemoteMembers({ room, t }: { room: IMConversation; t: Trans
   const [selected, setSelected] = useState("");
   const members = room.scion_remote_members ?? [];
   const available = registry.data?.agents ?? [];
-  const replied = new Set(room.messages.map((message) => message.client_message_id));
-  const pending = new Set(
-    room.messages
-      .filter((message) => !replied.has("relay-reply:" + message.id))
-      .map((message) => message.metadata?.scion_chat_target),
-  );
+  const work = scionRoomWork(room);
   const candidates = available.filter((a) => !members.some((m) => m.agent_id === a.agent_id));
   const change = useMutation({
     mutationFn: ({ id, remove }: { id: string; remove: boolean }) => changeScionMember(room.id, id, remove),
@@ -30,23 +26,19 @@ export function ScionRemoteMembers({ room, t }: { room: IMConversation; t: Trans
       <div className={styles.memberList}>
         {members.map((member) => {
           const agent = available.find((a) => a.agent_id === member.agent_id);
-          const busy =
-            pending.has(member.agent_id) ||
-            Object.values(room.scion_remote_tasks ?? {}).some(
-              (task) => task.member_id === member.id && ["working", "dispatching", "delivering"].includes(task.state),
-            );
+          const status = work.get(member) ?? (agent ? scionAgentStatus(agent) : "scionRemoteIneligible");
           return (
             <div className={styles.memberRow} key={member.id}>
               <span className={styles.memberCopy}>
                 <strong>{member.name}</strong>
                 <small>
-                  {member.created_by} · {agent ? t(scionAgentStatus(agent)) : t("scionRemoteIneligible")}
+                  {member.created_by} · {t(status)}
                 </small>
               </span>
               <Button
                 size="sm"
                 variant="secondaryGray"
-                disabled={busy || change.isPending}
+                disabled={work.has(member) || change.isPending}
                 onClick={() => change.mutate({ id: member.agent_id, remove: true })}
               >
                 {t("scionRemoteRemove")}

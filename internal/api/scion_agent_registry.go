@@ -326,6 +326,10 @@ func (h *Handler) handleScionPublication(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *Handler) publishScionAgent(ctx context.Context, c scionClient, resource string, state apps.ScionRegistryState, id string, in publicationRequest) error {
+	p := state.Publications[id]
+	if p.AgentID == "" && in.Scope == "" && len(in.Repos) == 0 {
+		in.Scope = "namespace_all"
+	}
 	if err := in.validate(state.Owner); err != nil {
 		return err
 	}
@@ -337,7 +341,6 @@ func (h *Handler) publishScionAgent(ctx context.Context, c scionClient, resource
 	if !ok {
 		return errors.New("local Agent unavailable")
 	}
-	p := state.Publications[id]
 	digest := sha256.Sum256([]byte(id))
 	name := fmt.Sprintf("%s/csgclaw-%x", in.Namespace, digest[:12])
 	args := map[string]any{"display_name": agent.Name, "description": agent.Description, "repo_scope_mode": in.Scope, "repos": in.Repos, "protocol": "stdio", "access_mode": "tunnel", "max_concurrency": 1, "tags": []string{"csgclaw"}}

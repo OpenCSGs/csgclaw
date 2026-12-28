@@ -58,7 +58,7 @@ export function ScionPublication({
   const agent = publication?.agent;
   const settings = draft ?? {
     namespace: agent?.namespace ?? "user/" + publication?.owner,
-    repo_scope_mode: publication?.repo_scope_mode ?? "selected_repos",
+    repo_scope_mode: publication?.repo_scope_mode ?? "namespace_all",
     repos: publication?.repos ?? [],
   };
   const selected = settings.repo_scope_mode === "selected_repos";
@@ -154,8 +154,8 @@ export function ScionPublication({
                       update({ repo_scope_mode: value as ScionSettings["repo_scope_mode"], repos: [] })
                     }
                     options={[
-                      { value: "selected_repos", label: t("scionScopeSelected") },
                       { value: "namespace_all", label: t("scionScopeAll") },
+                      { value: "selected_repos", label: t("scionScopeSelected") },
                       { value: "no_repo", label: t("scionScopeNone") },
                     ]}
                   />

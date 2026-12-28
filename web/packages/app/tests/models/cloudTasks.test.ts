@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hasPendingCloudTask } from "@/models/cloudTasks";
+import { hasPendingCloudTask, scionRoomWork } from "@/models/cloudTasks";
 import type { IMConversation } from "@/models/conversations";
 const room: IMConversation = {
   id: "task",
@@ -23,6 +23,28 @@ describe("cloud task working state", () => {
         messages: [...room.messages, reply, { id: "next", sender_id: "user-admin", content: "more" }],
       }),
     ).toBe(true);
+  });
+  it("tracks only current Scion members and matches each request to its own reply", () => {
+    const member = { id: "scion_remote:dev", agent_id: "dev", name: "Dev", created_by: "bob" };
+    const group: IMConversation = {
+      ...room,
+      cloud_agent: undefined,
+      scion_remote_members: [member],
+      messages: [
+        { id: "first", content: "one", metadata: { scion_chat_target: "dev" } },
+        { id: "second", content: "two", metadata: { scion_chat_target: "dev" } },
+        { id: "reply", sender_id: "user-scion-dev", client_message_id: "relay-reply:first", content: "done" },
+        { id: "other", sender_id: "user-scion-qa", client_message_id: "relay-reply:second", content: "other" },
+      ],
+    };
+    expect(scionRoomWork(group).get(member)).toBe("scionRemoteReplying");
+    expect(hasPendingCloudTask(group)).toBe(true);
+    expect(hasPendingCloudTask({ ...group, scion_remote_members: [] })).toBe(false);
+    const task = { member_id: member.id, revision: "rev", state: "delivering" };
+    expect(scionRoomWork({ ...group, scion_remote_tasks: { 1: task } }).get(member)).toBe("scionRemoteDelivering");
+    expect(
+      hasPendingCloudTask({ ...group, messages: [], scion_remote_tasks: { 1: { ...task, state: "review" } } }),
+    ).toBe(false);
   });
   it("ignores local rooms and cloud room creation events", () => {
     expect(hasPendingCloudTask({ ...room, cloud_agent: undefined })).toBe(false);

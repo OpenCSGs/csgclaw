@@ -238,6 +238,7 @@ function renderThreadPane({
   workingParticipants = [],
   onStopWorkingTurn = vi.fn(),
   cloudAgent,
+  scionMembers,
 }: {
   agents?: NonNullable<ConversationPaneProps["agents"]>;
   agentDetailPanelProps?: ConversationPaneProps["agentDetailPanelProps"];
@@ -271,6 +272,7 @@ function renderThreadPane({
   workingParticipants?: ConversationPaneProps["workingParticipants"];
   onStopWorkingTurn?: ConversationPaneProps["onStopWorkingTurn"];
   cloudAgent?: IMConversation["cloud_agent"];
+  scionMembers?: IMConversation["scion_remote_members"];
 } = {}) {
   const root = {
     content: "Hi! How can I help you today?",
@@ -303,6 +305,7 @@ function renderThreadPane({
       type: conversationType,
       scion_repository: conversationType === "scion" ? "https://scion.opencsg.com/acme/demo" : undefined,
       cloud_agent: cloudAgent,
+      scion_remote_members: scionMembers,
     };
     const [selection, setSelection] = useState(() =>
       initialThreadRootID ? { roomID: conversation.id, rootID: initialThreadRootID } : null,
@@ -518,6 +521,27 @@ describe("ConversationPane", () => {
       (message) => message.getAttribute("data-message-id") !== "msg-root",
     );
     expect(messages.map((message) => message.getAttribute("data-message-id"))).toEqual(["claim", "thread-result"]);
+  });
+
+  it("shows a Scion member working without a local lease until its matching reply arrives", () => {
+    const request = { id: "job", sender_id: "u-admin", content: "Hello", metadata: { scion_chat_target: "dev" } };
+    const { rerenderMessages } = renderThreadPane({
+      isDirect: false,
+      conversationType: "scion",
+      scionMembers: [{ id: "scion_remote:dev", agent_id: "dev", name: "Developer", created_by: "bob" }],
+      messages: [request],
+      onStopWorkingTurn: vi.fn(),
+    });
+    const dock = screen.getByRole("region", { name: t("collaborationActivity") });
+    expect(dock).toHaveTextContent("Developer · Scion");
+    expect(dock).toHaveTextContent(t("scionRemoteReplying"));
+    expect(dock.querySelector("[data-work-lease-id]")).toBeNull();
+    expect(within(dock).queryByRole("button")).toBeNull();
+    rerenderMessages([
+      request,
+      { id: "reply", sender_id: "user-scion-dev", client_message_id: "relay-reply:job", content: "Done" },
+    ]);
+    expect(dock).not.toBeInTheDocument();
   });
 
   it("uses the cloud agent name without its identity suffix for both pending and completed replies", () => {

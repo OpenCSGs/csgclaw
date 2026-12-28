@@ -872,7 +872,13 @@ describe("StartTaskPage task preparation", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  it("invites a Scion registration of a local agent from the room member picker", async () => {
+  it("invites a Scion registration of a local agent without an online worker or a lease", async () => {
+    const { listScionAgents } = await import("@/api/scionRegistry");
+    const registry = await listScionAgents("acme/demo", new AbortController().signal);
+    vi.mocked(listScionAgents).mockResolvedValueOnce({
+      ...registry,
+      agents: registry.agents.map((agent) => ({ ...agent, capacity: { online_workers: 0, schedulable_slots: 0 } })),
+    });
     const { create } = setup();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "taskQuickTeam" }));

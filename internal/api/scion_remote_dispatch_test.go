@@ -17,13 +17,18 @@ type scionRegistryFixture struct {
 	calls   int
 	invoked map[string]any
 	output  string
+	offline bool
 }
 
 func (f *scionRegistryFixture) Call(ctx context.Context, name string, args map[string]any, out any) error {
 	var reply any
 	switch name {
 	case "repo_eligible_agents_list":
-		reply = map[string]any{"agents": []any{map[string]any{"agent": map[string]any{"agent_id": "remote-dev", "canonical_name": "acme/dev", "display_name": "Developer", "created_by": "bob", "capacity": map[string]int{"online_workers": 1, "schedulable_slots": 1}, "intake": map[string]string{"state": "accepting"}}}}}
+		workers := 1
+		if f.offline {
+			workers = 0
+		}
+		reply = map[string]any{"agents": []any{map[string]any{"agent": map[string]any{"agent_id": "remote-dev", "canonical_name": "acme/dev", "display_name": "Developer", "created_by": "bob", "capacity": map[string]int{"online_workers": workers, "schedulable_slots": workers}, "intake": map[string]string{"state": "accepting"}}}}}
 	case "issue_ready":
 		reply = map[string]any{"issues": []scionIssue{f.issues[2]}}
 	case "agent_registry_invoke":
@@ -187,6 +192,15 @@ func TestScionRemoteDispatchGuards(t *testing.T) {
 	}
 }
 
+func TestScionRemoteMembershipWithoutWorker(t *testing.T) {
+	h, room, f := remoteDispatchFixture(t)
+	f.offline = true
+	members, err := h.resolveScionRemoteMembers(t.Context(), room.ScionRepository, []apitypes.ScionRemoteMember{{AgentID: "remote-dev"}})
+	if err != nil || len(members) != 1 || members[0].Name != "Developer" {
+		t.Fatalf("offline registry member: %+v %v", members, err)
+	}
+}
+
 func TestScionRegistryScope(t *testing.T) {
 	for _, in := range []publicationRequest{{Namespace: "user/bob", Scope: "no_repo"}, {Namespace: "acme", Scope: "selected_repos"}, {Namespace: "acme", Scope: "selected_repos", Repos: []string{"acme/demo", "acme/demo"}}, {Namespace: "acme", Scope: "namespace_all", Repos: []string{"acme/demo"}}} {
 		if in.validate("alice") == nil {
@@ -196,6 +210,10 @@ func TestScionRegistryScope(t *testing.T) {
 	p := apps.ScionPublication{Name: "acme/dev", Scope: "selected_repos", Repos: []string{"acme/demo"}}
 	if !scionWorkerAllowed(p, "acme/demo") || scionWorkerAllowed(p, "acme/other") || scionWorkerAllowed(p, "") {
 		t.Fatal("worker accepted a repository outside publication scope")
+	}
+	p = apps.ScionPublication{Name: "user/alice/dev", Scope: "namespace_all"}
+	if !scionWorkerAllowed(p, "alice/demo") || !scionWorkerAllowed(p, "user/alice/other") || scionWorkerAllowed(p, "bob/demo") || scionWorkerAllowed(p, "") {
+		t.Fatal("personal namespace scope did not match the owner's repositories")
 	}
 }
 

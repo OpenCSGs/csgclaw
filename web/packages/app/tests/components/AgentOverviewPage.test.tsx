@@ -14,11 +14,13 @@ import { CLOUD_AGENTS_STORAGE_KEY, PINNED_ENTITIES_STORAGE_KEY } from "@/shared/
 import { RELAY_PUBLICATIONS_CHANGED_EVENT } from "@/shared/constants/relay";
 import { fetchCloudAgentTemplate, fetchRelayCatalog, fetchCloudProfile } from "@/api/relay";
 import { fetchConversationResourceBatch } from "@/api/agentResources";
+import { listScionAgents } from "@/api/scionRegistry";
 import * as hubAPI from "@/api/hub";
 import { cloudAgentFixture } from "../helpers/cloudAgentFixture";
 import { paneFromLocation } from "@/models/routing";
 import { createQueryWrapper } from "../helpers/queryClient";
 
+vi.mock("@/api/scionRegistry", () => ({ listScionAgents: vi.fn(), setScionFavorite: vi.fn() }));
 vi.mock("@/api/cloudFavorites", () => ({
   fetchCloudFavorites: vi.fn().mockResolvedValue([]),
   updateCloudFavorite: vi.fn().mockResolvedValue([]),
@@ -31,6 +33,7 @@ vi.mock("@/api/relay", () => ({
 vi.mock("@/api/agentResources", () => ({ fetchConversationResourceBatch: vi.fn() }));
 beforeEach(() => {
   vi.mocked(fetchRelayCatalog).mockResolvedValue([]);
+  vi.mocked(listScionAgents).mockResolvedValue({ owner: "alice", agents: [] });
   vi.mocked(fetchCloudAgentTemplate).mockResolvedValue(null);
 });
 
@@ -196,6 +199,46 @@ describe("agent overview team navigation", () => {
   afterEach(() => {
     localStorage.removeItem(CLOUD_AGENTS_STORAGE_KEY);
     localStorage.removeItem(`${PINNED_ENTITIES_STORAGE_KEY}:${location.pathname}:`);
+  });
+
+  it("opens the Scion profile with only the remote row selected", async () => {
+    vi.mocked(listScionAgents).mockResolvedValue({
+      owner: "alice",
+      agents: [
+        {
+          agent_id: "remote-one",
+          local_id: "agent-worker",
+          display_name: "Developer",
+          created_by: "alice",
+          namespace: "user/alice",
+          canonical_name: "user/alice/dev",
+          description: "Review code",
+          favorite: true,
+          capacity: { online_workers: 1, schedulable_slots: 1 },
+          intake: { state: "accepting" },
+          repo_scope_policy: { mode: "selected_repos", repos: [{ repo: "user/alice/demo" }] },
+          version_detail: {},
+        },
+      ],
+    });
+    render(
+      <MemoryRouter initialEntries={["/agents/agent-worker"]}>
+        <TeamNavigationContents />
+      </MemoryRouter>,
+    );
+    const list = within(document.getElementById("agent-overview-list")!);
+    const user = userEvent.setup();
+    await user.click(await list.findByRole("button", { name: /Developer/ }));
+    expect(screen.getByLabelText("Current URL")).toHaveTextContent("/agents?scion=remote-one");
+    expect(list.getByRole("button", { name: /测试智能体/ })).not.toHaveAttribute("aria-current", "true");
+    expect(list.getByRole("button", { name: /Developer/ })).toHaveAttribute("aria-current", "true");
+    const profile = screen
+      .getByRole("heading", { name: "Developer", level: 1 })
+      .closest<HTMLElement>(".agent-detail-pane")!;
+    expect(within(profile).getByRole("region", { name: "智能体介绍" })).toHaveTextContent("Review code");
+    expect(within(profile).getByText("user/alice/demo")).toBeVisible();
+    expect(within(profile).getByRole("button", { name: "新建任务" })).toBeEnabled();
+    expect(within(profile).queryByRole("textbox")).not.toBeInTheDocument();
   });
 
   it("shows the empty Teams filter on the team overview route", () => {

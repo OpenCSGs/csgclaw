@@ -4,7 +4,8 @@ import { pathForNewCloudTask } from "@/models/routing";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, MoreHorizontal } from "lucide-react";
 import { AgentProfileHeader } from "@/components/business/AgentDetails";
-import { EntityAvatar } from "@/components/business/EntityDetail";
+import { EntityAvatar, EntityField, EntityPane } from "@/components/business/EntityDetail";
+import { IntroductionCard, IntroductionMarkdown } from "@/components/business/IntroductionCard";
 import { apiErrorCode } from "@/api/client";
 import { setScionFavorite, type ScionRegistryAgent } from "@/api/scionRegistry";
 import { AgentAvatarContent } from "@/components/business/AgentAvatar";
@@ -22,6 +23,7 @@ import {
   DropdownMenuTrigger,
   InlineError,
   StatusBadge,
+  StatusDot,
 } from "@/components/ui";
 import type { TranslateFn } from "@/models/conversations";
 import { scionAgentName, scionAgentStatus, scionCloudAgent } from "@/models/scion";
@@ -73,72 +75,121 @@ function ScionFavorite({ agent, t, onRemove }: { agent: ScionRegistryAgent; t: T
 
 export function ScionProfile({
   agent,
+  avatar,
   t,
   onRemove,
 }: {
   agent: ScionRegistryAgent;
+  avatar?: string;
   t: TranslateFn;
   onRemove?: () => void;
 }) {
   const navigate = useNavigate();
   const scope = agent.repo_scope_policy;
   const skills = agent.version_detail.skills ?? [];
+  const name = scionAgentName(agent);
+  const status = scionAgentStatus(agent);
+  const available = status === "scionAvailable";
   return (
-    <section className={styles.scionProfile}>
-      <AgentProfileHeader
-        avatar={
-          <EntityAvatar>
-            <AgentAvatarContent avatar="/icons/csgscion.svg" fallback={scionAgentName(agent).slice(0, 1)} />
-          </EntityAvatar>
-        }
-        title={
-          <>
-            <h1 className={styles.profileTitle}>{scionAgentName(agent)}</h1>
-            <StatusBadge tone={scionAgentStatus(agent) === "scionAvailable" ? "positive" : "neutral"}>
-              {t(scionAgentStatus(agent))}
-            </StatusBadge>
-            <StatusBadge kind="tag" tone="primary">
-              Scion
-            </StatusBadge>
-          </>
-        }
-        description={agent.description}
-        actions={
-          <>
-            {agent.favorite && (
-              <Button
-                size="md"
-                variant="primary"
-                disabled={scionAgentStatus(agent) !== "scionAvailable"}
-                onClick={() => navigate(pathForNewCloudTask(scionCloudAgent(agent).id))}
-              >
-                {t("taskEntryNew")}
-              </Button>
-            )}
-            <ScionFavorite agent={agent} t={t} onRemove={onRemove} />
-          </>
-        }
-      />
-      <div className="agent-profile-section-nav">
-        <h2 className={`agent-profile-section-tab active ${styles.profileLabel}`}>{t("agentProfileTab")}</h2>
+    <EntityPane className="agent-detail-pane">
+      <div className="agent-profile-fixed-header">
+        <AgentProfileHeader
+          avatar={
+            <EntityAvatar>
+              <AgentAvatarContent avatar={avatar} fallback={name.slice(0, 1)} />
+            </EntityAvatar>
+          }
+          title={
+            <>
+              <h1 className={styles.profileTitle} title={name}>
+                {name}
+              </h1>
+              <StatusDot online={available} className={styles.availabilityDot} />
+              <StatusBadge tone={available ? "positive" : "neutral"} className={styles.badge}>
+                {t(status)}
+              </StatusBadge>
+              <StatusBadge kind="tag" tone="primary" className={styles.badge}>
+                Scion
+              </StatusBadge>
+            </>
+          }
+          description={null}
+          actions={
+            <>
+              {agent.favorite && (
+                <Button
+                  size="md"
+                  variant="primary"
+                  disabled={!available}
+                  onClick={() => navigate(pathForNewCloudTask(scionCloudAgent(agent).id))}
+                >
+                  {t("taskEntryNew")}
+                </Button>
+              )}
+              <ScionFavorite agent={agent} t={t} onRemove={onRemove} />
+            </>
+          }
+        />
+        <div className="agent-profile-section-nav">
+          <h2 className={`agent-profile-section-tab active ${styles.profileLabel}`}>{t("agentProfileTab")}</h2>
+        </div>
       </div>
-      <span>
-        {agent.canonical_name} · {agent.created_by}
-      </span>
-      <span>{t("scionSlots", { count: agent.capacity.schedulable_slots })}</span>
-      <strong>{t("scionRemoteRepository")}</strong>
-      {scope.mode === "selected_repos" ? (
-        scope.repos?.map(({ repo }) => <span key={repo}>{repo}</span>)
-      ) : (
-        <span>{t(scope.mode === "namespace_all" ? "scionScopeAll" : "scionScopeNone")}</span>
-      )}
-      {skills.length > 0 && (
-        <>
-          <strong>{t("scionRemoteSkills")}</strong>
-          <span>{skills.map((skill) => skill.name || skill.id).join(" · ")}</span>
-        </>
-      )}
-    </section>
+      <div className="agent-profile-scroll-region">
+        <div className="profile-editor-shell agent-page-editor">
+          {agent.description?.trim() && (
+            <IntroductionCard title={t("agentIntroduction")}>
+              <IntroductionMarkdown
+                text={agent.description}
+                toggleLabels={{ expand: t("introductionExpand"), collapse: t("introductionCollapse") }}
+              />
+            </IntroductionCard>
+          )}
+          <div className={styles.scionFields}>
+            <EntityField label={t("scionPublisher")}>
+              <strong>{agent.created_by}</strong>
+            </EntityField>
+            <EntityField label={t("scionAvailableSlots")}>
+              <strong>{agent.capacity.schedulable_slots}</strong>
+            </EntityField>
+            <EntityField label={t("scionRemoteRepository")}>
+              {scope.mode === "selected_repos" && scope.repos?.length ? (
+                <ul className={styles.scionValues}>
+                  {scope.repos.map(({ repo }) => (
+                    <li key={repo}>
+                      <strong>{repo}</strong>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <strong>
+                  {t(
+                    scope.mode === "namespace_all"
+                      ? "scionScopeAll"
+                      : scope.mode === "no_repo"
+                        ? "scionScopeNone"
+                        : "scionScopeSelected",
+                  )}
+                </strong>
+              )}
+            </EntityField>
+            <EntityField label={t("scionRegistrationName")}>
+              <strong>{agent.canonical_name}</strong>
+            </EntityField>
+            {skills.length > 0 && (
+              <EntityField className={styles.scionSkills} label={t("scionRemoteSkills")}>
+                <ul className={styles.scionValues}>
+                  {skills.map((skill) => (
+                    <li key={skill.id}>
+                      <strong>{skill.name || skill.id}</strong>
+                    </li>
+                  ))}
+                </ul>
+              </EntityField>
+            )}
+          </div>
+        </div>
+      </div>
+    </EntityPane>
   );
 }
 
@@ -235,7 +286,7 @@ export function ScionPlaza({
             <DialogTitle>{t("scionRemoteProfile")}</DialogTitle>
             <DialogCloseButton label={t("close")} />
           </DialogHeader>
-          <DialogBody>{selected && <ScionProfile agent={selected} t={t} />}</DialogBody>
+          <DialogBody className={styles.previewBody}>{selected && <ScionProfile agent={selected} t={t} />}</DialogBody>
         </DialogContent>
       </DialogRoot>
     </section>

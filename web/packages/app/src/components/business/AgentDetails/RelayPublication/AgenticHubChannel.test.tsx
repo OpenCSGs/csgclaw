@@ -480,21 +480,24 @@ it("shows a Scion credential error for an already registered worker", async () =
   );
   await user.click(screen.getByRole("button", { name: "scionManage" }));
   await user.click(await screen.findByRole("button", { name: "scionWorkerStart" }));
+  expect(screen.getByRole("combobox", { name: "scionRepo" })).toBeVisible();
   expect(await screen.findByText("scionWorkerCredentialFailed")).toBeVisible();
   expect(screen.queryByText("scionRegistryFailed")).not.toBeInTheDocument();
   expect(changeScionPublication).toHaveBeenCalledWith("agent-alpha", { enabled: true });
 });
 
-it("keeps Scion registration independent and requires an explicit repository scope", async () => {
+it("defaults new Scion registrations to the whole namespace without loading individual repositories", async () => {
   const { scionPublication, changeScionPublication } = await import("@/api/scionRegistry");
   const { scionRepositories } = await import("@/api/scionRooms");
   vi.mocked(scionPublication).mockResolvedValue({ owner: "alice", registered: false, enabled: false, running: false });
-  vi.mocked(scionRepositories).mockResolvedValue({ repos: ["acme/demo"], truncated: false });
+  vi.mocked(scionRepositories).mockClear();
   vi.mocked(changeScionPublication).mockResolvedValue({
     owner: "alice",
     registered: true,
     running: true,
     enabled: true,
+    repo_scope_mode: "namespace_all",
+    repos: [],
     agent: {
       agent_id: "remote",
       display_name: "Alpha",
@@ -505,7 +508,7 @@ it("keeps Scion registration independent and requires an explicit repository sco
       favorite: false,
       capacity: { online_workers: 1, schedulable_slots: 1 },
       intake: { state: "accepting" },
-      repo_scope_policy: { mode: "selected_repos" },
+      repo_scope_policy: { mode: "namespace_all" },
       version_detail: {},
     },
   });
@@ -517,14 +520,14 @@ it("keeps Scion registration independent and requires an explicit repository sco
   );
   await user.click(screen.getByRole("button", { name: "scionManage" }));
   const publish = await screen.findByRole("button", { name: "scionPublish" });
-  expect(publish).toBeDisabled();
-  await user.click(screen.getByRole("combobox", { name: "scionRepo" }));
-  await user.click(await screen.findByRole("option", { name: "acme/demo" }));
+  expect(publish).toBeEnabled();
+  expect(screen.queryByRole("combobox", { name: "scionRepo" })).toBeNull();
+  expect(scionRepositories).not.toHaveBeenCalled();
   await user.click(publish);
   expect(changeScionPublication).toHaveBeenCalledWith("agent-alpha", {
     namespace: "user/alice",
-    repo_scope_mode: "selected_repos",
-    repos: ["acme/demo"],
+    repo_scope_mode: "namespace_all",
+    repos: [],
   });
   expect(await screen.findByText("scionRegistered")).toBeVisible();
   expect(publishRelayAgent).not.toHaveBeenCalled();
