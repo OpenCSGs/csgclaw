@@ -135,7 +135,7 @@ export function CLIDialog({ definition, existing, t, onClose, onChanged, onScion
   async function run(action: CLIAction) {
     const scionLogin = scion && (action === "connect" || action === "login");
     const navigation = scionLogin
-      ? prepareOAuthNavigation("opencsg-auth", { newTab: Boolean(onScionConnected) })
+      ? prepareOAuthNavigation("opencsg-auth", { newTab: true })
       : null;
     setBusy(true);
     setError(null);
@@ -154,9 +154,7 @@ export function CLIDialog({ definition, existing, t, onClose, onChanged, onScion
       if (navigation) {
         const target = new URL(window.location.href);
         if (!onScionConnected) target.hash = `/connectors/${encodeURIComponent(current.installation_id)}`;
-        const { login_url } = onScionConnected
-          ? await beginScionLogin(current.installation_id, target.href, { completeInNewTab: true })
-          : await beginScionLogin(current.installation_id, target.href);
+        const { login_url } = await beginScionLogin(current.installation_id, target.href, { completeInNewTab: true });
         if (!login_url || !(await navigation.open(login_url))) {
           throw new Error(t("csghubLoginFailed"));
         }

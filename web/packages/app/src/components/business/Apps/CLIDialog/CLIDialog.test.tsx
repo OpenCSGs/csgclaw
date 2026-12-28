@@ -584,7 +584,9 @@ it("starts OpenCSG authorization without choosing a repository", async () => {
   };
   vi.mocked(createAppResource).mockResolvedValue(configured);
   vi.mocked(fetchAppResource).mockResolvedValue(configured);
-  vi.mocked(beginScionLogin).mockRejectedValue({ code: "scion_callback_unavailable" });
+  vi.mocked(beginScionLogin).mockResolvedValue({ login_url: "https://qa.opencsg.com/api/v1/oauth/authorize" });
+  const popup = { location: { href: "about:blank" }, close: vi.fn() } as unknown as Window;
+  const openSpy = vi.spyOn(window, "open").mockReturnValue(popup);
   render(<CLIDialog definition={scion} existing={null} t={t} onClose={vi.fn()} onChanged={vi.fn()} />);
 
   const connect = screen.getByRole("button", { name: "Connect with OpenCSG" });
@@ -594,14 +596,18 @@ it("starts OpenCSG authorization without choosing a repository", async () => {
   expect(screen.queryByLabelText("CSGScion repository URL")).not.toBeInTheDocument();
   await user.click(connect);
   await waitFor(() => {
-    expect(beginScionLogin).toHaveBeenCalledWith(configured.installation_id, expect.stringContaining("#/connectors/"));
+    expect(beginScionLogin).toHaveBeenCalledWith(
+      configured.installation_id,
+      expect.stringContaining("#/connectors/"),
+      { completeInNewTab: true },
+    );
   });
+  expect(openSpy).toHaveBeenCalledWith("about:blank", "_blank");
+  expect(popup.location.href).toBe("https://qa.opencsg.com/api/v1/oauth/authorize");
   expect(startCLIOperation).not.toHaveBeenCalled();
   expect(createAppResource).toHaveBeenCalledWith(expect.objectContaining({ credentials: {} }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "The CSGScion authorization callback is misconfigured. Contact your deployment administrator.",
-  );
   expect(connect).toBeEnabled();
+  openSpy.mockRestore();
 });
 
 it("shows the GitHub device code and browser link only while authorization is pending", async () => {
