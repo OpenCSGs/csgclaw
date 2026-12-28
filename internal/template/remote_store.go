@@ -328,6 +328,14 @@ func parseRemoteAgentFile(raw json.RawMessage) (*remoteAgentFile, error) {
 }
 
 func (s *RemoteStore) templateFromCatalog(id string, repository remoteCodeRepository, file *remoteAgentFile) (Template, error) {
+	// Compare catalog and detail using the same manifest clock, including after a rollback.
+	updatedAt, err := parseManifestUpdatedAt(file.UpdatedAt)
+	if err != nil {
+		return Template{}, fmt.Errorf("%w: validate catalog updated_at: %w", errInvalidRemoteTemplate, err)
+	}
+	if updatedAt.IsZero() {
+		updatedAt = repository.UpdatedAt
+	}
 	if strings.EqualFold(strings.TrimSpace(file.TemplateType), TemplateTypeTeam) {
 		if err := validateTeamTemplate(file.Team); err != nil {
 			return Template{}, fmt.Errorf("%w: validate catalog team template: %w", errInvalidRemoteTemplate, err)
@@ -346,7 +354,7 @@ func (s *RemoteStore) templateFromCatalog(id string, repository remoteCodeReposi
 			Metadata:     repository.Metadata,
 			Recommended:  repository.Recommended,
 			WorkspaceRef: WorkspaceRef{Kind: WorkspaceKindDir},
-			UpdatedAt:    repository.UpdatedAt,
+			UpdatedAt:    updatedAt,
 		}, nil
 	}
 	runtimeKind := normalizeTemplateRuntimeKind(file.RuntimeKind)
@@ -360,13 +368,6 @@ func (s *RemoteStore) templateFromCatalog(id string, repository remoteCodeReposi
 	modelConfig, err := normalizeTemplateModelConfig(file.ModelConfig)
 	if err != nil {
 		return Template{}, fmt.Errorf("%w: validate catalog model config: %w", errInvalidRemoteTemplate, err)
-	}
-	updatedAt, err := parseManifestUpdatedAt(file.UpdatedAt)
-	if err != nil {
-		return Template{}, fmt.Errorf("%w: validate catalog updated_at: %w", errInvalidRemoteTemplate, err)
-	}
-	if updatedAt.IsZero() {
-		updatedAt = repository.UpdatedAt
 	}
 	imageEnv, err := normalizeRemoteAgentImageEnv(file.Image.Env)
 	if err != nil {

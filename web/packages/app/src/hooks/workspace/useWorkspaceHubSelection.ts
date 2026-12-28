@@ -92,13 +92,13 @@ export function isAuthoritativeHubTemplateDetail(
       ? selected.revision
       : undefined;
   if (typeof selectedTeamRevision === "number") {
+    if (selected.uid && detail.uid && selected.uid !== detail.uid) return false;
     if (detail.revision === selectedTeamRevision) return true;
-    return (
-      selected.source?.kind === "remote" &&
-      detailIsFresh &&
-      typeof detail.revision === "number" &&
-      detail.revision > selectedTeamRevision
-    );
+    // Local restores select an exact revision. A remote author can republish
+    // an earlier revision with a newer manifest timestamp for the same UID.
+    if (selected.source?.kind !== "remote" || !detailIsFresh || !detail.revision || detail.revision < 1) return false;
+    if (!selected.uid || !detail.uid) return detail.revision > selectedTeamRevision;
+    return templateIsAtLeastAsFresh(detail, selected);
   }
   return templateIsAtLeastAsFresh(detail, selected) || !canUseSelected;
 }
@@ -238,8 +238,7 @@ export function useWorkspaceHubSelection({
     activePane.resourceType === "template" &&
     String(activePane.id ?? "") === selectedHubTemplateId;
   const hubTemplateDetailQuery = useWorkspaceHubTemplateQuery(selectedHubTemplateId, {
-    // The list already carries every field the detail pane renders. Only fetch a
-    // single template when the route points at one that the list cannot resolve.
+    // Team summaries need detail to supply the member profiles.
     // A direct route may fetch in parallel with the list instead of waiting for it.
     enabled:
       Boolean(selectedHubTemplateId) &&
@@ -249,12 +248,6 @@ export function useWorkspaceHubSelection({
   // Prefer the newest template content, not the newest cache write. The list is
   // merged from local and remote queries, so its dataUpdatedAt is the later of
   // two sources and can be newer than a selected row from the other source.
-  // Revision is the content version; updated_at breaks ties. A successful
-  // restore writes both caches, so it does not need timestamp priority.
-  // A partial catalog row (no positive revision) is not enough for the profile;
-  // keep the detail fallback even when the row was written more recently. A
-  // versioned team summary is different: only its matching detail can supply
-  // member profiles, so a previous revision must not remain visible on failure.
   const detailIsAuthoritative = isAuthoritativeHubTemplateDetail(
     hubTemplateDetailQuery.data,
     selectedHubTemplate,

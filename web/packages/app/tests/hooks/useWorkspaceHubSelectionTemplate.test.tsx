@@ -88,6 +88,32 @@ beforeEach(() => {
 });
 
 describe("template detail loading", () => {
+  it("shows the republished V1 roster when the remote catalog still lists V2", async () => {
+    const member = { id: "lead", path: "agents/lead", name: "Editor" };
+    const team = { title: "Team", lead_member_id: member.id, members: [member] };
+    const catalog = {
+      ...template,
+      template_type: "team",
+      source: { kind: "remote" },
+      team,
+      revision: 2,
+      updated_at: "2026-12-10T00:00:00.123456788Z",
+    };
+    const writer = { ...member, name: "Writer", agent: { description: "Restored profile" } };
+    vi.mocked(fetchHubTemplate).mockResolvedValue({
+      ...catalog,
+      revision: 1,
+      updated_at: "2026-12-10T00:00:00.123456789Z",
+      team: { ...team, members: [writer] },
+    });
+    const { result, unmount, client } = setup(templateID, [catalog]);
+    await waitFor(() => expect(result.current.selectedHubTemplateView?.revision).toBe(1));
+    expect(result.current.selectedHubTemplateView?.team?.members).toEqual([writer]);
+    expect(fetchHubTemplate).toHaveBeenCalledExactlyOnceWith(templateID);
+    unmount();
+    client.clear();
+  });
+
   it("reads the selected template from the list without a second detail request", async () => {
     const { result, unmount, client } = setup(templateID, [template]);
 

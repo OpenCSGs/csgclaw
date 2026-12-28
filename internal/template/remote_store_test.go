@@ -939,6 +939,7 @@ func TestRemoteStoreTeamTemplateReadBackPreservesVersionMetadata(t *testing.T) {
 template_uid = "team-uid"
 revision = 7
 version = "2.3.0"
+updated_at = "2026-12-10T00:00:00.123456789Z"
 name = "research-team"
 [team]
 title = "Research team"
@@ -967,18 +968,29 @@ path = "agents/lead"
 		t.Fatalf("detail metadata = uid %q revision %d version %q", got.UID, got.Revision, got.Version)
 	}
 
-	catalog, err := store.templateFromCatalog("alice/research-team", remoteCodeRepository{}, &remoteAgentFile{
+	repo := remoteCodeRepository{UpdatedAt: got.UpdatedAt.Add(time.Hour)}
+	file := &remoteAgentFile{
 		TemplateType: TemplateTypeTeam,
 		UID:          "team-uid",
 		Revision:     7,
 		Version:      "2.3.0",
+		UpdatedAt:    "2026-12-10T00:00:00.123456789Z",
 		Team:         got.Team,
-	})
+	}
+	catalog, err := store.templateFromCatalog("alice/research-team", repo, file)
 	if err != nil {
 		t.Fatalf("templateFromCatalog() error = %v", err)
 	}
 	if catalog.UID != got.UID || catalog.Revision != got.Revision || catalog.Version != got.Version {
 		t.Fatalf("catalog metadata = uid %q revision %d version %q, want detail metadata", catalog.UID, catalog.Revision, catalog.Version)
+	}
+	if !catalog.UpdatedAt.Equal(got.UpdatedAt) || got.UpdatedAt.IsZero() {
+		t.Fatalf("catalog updated_at = %v, want manifest time %v", catalog.UpdatedAt, got.UpdatedAt)
+	}
+	file.UpdatedAt = ""
+	fallback, err := store.templateFromCatalog("alice/research-team", repo, file)
+	if err != nil || !fallback.UpdatedAt.Equal(repo.UpdatedAt) {
+		t.Fatalf("missing manifest time: got %v, want %v, err = %v", fallback.UpdatedAt, repo.UpdatedAt, err)
 	}
 }
 

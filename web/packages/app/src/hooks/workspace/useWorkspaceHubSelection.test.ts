@@ -55,4 +55,16 @@ describe("isAuthoritativeHubTemplateDetail", () => {
 
     expect(isAuthoritativeHubTemplateDetail(olderDetail, selectedSummary, false, true)).toBe(false);
   });
+
+  it("only accepts a republished rollback for the same remote template after a successful fetch", () => {
+    const source = { kind: "remote" };
+    const v2 = { ...teamTemplate(2), source, uid: "team", updated_at: "2026-12-10T00:00:00Z" };
+    const v1 = { ...teamTemplate(1, "Writer"), source, uid: "team", updated_at: "2026-12-11T00:00:00Z" };
+
+    expect(isAuthoritativeHubTemplateDetail(v1, v2, false, true)).toBe(true);
+    expect(isAuthoritativeHubTemplateDetail(v1, v2, false, false)).toBe(false);
+    expect(isAuthoritativeHubTemplateDetail({ ...v1, uid: "other" }, v2, false, true)).toBe(false);
+    expect(isAuthoritativeHubTemplateDetail(v2, v1, false, true)).toBe(false);
+    expect(isAuthoritativeHubTemplateDetail(v1, { ...v2, source: { kind: "local" } }, false, true)).toBe(false);
+  });
 });
