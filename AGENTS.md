@@ -58,6 +58,9 @@ make release
 
 ## Git And PRs
 
+- Use `scn` by default for repository operations, issues, and reviews. Use Git only when explicitly requested or when `scn` lacks the required capability.
+- Compare `scn status --json` before and after editing. Report only changes relevant to the task.
+- For an MR, use `scn switch -c <branch> --base main` to create and switch branches. Verify the source branch with `scn branch --show-current` before committing and again before `scn land`, which publishes to the current branch.
 - Use Conventional Commits for commit messages and PR titles.
 - Codex-generated commit messages must use the `.github/workflows/pr-message.yml` title format: `<type>[optional scope][optional !]: <description>` with an allowed lower-case type such as `feat`, `fix`, `docs`, `test`, `ci`, or `chore`.
 - Keep PR bodies compatible with `.github/workflows/pr-message.yml`: use concise GitHub Markdown, and do not include `Co-authored-by:` trailers or unresolved conflict markers.
