@@ -82,12 +82,24 @@ export function isAuthoritativeHubTemplateDetail(
   detail: HubTemplate | null | undefined,
   selected: HubTemplate | null | undefined,
   canUseSelected: boolean,
+  detailIsFresh = false,
 ): boolean {
   if (!detail?.id) return false;
   if (!selected) return true;
   if (detail.id !== selected.id) return false;
-  const selectedTeamRevision = selected.template_type === "team" && !canUseSelected ? selected.revision : undefined;
-  if (typeof selectedTeamRevision === "number") return detail.revision === selectedTeamRevision;
+  const selectedTeamRevision =
+    selected.template_type === "team" && !canUseSelected && (selected.revision ?? 0) > 0
+      ? selected.revision
+      : undefined;
+  if (typeof selectedTeamRevision === "number") {
+    if (detail.revision === selectedTeamRevision) return true;
+    return (
+      selected.source?.kind === "remote" &&
+      detailIsFresh &&
+      typeof detail.revision === "number" &&
+      detail.revision > selectedTeamRevision
+    );
+  }
   return templateIsAtLeastAsFresh(detail, selected) || !canUseSelected;
 }
 
@@ -247,6 +259,7 @@ export function useWorkspaceHubSelection({
     hubTemplateDetailQuery.data,
     selectedHubTemplate,
     canUseSelectedHubTemplate,
+    hubTemplateDetailQuery.isFetchedAfterMount && !hubTemplateDetailQuery.isFetching && !hubTemplateDetailQuery.isError,
   );
   const activeTemplate = detailIsAuthoritative ? hubTemplateDetailQuery.data : selectedHubTemplate;
   const workspaceVersion = JSON.stringify([

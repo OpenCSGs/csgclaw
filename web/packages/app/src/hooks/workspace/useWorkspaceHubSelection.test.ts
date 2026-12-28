@@ -40,4 +40,19 @@ describe("isAuthoritativeHubTemplateDetail", () => {
 
     expect(isAuthoritativeHubTemplateDetail(restoredDetail, restoredSummary, false)).toBe(true);
   });
+
+  it("accepts a newer remote detail only after a successful fetch", () => {
+    const cachedSummary = { ...teamTemplate(1), source: { kind: "remote" } };
+    const currentManifest = { ...teamTemplate(2, "Editor profile"), source: { kind: "remote" } };
+
+    expect(isAuthoritativeHubTemplateDetail(currentManifest, cachedSummary, false)).toBe(false);
+    expect(isAuthoritativeHubTemplateDetail(currentManifest, cachedSummary, false, true)).toBe(true);
+  });
+
+  it("does not use a detail older than the selected team summary", () => {
+    const selectedSummary = { ...teamTemplate(2), source: { kind: "remote" } };
+    const olderDetail = { ...teamTemplate(1, "Writer V1 profile"), source: { kind: "remote" } };
+
+    expect(isAuthoritativeHubTemplateDetail(olderDetail, selectedSummary, false, true)).toBe(false);
+  });
 });
