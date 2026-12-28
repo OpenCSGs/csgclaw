@@ -4461,6 +4461,28 @@ func TestDeveloperInstructionsApplyToStartedAndResumedThreads(t *testing.T) {
 	}
 }
 
+func TestWindowsDeveloperInstructionsPreferPowerShell(t *testing.T) {
+	spec := testAppServerSessionSpec(t.TempDir())
+	windows := threadDeveloperInstructionsForPlatform(spec, "windows")
+	for _, want := range []string{
+		"On Windows, invoke exec_command without a shell override",
+		`shell:"powershell"`,
+		`Never select shell:"bash" or shell:"cmd" on Windows`,
+		"do not assume WSL is installed",
+		"PowerShell syntax",
+	} {
+		if !strings.Contains(windows, want) {
+			t.Errorf("Windows instructions missing %q", want)
+		}
+	}
+	for _, platform := range []string{"linux", "darwin"} {
+		instructions := threadDeveloperInstructionsForPlatform(spec, platform)
+		if strings.Contains(instructions, windowsShellInstructions) {
+			t.Errorf("%s instructions unexpectedly contain Windows shell guidance", platform)
+		}
+	}
+}
+
 func withoutContextUsage(events []SessionEvent) []SessionEvent {
 	out := make([]SessionEvent, 0, len(events))
 	for _, event := range events {

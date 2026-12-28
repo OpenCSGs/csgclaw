@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	stdruntime "runtime"
 	"strings"
 	"sync"
 	"time"
@@ -47,6 +48,8 @@ const (
 
 const appServerDeveloperInstructions = `- Follow the current message or event. Use only relevant history and attachments. Do not resume unfinished work from earlier turns unless requested or clearly required now. Failure or silence never authorizes retry.
 - For greetings, thanks or acknowledgments, follow conversation policy, keep replies short and avoid earlier attachments and unrelated tools.`
+
+const windowsShellInstructions = `- On Windows, invoke exec_command without a shell override so Codex uses the configured Windows PowerShell default. If a shell must be specified, use shell:"powershell". Never select shell:"bash" or shell:"cmd" on Windows, and do not assume WSL is installed. Write commands in PowerShell syntax; translate requested Bash commands to PowerShell equivalents.`
 
 var appServerStopTimeout = 3 * time.Second
 
@@ -1311,11 +1314,18 @@ func appServerThreadResumeParams(spec SessionSpec, threadID string) map[string]a
 }
 
 func threadDeveloperInstructions(spec SessionSpec) string {
+	return threadDeveloperInstructionsForPlatform(spec, stdruntime.GOOS)
+}
+
+func threadDeveloperInstructionsForPlatform(spec SessionSpec, platform string) string {
 	memory := "Long-term memory is disabled. Do not retrieve or save it."
 	if spec.MemoryEnabled {
 		memory = "Use supplied memory only for relevant preferences and recall."
 	}
 	instructions := runtimeinstructions.StandingInstructions(spec.AgentID, spec.AgentName, spec.Profile.Env["CSGCLAW_CLI"]) + "\n\n" + appServerDeveloperInstructions
+	if platform == "windows" {
+		instructions += "\n" + windowsShellInstructions
+	}
 	if spec.ExecutionMode != ExecutionModeReadOnly {
 		if agentruntime.ToolEnabled(spec.ToolOptions, "csgclaw_generate_image") {
 			instructions += "\n" + runtimeinstructions.ImageGenerationPromptPolicy
