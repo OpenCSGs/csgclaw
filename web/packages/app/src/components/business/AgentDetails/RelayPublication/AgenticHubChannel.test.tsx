@@ -446,6 +446,45 @@ it("recovers in the open dialog when both initial status lookups fail without ca
   expect(updateRelaySettings).not.toHaveBeenCalled();
 });
 
+it("shows a Scion credential error for an already registered worker", async () => {
+  const { scionPublication, changeScionPublication } = await import("@/api/scionRegistry");
+  const { scionRepositories } = await import("@/api/scionRooms");
+  vi.mocked(scionPublication).mockResolvedValue({
+    owner: "alice",
+    registered: true,
+    enabled: false,
+    running: false,
+    repo_scope_mode: "selected_repos",
+    repos: ["acme/demo"],
+    agent: {
+      agent_id: "remote",
+      display_name: "Alpha",
+      canonical_name: "user/alice/alpha",
+      namespace: "user/alice",
+      created_by: "alice",
+      description: "",
+      favorite: false,
+      capacity: { online_workers: 0, schedulable_slots: 0 },
+      intake: { state: "accepting" },
+      repo_scope_policy: { mode: "selected_repos" },
+      version_detail: {},
+    },
+  });
+  vi.mocked(scionRepositories).mockResolvedValue({ repos: ["acme/demo"], truncated: false });
+  vi.mocked(changeScionPublication).mockRejectedValueOnce({ code: "scion_worker_credential_failed" });
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Harness />
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole("button", { name: "scionManage" }));
+  await user.click(await screen.findByRole("button", { name: "scionWorkerStart" }));
+  expect(await screen.findByText("scionWorkerCredentialFailed")).toBeVisible();
+  expect(screen.queryByText("scionRegistryFailed")).not.toBeInTheDocument();
+  expect(changeScionPublication).toHaveBeenCalledWith("agent-alpha", { enabled: true });
+});
+
 it("keeps Scion registration independent and requires an explicit repository scope", async () => {
   const { scionPublication, changeScionPublication } = await import("@/api/scionRegistry");
   const { scionRepositories } = await import("@/api/scionRooms");

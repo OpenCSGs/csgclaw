@@ -69,6 +69,9 @@ func (r *Runtime) configuredConversation(runtimeID string) contract.RuntimeConve
 func (c *configuredConversation) Run(ctx context.Context, request contract.TurnRequest, sink contract.EventSink) contract.TurnResult {
 	r := c.runtime
 	h := agentruntime.Handle{RuntimeID: c.runtimeID}
+	if room := request.RoomConfiguration; room != nil && room.ScionWorkspace {
+		return r.runScionConversation(ctx, h, request, sink)
+	}
 	state := r.conversationState(c.runtimeID)
 	desired, scoped, shared, err := r.conversationRunSettings(h, request.RoomConfiguration, request.Model)
 	if err != nil {

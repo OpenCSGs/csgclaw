@@ -110,7 +110,7 @@ func (s *liveSession) sessionIDs() []string {
 func buildSessionEnv(spec SessionSpec) []string {
 	spec.Profile = spec.Profile.Normalized()
 	envMap := make(map[string]string)
-	if spec.ExecutionMode == ExecutionModeReadOnly {
+	if spec.ScionWorkspace || spec.ExecutionMode == ExecutionModeReadOnly {
 		for _, key := range []string{"LANG", "LC_ALL", "PATH", "SSL_CERT_DIR", "SSL_CERT_FILE", "TMPDIR"} {
 			if value := os.Getenv(key); value != "" {
 				envMap[key] = value
@@ -136,7 +136,7 @@ func buildSessionEnv(spec SessionSpec) []string {
 	if apiKey := spec.Profile.APIKey; apiKey != "" {
 		envMap["OPENAI_API_KEY"] = apiKey
 	}
-	if spec.ExecutionMode != ExecutionModeReadOnly {
+	if !spec.ScionWorkspace && spec.ExecutionMode != ExecutionModeReadOnly {
 		for key, value := range spec.Profile.Env {
 			key = strings.TrimSpace(key)
 			if key == "" {
@@ -150,7 +150,7 @@ func buildSessionEnv(spec SessionSpec) []string {
 	}
 	// The built-in MCP is also available to read-only runtimes. Only the scoped
 	// credential projected by the Controller may be used, never inherited state.
-	if token := strings.TrimSpace(spec.Profile.Env[agentAccessTokenEnv]); token != "" {
+	if token := strings.TrimSpace(spec.Profile.Env[agentAccessTokenEnv]); !spec.ScionWorkspace && token != "" {
 		envMap[agentAccessTokenEnv] = token
 	}
 	keys := make([]string, 0, len(envMap))

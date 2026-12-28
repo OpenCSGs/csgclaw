@@ -21,7 +21,8 @@ export type ScionRemoteTask = {
   task_id?: string;
   member_id: string;
   state: string;
-  path: string;
+  path?: string;
+  paths?: string[];
   revision: string;
   commit?: string;
   review?: number;
@@ -69,7 +70,7 @@ export function changeScionMember(room: string, agent_id: string, remove: boolea
 export function changeScionTask(
   room: string,
   number: number,
-  request: { operation: "cancel" } | { operation: "dispatch"; member_id: string; path: string; epic?: number },
+  request: { operation: "cancel" } | { operation: "dispatch"; member_id: string; path?: string; epic?: number },
 ) {
   return post<ScionRemoteTask>(roomPath(room) + "remote-tasks", { ...request, number });
 }

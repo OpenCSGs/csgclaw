@@ -13,7 +13,7 @@ import (
 func TestScionWorkerProtocol(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var task Task
-		if r.Header.Get("Authorization") != "Bearer local-key" || json.NewDecoder(r.Body).Decode(&task) != nil || task.ID != "task-1" || task.AgentID != "scn-agent" || task.Repo != "acme/demo" || task.Prompt != "fix the issue" {
+		if r.Header.Get(TaskTokenHeader) != "private-token" || r.Header.Get("Authorization") != "Bearer local-key" || json.NewDecoder(r.Body).Decode(&task) != nil || task.ID != "task-1" || task.AgentID != "scn-agent" || task.Repo != "acme/demo" || task.Prompt != "fix the issue" {
 			t.Error("incorrect worker request")
 			w.WriteHeader(400)
 			return

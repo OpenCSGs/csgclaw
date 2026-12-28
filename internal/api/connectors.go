@@ -183,6 +183,10 @@ func (h *Handler) RestoreConnectors(ctx context.Context) {
 	if err := h.apps.RestoreAll(ctx); err != nil && ctx.Err() == nil {
 		slog.Warn("restore Agent Apps", "error", err)
 	}
+	// Scion needs the restored account and the running local agents.
+	if h.relayContext != nil && ctx.Err() == nil {
+		h.resumeScionServices()
+	}
 }
 
 func (h *Handler) CloseConnectors() error {

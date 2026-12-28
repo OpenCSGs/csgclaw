@@ -287,10 +287,10 @@ func (m *appServerManager) Start(ctx context.Context, spec SessionSpec) (*Sessio
 		}
 		return nil, m.wrapStartupError(spec, "initialize codex app-server", err)
 	}
-	if spec.ExecutionMode == ExecutionModeReadOnly {
+	if spec.ScionWorkspace || spec.ExecutionMode == ExecutionModeReadOnly {
 		if err := m.disableSystemSkills(ctx, live); err != nil {
 			_ = m.Stop(context.Background(), SessionHandle{RuntimeID: spec.RuntimeID})
-			return nil, m.wrapStartupError(spec, "disable system skills for read-only agent", err)
+			return nil, m.wrapStartupError(spec, "disable system skills", err)
 		}
 	}
 
@@ -1232,7 +1232,7 @@ func appServerThreadStartParams(spec SessionSpec, publishFiles bool) map[string]
 		"experimentalRawEvents":  false,
 		"developerInstructions":  threadDeveloperInstructions(spec),
 	}
-	if publishFiles {
+	if publishFiles && !spec.ScionWorkspace {
 		// Keep persisted thread registrations stable across settings changes.
 		// The model bridge filters disabled definitions and dispatch checks the current options.
 		params["dynamicTools"] = []map[string]any{appServerPublishFileToolSpec(), appServerGenerateImageToolSpec(), appServerGenerateVideoToolSpec(), appServerUploadFileToolSpec()}
@@ -1243,7 +1243,10 @@ func appServerThreadStartParams(spec SessionSpec, publishFiles bool) map[string]
 	if config := appServerThreadConfig(spec); len(config) > 0 {
 		params["config"] = config
 	}
-	if spec.ExecutionMode == ExecutionModeReadOnly {
+	if spec.ScionWorkspace {
+		params["approvalPolicy"] = "never"
+		params["sandbox"] = "workspace-write"
+	} else if spec.ExecutionMode == ExecutionModeReadOnly {
 		params["approvalPolicy"] = "never"
 		params["permissions"] = readOnlyPermissionsProfile
 	}
@@ -1306,7 +1309,10 @@ func appServerThreadResumeParams(spec SessionSpec, threadID string) map[string]a
 	if config := appServerThreadConfig(spec); len(config) > 0 {
 		params["config"] = config
 	}
-	if spec.ExecutionMode == ExecutionModeReadOnly {
+	if spec.ScionWorkspace {
+		params["approvalPolicy"] = "never"
+		params["sandbox"] = "workspace-write"
+	} else if spec.ExecutionMode == ExecutionModeReadOnly {
 		params["approvalPolicy"] = "never"
 		params["permissions"] = readOnlyPermissionsProfile
 	}
@@ -1321,6 +1327,9 @@ func threadDeveloperInstructionsForPlatform(spec SessionSpec, platform string) s
 	memory := "Long-term memory is disabled. Do not retrieve or save it."
 	if spec.MemoryEnabled {
 		memory = "Use supplied memory only for relevant preferences and recall."
+	}
+	if spec.ScionWorkspace {
+		return spec.ScionInstructions + "\nWork only in this task workspace. Edit the requested files and run relevant local checks. Report the changes and actual check results. Do not publish files or request external access."
 	}
 	instructions := runtimeinstructions.StandingInstructions(spec.AgentID, spec.AgentName, spec.Profile.Env["CSGCLAW_CLI"]) + "\n\n" + appServerDeveloperInstructions
 	if platform == "windows" {
@@ -1359,7 +1368,10 @@ func appServerTurnStartParamsWithInput(spec SessionSpec, threadID string, input 
 		params["clientUserMessageId"] = clientUserMessageID
 	}
 	applyTurnModelParams(params, turnModelFromProfile(spec.Profile))
-	if spec.ExecutionMode == ExecutionModeReadOnly {
+	if spec.ScionWorkspace {
+		params["approvalPolicy"] = "never"
+		params["sandboxPolicy"] = map[string]any{"type": "workspaceWrite", "writableRoots": []string{spec.WorkspaceDir}, "networkAccess": false, "excludeTmpdirEnvVar": true, "excludeSlashTmp": true}
+	} else if spec.ExecutionMode == ExecutionModeReadOnly {
 		params["approvalPolicy"] = "never"
 		params["permissions"] = readOnlyPermissionsProfile
 	}
@@ -1367,7 +1379,7 @@ func appServerTurnStartParamsWithInput(spec SessionSpec, threadID string, input 
 }
 
 func appServerOverrides(spec SessionSpec) []string {
-	if spec.ExecutionMode != ExecutionModeReadOnly {
+	if spec.ExecutionMode != ExecutionModeReadOnly && !spec.ScionWorkspace {
 		return nil
 	}
 	overrides := []string{
@@ -1384,15 +1396,24 @@ func appServerOverrides(spec SessionSpec) []string {
 		"--disable", "memories",
 		"--disable", "multi_agent",
 		"--disable", "remote_plugin",
-		"--disable", "shell_tool",
 		"--disable", "skill_mcp_dependency_install",
-		"--disable", "unified_exec",
 		"--disable", "workspace_dependencies",
 		"--config", `approval_policy="never"`,
-		"--config", `default_permissions="csgclaw-read-only"`,
+
 		"--config", `web_search="disabled"`,
 		"--config", `project_doc_max_bytes=0`,
 		"--config", `shell_environment_policy.inherit="none"`,
+	}
+	if spec.ScionWorkspace {
+		overrides = append(overrides, "--config", `sandbox_mode="workspace-write"`,
+			"--config", "sandbox_workspace_write.network_access=false",
+			"--config", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
+			"--config", "sandbox_workspace_write.exclude_slash_tmp=true",
+			"--config", "allow_login_shell=false",
+			"--config", "shell_environment_policy.set.PATH="+tomlQuotedKey(os.Getenv("PATH")),
+			"--config", "shell_environment_policy.set.HOME="+tomlQuotedKey(spec.HomeDir))
+	} else {
+		overrides = append(overrides, "--disable", "shell_tool", "--disable", "unified_exec", "--config", `default_permissions="csgclaw-read-only"`)
 	}
 	if workspaceDir := spec.WorkspaceDir; workspaceDir != "" {
 		overrides = append(overrides,
@@ -1422,7 +1443,7 @@ func (m *appServerManager) handleAppServerServerRequest(runtimeID string, live *
 			defer finish()
 		}
 	}
-	readOnly := live != nil && live.spec.ExecutionMode == ExecutionModeReadOnly
+	readOnly := live != nil && (live.spec.ScionWorkspace || live.spec.ExecutionMode == ExecutionModeReadOnly)
 	switch strings.TrimSpace(req.Method) {
 	case "item/commandExecution/requestApproval", "execCommandApproval":
 		if readOnly {
@@ -3261,7 +3282,7 @@ func appServerThreadConfig(spec SessionSpec) map[string]any {
 	values["features.shell_tool"] = shellEnabled
 	values["features.unified_exec"] = shellEnabled
 	values["web_search"] = "cached"
-	if spec.ExecutionMode == ExecutionModeReadOnly || openCSGAuto(spec.Profile, spec.Profile.ModelID) {
+	if spec.ScionWorkspace || spec.ExecutionMode == ExecutionModeReadOnly || openCSGAuto(spec.Profile, spec.Profile.ModelID) {
 		values["web_search"] = "disabled"
 	}
 	return values

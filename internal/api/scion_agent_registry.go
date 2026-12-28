@@ -160,7 +160,16 @@ func scionRegistryError(w http.ResponseWriter, err error) {
 		writeCodedAPIError(w, 401, "scion_account_required", err.Error())
 		return
 	}
-	writeCodedAPIError(w, 409, "scion_registry_failed", err.Error())
+	code := "scion_registry_failed"
+	switch {
+	case errors.Is(err, errScionWorkerCredential):
+		code = "scion_worker_credential_failed"
+	case errors.Is(err, errScionWorkerInstall):
+		code = "scion_worker_install_failed"
+	case errors.Is(err, errScionWorkerStart):
+		code = "scion_worker_start_failed"
+	}
+	writeCodedAPIError(w, 409, code, err.Error())
 }
 
 func (h *Handler) handleScionFavorite(w http.ResponseWriter, r *http.Request) {
@@ -321,8 +330,8 @@ func (h *Handler) publishScionAgent(ctx context.Context, c scionClient, resource
 		return err
 	}
 	local, err := h.resolveSessionAgent(id)
-	if err != nil || local.Spec.Runtime.Adapter != "codex" || local.Spec.Runtime.Sandboxed {
-		return errors.New("Scion requires a local Codex agent with read-only execution")
+	if err != nil || local.Spec.Runtime.Adapter != "codex" || local.Spec.Runtime.Sandboxed || h.connectorReadOnlyAgent(id) {
+		return errors.New("Scion requires a local Codex agent")
 	}
 	agent, ok := h.svc.Agent(id)
 	if !ok {

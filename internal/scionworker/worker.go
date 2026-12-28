@@ -17,6 +17,31 @@ import (
 const MaxInput = 768 << 10
 const MaxOutput = 512 << 10
 
+const TaskTokenHeader = "X-Scion-Task-Token"
+const IssueAssignment = "csgclaw.issue.v1"
+
+type Assignment struct {
+	Kind       string   `json:"kind"`
+	Repository string   `json:"repository"`
+	Issue      int      `json:"issue"`
+	Title      string   `json:"title"`
+	Body       string   `json:"body"`
+	Acceptance string   `json:"acceptance"`
+	Revision   string   `json:"revision"`
+	Paths      []string `json:"paths"`
+}
+
+type File struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
+type Delivery struct {
+	Revision     string `json:"revision"`
+	Files        []File `json:"files"`
+	Verification string `json:"verification"`
+}
+
 type Task struct {
 	ID      string `json:"task_id"`
 	AgentID string `json:"agent_id"`
@@ -56,6 +81,9 @@ func Run(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 		return fail
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
+	if token := os.Getenv("SCION_TASK_TOKEN"); token != "" {
+		req.Header.Set(TaskTokenHeader, token)
+	}
 	client := http.Client{Timeout: time.Hour, Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {

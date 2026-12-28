@@ -34,12 +34,10 @@ export function ScionRemoteTaskPanel({
 }) {
   const client = useQueryClient();
   const [memberID, setMemberID] = useState("");
-  const [file, setFile] = useState("");
   const [confirm, setConfirm] = useState(false);
   const task = issue.remote_task;
   const active = task && ["working", "dispatching", "delivering"].includes(task.state);
   const paths = issue.scope_paths ?? [];
-  const target = paths.length === 1 ? paths[0] : file;
   const ready =
     enabled &&
     !active &&
@@ -64,9 +62,7 @@ export function ScionRemoteTaskPanel({
       changeScionTask(
         room,
         issue.number,
-        operation === "cancel"
-          ? { operation }
-          : { operation, member_id: memberID, path: target, epic: issue.parent_number },
+        operation === "cancel" ? { operation } : { operation, member_id: memberID, epic: issue.parent_number },
       ),
     onSettled: async () => {
       setConfirm(false);
@@ -128,19 +124,17 @@ export function ScionRemoteTaskPanel({
             />
           </Field>
           <Field label={t("scionRemotePath")}>
-            <Select
-              size="sm"
-              value={target}
-              options={paths.map((value) => ({ value, label: value }))}
-              disabled={paths.length === 1 || mutation.isPending}
-              onValueChange={setFile}
-            />
+            <ul className="break-all">
+              {paths.map((value) => (
+                <li key={value}>{value}</li>
+              ))}
+            </ul>
           </Field>
           <small>{t("scionRemoteTaskHint")}</small>
           <Button
             variant="primary"
             size="sm"
-            disabled={!target || !options.some((o) => o.value === memberID && !o.disabled)}
+            disabled={!options.some((o) => o.value === memberID && !o.disabled)}
             loading={mutation.isPending}
             onClick={() => mutation.mutate("dispatch")}
           >

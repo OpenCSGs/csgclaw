@@ -385,15 +385,16 @@ type ScionRemoteTask struct {
 	StartedAt time.Time `json:"started_at"`
 	Target    string    `json:"target"`
 
-	ID       string `json:"task_id,omitempty"`
-	MemberID string `json:"member_id"`
-	Owner    string `json:"owner"`
-	Path     string `json:"path"`
-	Revision string `json:"revision"`
-	State    string `json:"state"`
-	Attempt  int    `json:"attempt"`
-	Review   int    `json:"review,omitempty"`
-	Commit   string `json:"commit,omitempty"`
+	ID       string   `json:"task_id,omitempty"`
+	MemberID string   `json:"member_id"`
+	Owner    string   `json:"owner"`
+	Path     string   `json:"path,omitempty"`
+	Paths    []string `json:"paths,omitempty"`
+	Revision string   `json:"revision"`
+	State    string   `json:"state"`
+	Attempt  int      `json:"attempt"`
+	Review   int      `json:"review,omitempty"`
+	Commit   string   `json:"commit,omitempty"`
 }
 
 func (t ScionRemoteTask) Active() bool {

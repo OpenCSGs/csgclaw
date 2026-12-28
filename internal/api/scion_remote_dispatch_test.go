@@ -9,6 +9,7 @@ import (
 
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/apps"
+	"csgclaw/internal/scionworker"
 )
 
 type scionRegistryFixture struct {
@@ -113,6 +114,31 @@ func TestScionRemoteDispatchAndReview(t *testing.T) {
 	raw, _ := json.Marshal(live)
 	if strings.Contains(string(raw), "private-run") || strings.Contains(string(raw), "private-submission") {
 		t.Fatal("room exposed a private lease")
+	}
+}
+
+func TestScionRemoteMultiFileReview(t *testing.T) {
+	h, room, f := remoteDispatchFixture(t)
+	issue := f.issues[2]
+	issue.Paths = []string{"pkg/demo.go", "pkg/demo_test.go"}
+	f.issues[2] = issue
+	in := scionRemoteRequest{Operation: "dispatch", Number: 2, MemberID: room.ScionRemoteMembers[0].ID}
+	if _, err := h.scionRemoteOperation(t.Context(), room.ID, "manager", in); err != nil {
+		t.Fatal(err)
+	}
+	var a scionworker.Assignment
+	if err := json.Unmarshal([]byte(f.invoked["prompt"].(string)), &a); err != nil || len(a.Paths) != 2 || a.Kind != scionworker.IssueAssignment {
+		t.Fatal("expected both issue paths in the assignment")
+	}
+	live, _ := h.im.Room(room.ID)
+	task := live.ScionRemoteTasks[2]
+	f.output = fmt.Sprintf(`{"revision":"%s","files":[{"path":"pkg/demo.go","content":"package demo"},{"path":"pkg/demo_test.go","content":"package demo"}],"verification":"checked"}`, task.Revision)
+	if !h.pollScionRemoteTask(t.Context(), room.ID, 2, task) {
+		t.Fatal("task did not finish")
+	}
+	live, _ = h.im.Room(room.ID)
+	if live.ScionRemoteTasks[2].State != "review" || f.commits != 1 || f.reviews != 1 || f.files[live.ScionRemoteTasks[2].Commit+"/pkg/demo.go"] != "package demo" || f.files[live.ScionRemoteTasks[2].Commit+"/pkg/demo_test.go"] != "package demo" {
+		t.Fatal("expected both files in one review")
 	}
 }
 

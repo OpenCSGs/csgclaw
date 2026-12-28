@@ -6,8 +6,8 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
-
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -23,6 +23,32 @@ import (
 	"csgclaw/internal/relay"
 	"csgclaw/internal/scionworker"
 )
+
+var (
+	errScionWorkerCredential = errors.New("Scion could not issue a usable worker credential")
+	errScionWorkerInstall    = errors.New("could not install the managed Scion CLI")
+	errScionWorkerStart      = errors.New("could not start the local Scion worker")
+)
+
+func issueScionWorkerCredential(ctx context.Context, c scionClient, agent string) (string, string, error) {
+	var issued struct {
+		Secret string `json:"secret"`
+		Token  struct {
+			ID      string `json:"token_id"`
+			AgentID string `json:"agent_id"`
+		} `json:"token"`
+	}
+	if err := c.Call(ctx, "agent_registry_token_create", map[string]any{"agent": agent, "name": "CSGClaw", "ttl_seconds": 2592000}, &issued); err != nil {
+		return "", "", errScionWorkerCredential
+	}
+	if issued.Token.ID == "" || issued.Token.AgentID != agent || !strings.HasPrefix(issued.Secret, "scna_wk_") || strings.TrimSpace(issued.Secret) != issued.Secret {
+		if issued.Token.ID != "" {
+			_ = c.Call(ctx, "agent_registry_token_revoke", map[string]any{"agent": agent, "token_id": issued.Token.ID}, nil)
+		}
+		return "", "", errScionWorkerCredential
+	}
+	return issued.Token.ID, issued.Secret, nil
+}
 
 type scionWorker struct {
 	cancel context.CancelFunc
@@ -52,42 +78,25 @@ func (h *Handler) setScionWorker(ctx context.Context, c scionClient, resource st
 		return err
 	}
 	if h.relayContext == nil || h.relayContext.Err() != nil || h.serverAccessToken == "" {
-		return errors.New("Scion worker requires an authenticated local server")
+		return errScionWorkerStart
 	}
 	local, err := h.resolveSessionAgent(id)
-	if err != nil || local.Spec.Runtime.Adapter != "codex" || local.Spec.Runtime.Sandboxed {
+	if err != nil || local.Spec.Runtime.Adapter != "codex" || local.Spec.Runtime.Sandboxed || h.connectorReadOnlyAgent(id) {
 		return errors.New("Scion requires a local Codex agent")
 	}
 	exe, err := h.apps.ScionWorkerCLI(ctx)
 	if err != nil {
-		return errors.New("could not install the managed Scion CLI")
+		return errScionWorkerInstall
 	}
-	var issued struct {
-		Token       string `json:"token"`
-		WorkerToken string `json:"worker_token"`
-		TokenID     string `json:"token_id"`
-		ID          string `json:"id"`
-	}
-	if err = c.Call(ctx, "agent_registry_token_create", map[string]any{"agent": p.AgentID, "name": "CSGClaw", "ttl_seconds": 2592000}, &issued); err != nil {
+	tokenID, secret, err := issueScionWorkerCredential(ctx, c, p.AgentID)
+	if err != nil {
 		return err
 	}
-	if issued.Token == "" {
-		issued.Token = issued.WorkerToken
-	}
-	if issued.TokenID == "" {
-		issued.TokenID = issued.ID
-	}
-	if issued.TokenID == "" || !strings.HasPrefix(issued.Token, "scna_wk_") {
-		if issued.TokenID != "" {
-			_ = c.Call(ctx, "agent_registry_token_revoke", map[string]any{"agent": p.AgentID, "token_id": issued.TokenID}, nil)
-		}
-		return errors.New("invalid Scion worker credential")
-	}
-	p.TokenID = issued.TokenID
+	p.TokenID = tokenID
 	p.Enabled = true
 	state.Publications[id] = p
 	if err = h.apps.SaveScionRegistry(resource, state); err == nil {
-		err = h.launchScionWorker(exe, id, p, issued.Token)
+		err = h.launchScionWorker(exe, id, p, secret)
 	}
 	if err != nil {
 		if revokeErr := h.setScionWorker(ctx, c, resource, state, id, false); revokeErr != nil {
@@ -101,11 +110,11 @@ func (h *Handler) setScionWorker(ctx context.Context, c scionClient, resource st
 func (h *Handler) launchScionWorker(exe, id string, p apps.ScionPublication, token string) error {
 	self, err := os.Executable()
 	if err != nil {
-		return errors.New("local executable unavailable")
+		return errScionWorkerStart
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return errors.New("could not open local Scion worker")
+		return errScionWorkerStart
 	}
 	key := rand.Text()
 	ctx, cancel := context.WithCancel(h.relayContext)
@@ -120,8 +129,9 @@ func (h *Handler) launchScionWorker(exe, id string, p apps.ScionPublication, tok
 			http.Error(w, "invalid task", 400)
 			return
 		}
-		result, err := h.executeScionTask(r.Context(), id, task)
+		result, err := h.executeScionTask(r.Context(), id, task, exe, r.Header.Get(scionworker.TaskTokenHeader))
 		if err != nil {
+			slog.Warn("Scion task failed", "agent_id", id, "task_id", task.ID, "error", err)
 			http.Error(w, "execution failed", 500)
 			return
 		}
@@ -138,7 +148,7 @@ func (h *Handler) launchScionWorker(exe, id string, p apps.ScionPublication, tok
 	if err = cmd.Start(); err != nil {
 		cancel()
 		listener.Close()
-		return errors.New("could not start scn agent serve")
+		return errScionWorkerStart
 	}
 	reg := &h.scionRegistry
 	if reg.workers == nil {
@@ -183,7 +193,7 @@ func scionWorkerAllowed(p apps.ScionPublication, repo string) bool {
 	return false
 }
 
-func (h *Handler) executeScionTask(ctx context.Context, id string, task scionworker.Task) (string, error) {
+func (h *Handler) executeScionTask(ctx context.Context, id string, task scionworker.Task, exe, taskToken string) (string, error) {
 	fail := errors.New("Scion task execution failed")
 	if !agentSessionIDPattern.MatchString(task.ID) || strings.TrimSpace(task.Prompt) == "" || len(task.Prompt) > scionworker.MaxInput-4096 {
 		return "", fail
@@ -193,7 +203,11 @@ func (h *Handler) executeScionTask(ctx context.Context, id string, task scionwor
 		return "", fail
 	}
 	defer os.RemoveAll(workspace)
-	executor := relay.LocalExecutor{Client: apiclient.New(h.internalBaseURL, h.serverAccessToken, nil), AgentID: id, Scope: "scion/" + task.AgentID, Personal: &relay.PersonalSettings{ExecutionMode: relay.ExecutionReadOnly}, ScionWorkspace: workspace}
+	assignment, err := prepareScionWorkspace(ctx, workspace, exe, taskToken, task)
+	if err != nil {
+		return "", err
+	}
+	executor := relay.LocalExecutor{Client: apiclient.New(h.internalBaseURL, h.serverAccessToken, nil), AgentID: id, Scope: "scion/" + task.AgentID, Personal: &relay.PersonalSettings{ExecutionMode: relay.ExecutionStandard}, ScionWorkspace: workspace}
 	if !executor.Ready(ctx) {
 		return "", fail
 	}
@@ -205,7 +219,10 @@ func (h *Handler) executeScionTask(ctx context.Context, id string, task scionwor
 	if result.Type != "response.completed" || result.OutputText == "" || len(result.OutputText) > scionworker.MaxOutput {
 		return "", fail
 	}
-	return result.OutputText, nil
+	if assignment == nil {
+		return result.OutputText, nil
+	}
+	return assignment.delivery(workspace, result.OutputText)
 }
 
 func (h *Handler) resumeScionServices() {
@@ -231,7 +248,9 @@ func (h *Handler) resumeScionServices() {
 			if err != nil {
 				continue
 			}
-			_ = h.setScionWorker(ctx, c, resource, state, id, true)
+			if err := h.setScionWorker(ctx, c, resource, state, id, true); err != nil && ctx.Err() == nil {
+				slog.Warn("restore Scion worker", "agent_id", id, "error", err)
+			}
 			c.Close()
 		}
 		for _, room := range h.im.Bootstrap().Rooms {

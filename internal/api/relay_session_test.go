@@ -18,6 +18,32 @@ import (
 	"csgclaw/internal/worklease"
 )
 
+func TestScionRelaySessionUsesEphemeralWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	engine := &fakeSessionEngine{run: func(_ context.Context, _ string, req agentengine.TurnRequest, _ agentengine.EventSink) agentengine.TurnResult {
+		room := req.RoomConfiguration
+		if room == nil || !room.ScionWorkspace || room.Configuration.WorkspaceDir != dir || room.Configuration.ExecutionMode != "standard" {
+			t.Fatal("missing Scion workspace")
+		}
+		return agentengine.TurnResult{Status: agentengine.TurnSucceeded, Output: "checked", Dispatched: true}
+	}}
+	h, messages, _, _ := newAgentSessionTestHandler(t, []agent.Agent{sessionCodexAgent("agent-alpha", "Alpha")}, engine, "")
+	if _, _, err := messages.EnsureAgentUser(im.EnsureAgentUserRequest{ID: "agent-alpha", Name: "Alpha", Role: "worker", SkipDirectRoom: true}); err != nil {
+		t.Fatal(err)
+	}
+	rec := performAgentSessionRequest(t, h, "agent-alpha", "relay-fixture", map[string]any{
+		"input": "run checks", "relay_turn": map[string]string{"response_id": "resp_first", "execution_mode": "standard", "scion_workspace": dir},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	for _, room := range messages.Bootstrap().Rooms {
+		if room.Configuration != nil && room.Configuration.WorkspaceDir == dir {
+			t.Fatal("persisted a temporary directory")
+		}
+	}
+}
+
 func TestRelaySessionRecordsRemoteTurnsInOneLocalTask(t *testing.T) {
 	var calls int
 	engine := &fakeSessionEngine{run: func(_ context.Context, _ string, req agentengine.TurnRequest, _ agentengine.EventSink) agentengine.TurnResult {

@@ -41,6 +41,9 @@ func (h *Handler) prepareRelaySession(r *http.Request, selected agentengine.Agen
 	if mode != relay.ExecutionStandard && (mode != relay.ExecutionReadOnly || selected.Spec.Runtime.Adapter != "codex") {
 		return fmt.Errorf("unsupported relay execution mode")
 	}
+	if input.relayTurn.ScionWorkspace != "" && (mode != relay.ExecutionStandard || selected.Spec.Runtime.Adapter != "codex" || selected.Spec.Runtime.Sandboxed) {
+		return fmt.Errorf("Scion tasks require a local Codex agent")
+	}
 	local := h.presentEngineAgentForRequest(r, selected)
 	if local.UserID == "" {
 		return fmt.Errorf("the local agent has no task participant")
@@ -48,9 +51,6 @@ func (h *Handler) prepareRelaySession(r *http.Request, selected agentengine.Agen
 	var configuration *taskconfig.Config
 	if mode == relay.ExecutionReadOnly {
 		configuration = &taskconfig.Config{ExecutionMode: mode}
-		if input.relayTurn.ScionWorkspace != "" {
-			configuration.WorkspaceDir = input.relayTurn.ScionWorkspace
-		}
 	}
 	transcriptID := input.relayTurn.TranscriptID
 	if transcriptID == "" {
@@ -86,12 +86,18 @@ func (h *Handler) prepareRelaySession(r *http.Request, selected agentengine.Agen
 }
 
 func (input agentSessionInput) relayRoomConfiguration() *contract.RoomConfiguration {
-	if input.relayRoom == nil || input.relayTurn.ExecutionMode != relay.ExecutionReadOnly {
+	if input.relayRoom == nil {
+		return nil
+	}
+	if workspace := input.relayTurn.ScionWorkspace; workspace != "" {
+		return &contract.RoomConfiguration{RoomID: input.relayRoom.ID, ScionWorkspace: true, Configuration: taskconfig.Config{ExecutionMode: relay.ExecutionStandard, WorkspaceDir: workspace}}
+	}
+	if input.relayTurn.ExecutionMode != relay.ExecutionReadOnly {
 		return nil
 	}
 	// Local edits to task settings cannot relax the remote execution policy.
 	return &contract.RoomConfiguration{
-		RoomID: input.relayRoom.ID, Configuration: taskconfig.Config{ExecutionMode: relay.ExecutionReadOnly, WorkspaceDir: input.relayTurn.ScionWorkspace},
+		RoomID: input.relayRoom.ID, Configuration: taskconfig.Config{ExecutionMode: relay.ExecutionReadOnly},
 	}
 }
 

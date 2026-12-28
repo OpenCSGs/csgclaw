@@ -11,9 +11,32 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestScionConversationUsesWritableSandbox(t *testing.T) {
+	t.Setenv("SCION_TASK_TOKEN", "private")
+	spec := SessionSpec{ScionWorkspace: true, WorkspaceDir: t.TempDir(), HomeDir: t.TempDir(), Profile: agentruntime.Profile{Env: map[string]string{agentAccessTokenEnv: "private"}}}
+	env := strings.Join(buildSessionEnv(spec), " ")
+	if strings.Contains(env, "private") || strings.Contains(env, "SCION_TASK_TOKEN") {
+		t.Fatal("task inherited credentials")
+	}
+	params := appServerThreadStartParams(spec, true)
+	if params["sandbox"] != "workspace-write" || params["approvalPolicy"] != "never" || params["dynamicTools"] != nil {
+		t.Fatal("incorrect Scion thread permissions")
+	}
+	turn := appServerTurnStartParams(spec, "thread", "check")
+	policy := turn["sandboxPolicy"].(map[string]any)
+	if policy["type"] != "workspaceWrite" || policy["networkAccess"] != false || policy["writableRoots"].([]string)[0] != spec.WorkspaceDir {
+		t.Fatal("incorrect Scion turn permissions")
+	}
+	opts := strings.Join(appServerOverrides(spec), " ")
+	if strings.Contains(opts, "danger-full-access") || strings.Contains(opts, "--disable shell_tool") || !strings.Contains(opts, "sandbox_workspace_write.exclude_slash_tmp=true") {
+		t.Fatal("incorrect Scion process policy")
+	}
+}
 
 func TestRoomConfigurationCodexKeepsHistoryWhenModelChanges(t *testing.T) {
 	rt := New(Dependencies{ResolveRoomProfile: func(string, string, taskconfig.Config) (agentruntime.Profile, error) {

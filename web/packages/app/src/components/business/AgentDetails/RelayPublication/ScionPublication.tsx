@@ -24,6 +24,13 @@ import type { TranslateFn } from "@/models/conversations";
 import { scionAgentStatus } from "@/models/scion";
 import styles from "./AgenticHubChannel.module.css";
 
+const scionErrors: Record<string, string> = {
+  scion_account_required: "scionLoginHint",
+  scion_worker_credential_failed: "scionWorkerCredentialFailed",
+  scion_worker_install_failed: "scionWorkerInstallFailed",
+  scion_worker_start_failed: "scionWorkerStartFailed",
+};
+
 export function ScionPublication({
   agentID,
   agentName,
@@ -73,7 +80,10 @@ export function ScionPublication({
     onError: () => void status.refetch(),
   });
   const busy = mutation.isPending;
-  const update = (changes: Partial<ScionSettings>) => setDraft({ ...settings, ...changes });
+  const update = (changes: Partial<ScionSettings>) => {
+    mutation.reset();
+    setDraft({ ...settings, ...changes });
+  };
   const canSave =
     !!publication &&
     supported &&
@@ -119,9 +129,7 @@ export function ScionPublication({
           </div>
           {status.isPending && <p role="status">{t("loading")}</p>}
           {status.isError && (
-            <InlineError>
-              {t(apiErrorCode(status.error) === "scion_account_required" ? "scionLoginHint" : "scionRegistryFailed")}
-            </InlineError>
+            <InlineError>{t(scionErrors[apiErrorCode(status.error)] ?? "scionRegistryFailed")}</InlineError>
           )}
           {!supported && <InlineError>{t("scionUnsupported")}</InlineError>}
           {confirm ? (
@@ -188,7 +196,9 @@ export function ScionPublication({
               </>
             )
           )}
-          {mutation.isError && <InlineError>{t("scionRegistryFailed")}</InlineError>}
+          {mutation.isError && (
+            <InlineError>{t(scionErrors[apiErrorCode(mutation.error)] ?? "scionRegistryFailed")}</InlineError>
+          )}
         </DialogBody>
         <DialogFooter className={styles.footer}>
           {confirm ? (

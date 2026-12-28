@@ -121,8 +121,9 @@ type InputFile struct {
 
 // RoomConfiguration supplies execution settings without adding a conversation identity.
 type RoomConfiguration struct {
-	RoomID        string
-	Configuration taskconfig.Config
+	ScionWorkspace bool
+	RoomID         string
+	Configuration  taskconfig.Config
 }
 
 // TurnModel is a resolved selection for one turn; credentials remain with the provider.

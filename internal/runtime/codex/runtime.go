@@ -77,6 +77,8 @@ type AgentRef struct {
 }
 
 type SessionSpec struct {
+	ScionWorkspace                 bool
+	ScionInstructions              string
 	ToolOptions                    map[string]any
 	PreserveSkills                 bool
 	MCPCatalogRevision             uint64
