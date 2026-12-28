@@ -120,12 +120,12 @@ func TestConversationInstructionsShareReplyRulesAcrossModes(t *testing.T) {
 		for _, rule := range []string{
 			"Answer a greeting or question addressed to you",
 			"even when it requires no task or tool",
-			"Format user-visible replies for human readability",
-			"Short conversational replies may stay in plain prose",
-			"use standard Markdown",
-			`use "-" or "1." list items with blank lines around lists and between sections`,
-			"Do not write dense walls of text or use circled numbers such as ①②③ as pseudo-lists.",
-			"This applies to final answers and to summaries you publish through tools.",
+			"Format replies for readability",
+			"keep short chat in plain prose",
+			"use Markdown with a clear outcome",
+			`use Markdown with a clear outcome, short sections, "-" or "1." lists, blank lines, and inline code for paths/commands`,
+			"avoid dense text walls and circled-number pseudo-lists",
+			"Apply this to final answers and tool-published summaries.",
 			"only when no public response is needed or when you have already published the reply successfully",
 			"Never append the silence marker to a reply.",
 		} {
