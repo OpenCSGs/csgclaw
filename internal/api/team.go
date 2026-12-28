@@ -147,10 +147,15 @@ func (h *Handler) createTeamFromTemplate(r *http.Request, req apitypes.CreateTea
 	if err != nil {
 		return teamTemplateCreateResult{}, err
 	}
+	if (req.ExpectedTemplateUID != "" && req.ExpectedTemplateUID != item.UID) ||
+		(req.ExpectedRevision != nil && *req.ExpectedRevision != item.Revision) ||
+		(req.ExpectedUpdatedAt != nil && !req.ExpectedUpdatedAt.Equal(item.UpdatedAt)) {
+		return teamTemplateCreateResult{}, hub.ErrTemplateVersionChanged
+	}
 	if item.TemplateType != hub.TemplateTypeTeam || item.Team == nil {
 		return teamTemplateCreateResult{}, fmt.Errorf("template %q is not a team template", req.TemplateID)
 	}
-	workspace, err := hubSvc.FetchWorkspace(r.Context(), item.ID)
+	workspace, err := hubSvc.FetchTeamWorkspace(r.Context(), item)
 	if err != nil {
 		return teamTemplateCreateResult{}, err
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -21,7 +22,7 @@ var (
 	ErrRegistryNotFound       = errors.New("hub registry not found")
 	ErrRegistryNotReadable    = errors.New("hub registry is not readable")
 	ErrRegistryNotWritable    = errors.New("hub registry is not writable")
-	ErrTemplateVersionChanged = errors.New("template version changed before publication")
+	ErrTemplateVersionChanged = errors.New("template version changed")
 	ErrRegistryNotDeletable   = errors.New("hub registry is not deletable")
 )
 
@@ -179,6 +180,35 @@ func (s *Service) FetchWorkspace(ctx context.Context, id string) (WorkspaceRef, 
 		return WorkspaceRef{}, fmt.Errorf("fetch hub workspace %q from %q: %w", templateID, cfgStore.ref.Name, err)
 	}
 	return workspace, nil
+}
+
+// FetchTeamWorkspace rejects a different snapshot if the active template changed
+// between the metadata lookup and the workspace copy or remote archive download.
+func (s *Service) FetchTeamWorkspace(ctx context.Context, item Template) (WorkspaceRef, error) {
+	if item.Source.Kind == RegistryKindLocal {
+		localTemplateReplaceMu.Lock()
+		defer localTemplateReplaceMu.Unlock()
+	}
+	workspace, err := s.FetchWorkspace(ctx, item.ID)
+	if err != nil {
+		return WorkspaceRef{}, err
+	}
+	if manifest := workspace.teamManifest; manifest != nil {
+		revision := manifest.Revision
+		if item.Source.Kind == RegistryKindLocal {
+			revision = max(1, revision)
+		}
+		updatedAt, err := parseManifestUpdatedAt(manifest.UpdatedAt)
+		if err == nil && (updatedAt.IsZero() || updatedAt.Equal(item.UpdatedAt)) &&
+			strings.TrimSpace(manifest.UID) == item.UID && revision == item.Revision &&
+			reflect.DeepEqual(manifest.Team, item.Team) {
+			return workspace, nil
+		}
+	}
+	if workspace.Temporary && workspace.Path != "" {
+		_ = os.RemoveAll(workspace.Path)
+	}
+	return WorkspaceRef{}, ErrTemplateVersionChanged
 }
 
 func (s *Service) ListWorkspace(ctx context.Context, id, workspacePath string) (apitypes.WorkspaceListing, error) {

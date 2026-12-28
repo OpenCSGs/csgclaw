@@ -68,6 +68,8 @@ type RegistryRef struct {
 }
 
 type WorkspaceRef struct {
+	// Keep the manifest that was actually materialized for team snapshot validation.
+	teamManifest     *templateManifest
 	Kind             string
 	Path             string
 	InstructionsPath string

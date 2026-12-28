@@ -11,6 +11,9 @@ import type { WorkspaceTask, WorkspaceTeam, WorkspaceTeamEvent } from "@/models/
 
 export type CreateTeamPayload = {
   template_id?: string;
+  expected_template_uid?: string;
+  expected_revision?: number;
+  expected_updated_at?: string;
   request_id?: string;
   description?: string;
   collaboration_guide?: string;
@@ -95,7 +98,12 @@ export async function createTeamRequest(payload: CreateTeamPayload): Promise<Wor
     title: payload.title,
   };
   if (payload.request_id) request.request_id = payload.request_id;
-  if (payload.template_id) request.template_id = payload.template_id;
+  if (payload.template_id) {
+    request.template_id = payload.template_id;
+    request.expected_template_uid = payload.expected_template_uid;
+    request.expected_revision = payload.expected_revision;
+    request.expected_updated_at = payload.expected_updated_at;
+  }
   if (payload.collaboration_guide !== undefined) request.collaboration_guide = payload.collaboration_guide;
   if (payload.description !== undefined) {
     request.description = payload.description;

@@ -951,7 +951,16 @@ role = "lead"
 path = "agents/lead"
 `
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/codes/alice/research-team/blob/agent.toml" {
+		switch r.URL.Path {
+		case "/api/v1/codes/alice/research-team":
+			_, _ = io.WriteString(w, `{"data":{"path":"alice/research-team","default_branch":"main"}}`)
+			return
+		case "/api/v1/codes/alice/research-team/download_archive/refs/main":
+			writeRemoteArchive(t, w, "research-team-main/", map[string]string{
+				"agent.toml": manifest, "agents/lead/agent.toml": remoteTestManifest,
+			})
+			return
+		case "/api/v1/codes/alice/research-team/blob/agent.toml":
 			writeRemoteBlob(t, w, "agent.toml", []byte(manifest))
 			return
 		}
@@ -966,6 +975,25 @@ path = "agents/lead"
 	}
 	if got.UID != "team-uid" || got.Revision != 7 || got.Version != "2.3.0" {
 		t.Fatalf("detail metadata = uid %q revision %d version %q", got.UID, got.Revision, got.Version)
+	}
+	svc, err := NewService(config.HubConfig{Registries: []config.HubRegistryConfig{
+		{Name: "official", Kind: RegistryKindRemote, URL: srv.URL, Enabled: true},
+	}}, func(config.HubRegistryConfig) (Store, error) { return store, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := svc.Get(t.Context(), "alice/research-team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace, err := svc.FetchTeamWorkspace(t.Context(), preview)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(workspace.Path)
+	preview.Revision--
+	if _, err := svc.FetchTeamWorkspace(t.Context(), preview); !errors.Is(err, ErrTemplateVersionChanged) {
+		t.Fatalf("archive revision mismatch: %v", err)
 	}
 
 	repo := remoteCodeRepository{UpdatedAt: got.UpdatedAt.Add(time.Hour)}

@@ -158,7 +158,7 @@ func (s *LocalStore) FetchWorkspace(_ context.Context, id string) (WorkspaceRef,
 			_ = os.RemoveAll(dst)
 			return WorkspaceRef{}, err
 		}
-		return WorkspaceRef{Kind: WorkspaceKindDir, Path: dst, Temporary: true}, nil
+		return WorkspaceRef{Kind: WorkspaceKindDir, Path: dst, Temporary: true, teamManifest: &manifest}, nil
 	}
 	if !templateLayoutExists(root) && !legacyTemplateWorkspaceExists(root) {
 		return WorkspaceRef{}, nil

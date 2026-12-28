@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -49,9 +50,9 @@ func (h *Handler) presentHubTemplateDetail(ctx context.Context, hubSvc *hub.Serv
 	if hubSvc == nil || item.TemplateType != hub.TemplateTypeTeam || item.Team == nil {
 		return presented, nil
 	}
-	workspace, err := hubSvc.FetchWorkspace(ctx, item.ID)
+	workspace, err := hubSvc.FetchTeamWorkspace(ctx, item)
 	if err != nil {
-		return presented, nil
+		return apitypes.HubTemplate{}, fmt.Errorf("load team template workspace: %w", err)
 	}
 	if workspace.Temporary && strings.TrimSpace(workspace.Path) != "" {
 		defer func() { _ = os.RemoveAll(workspace.Path) }()
@@ -63,7 +64,7 @@ func (h *Handler) presentHubTemplateDetail(ctx context.Context, hubSvc *hub.Serv
 		member := &presented.Team.Members[index]
 		snapshot, err := hub.ReadAgentTemplateSnapshot(filepath.Join(workspace.Path, filepath.FromSlash(member.Path)))
 		if err != nil {
-			continue
+			return apitypes.HubTemplate{}, fmt.Errorf("load team member %q: %w", member.ID, err)
 		}
 		member.Agent = &apitypes.HubTeamMemberAgentProfile{
 			Avatar:         snapshot.Avatar,

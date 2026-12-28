@@ -42,6 +42,7 @@ import { KnowledgeBaseDiscoveryDialog } from "@/components/business/KnowledgeBas
 import { formatRuntimeKindLabel } from "@/models/agents";
 import {
   canPublishHubTemplateToCommunity,
+  hasTeamMemberProfiles,
   hubTemplateFullName,
   hubTemplateReviewState,
   isDeletableHubTemplate,
@@ -800,6 +801,7 @@ type HubDetailPaneHub = {
   detailPaneProps: {
     deleteBusy?: boolean;
     detailLoading?: boolean;
+    detailError?: string;
     error: string;
     loaded: boolean;
     onDeleteSkill?: (item: SkillSummary | null | undefined) => Promise<boolean> | boolean;
@@ -1046,6 +1048,9 @@ export function HubDetailPane({
     selectedResourceType = "template",
     loaded,
     error,
+    detailLoading,
+    detailError,
+    onRetry,
     selectedWorkspacePath,
     workspaceFile,
     workspaceFileLoading,
@@ -1377,6 +1382,21 @@ export function HubDetailPane({
   const templateMemoryFile =
     workspaceFiles["memories/memory_summary.md"] ||
     (workspaceFile?.path === "memories/memory_summary.md" ? workspaceFile : null);
+  const teamDetailUnavailable =
+    selectedTemplate?.template_type === "team" &&
+    (detailLoading || Boolean(detailError) || !hasTeamMemberProfiles(selectedTemplate));
+  const teamDetailStatus = teamDetailUnavailable ? (
+    detailLoading ? (
+      <div role="status">{t("resourcesLoading")}</div>
+    ) : (
+      <InlineError role="alert">
+        {detailError || t("errors.team_template_detail_failed")}
+        <Button variant="secondaryGray" size="sm" onClick={() => void onRetry()}>
+          {t("retry")}
+        </Button>
+      </InlineError>
+    )
+  ) : null;
   const templateInstructionsReadonly = selectedTemplate?.source?.kind !== "local";
   const templateInstructionsIncomplete = Boolean(
     templateInstructionsFile?.binary || templateInstructionsFile?.truncated,
@@ -2031,6 +2051,7 @@ export function HubDetailPane({
                             ? "teamCreateFromTemplate"
                             : "iaTemplateCreateAgentHint",
                         )}
+                        disabled={teamDetailUnavailable}
                         onClick={() => onCreateFromTemplate?.(selectedTemplate)}
                       >
                         <span>
@@ -2114,7 +2135,8 @@ export function HubDetailPane({
               {activeTemplateTab === "versions" && selectedTemplate.source?.kind === "local" ? (
                 <TemplateVersionHistory key={selectedTemplate.id} template={selectedTemplate} t={t} locale={locale} />
               ) : null}
-              {activeTemplateTab === "versions" ? null : activeTemplateTab === "members" &&
+              {activeTemplateTab !== "versions" && teamDetailStatus}
+              {activeTemplateTab === "versions" || teamDetailStatus ? null : activeTemplateTab === "members" &&
                 selectedTemplate.template_type === "team" ? (
                 <TeamTemplateMembersPanel
                   template={selectedTemplate}
@@ -2861,7 +2883,8 @@ export function HubDetailPane({
                 {activeTemplateTab === "versions" && selectedTemplate.source?.kind === "local" ? (
                   <TemplateVersionHistory key={selectedTemplate.id} template={selectedTemplate} t={t} locale={locale} />
                 ) : null}
-                {activeTemplateTab === "versions" ? null : activeTemplateTab === "members" &&
+                {activeTemplateTab !== "versions" && teamDetailStatus}
+                {activeTemplateTab === "versions" || teamDetailStatus ? null : activeTemplateTab === "members" &&
                   selectedTemplate.template_type === "team" ? (
                   <TeamTemplateMembersPanel
                     template={selectedTemplate}
@@ -3124,6 +3147,7 @@ export function HubDetailPane({
                         ? "teamCreateFromTemplate"
                         : "iaTemplateCreateAgentHint",
                     )}
+                    disabled={teamDetailUnavailable}
                     onClick={() => {
                       setTemplateDetailDialogOpen(false);
                       void onCreateFromTemplate?.(selectedTemplate);

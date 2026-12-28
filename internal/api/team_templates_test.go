@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"csgclaw/internal/agentengine"
 	"csgclaw/internal/apitypes"
@@ -93,9 +94,39 @@ func TestTeamTemplateSaveAndCreate(t *testing.T) {
 		t.Fatalf("saved instructions = %q, err = %v", file.Content, err)
 	}
 
+	preview := apitypes.CreateTeamRequest{
+		TemplateID: template.ID, RequestID: "create-review-team",
+		ExpectedTemplateUID: template.UID, ExpectedRevision: &template.Revision, ExpectedUpdatedAt: &template.UpdatedAt,
+	}
+	otherRevision := template.Revision + 1
+	otherTime := template.UpdatedAt.Add(time.Nanosecond)
+	for _, change := range []func(*apitypes.CreateTeamRequest){
+		func(req *apitypes.CreateTeamRequest) { req.ExpectedRevision = &otherRevision },
+		func(req *apitypes.CreateTeamRequest) { req.ExpectedTemplateUID = "replaced" },
+		func(req *apitypes.CreateTeamRequest) { req.ExpectedUpdatedAt = &otherTime },
+	} {
+		stale := preview
+		change(&stale)
+		body, err := json.Marshal(stale)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		h.Routes().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/teams", strings.NewReader(string(body))))
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "team_template_changed") {
+			t.Fatalf("stale preview: %d %s", w.Code, w.Body.String())
+		}
+	}
+	if agents, err := engine.Agents().List(t.Context(), agentengine.AgentListOptions{}); err != nil || len(agents) != 0 {
+		t.Fatalf("stale preview provisioned %d agents, err = %v", len(agents), err)
+	}
 	create := func() (apitypes.Team, []teamTemplateMemberSkippedResources) {
 		t.Helper()
-		resp := post("/api/v1/teams", `{"template_id":"local.review-team","request_id":"create-review-team"}`)
+		body, err := json.Marshal(preview)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp := post("/api/v1/teams", string(body))
 		var result struct {
 			apitypes.Team
 			SkippedResourcesByMember []teamTemplateMemberSkippedResources `json:"skipped_resources_by_member"`
@@ -113,6 +144,8 @@ func TestTeamTemplateSaveAndCreate(t *testing.T) {
 	if len(skipped) != 2 || skipped[0].Resources[0].Name != "Docs" {
 		t.Fatalf("skipped team resources = %+v", skipped)
 	}
+	// A lost response must still replay after the source template changes.
+	post("/api/v1/hub/templates", `{"team_id":"`+source.ID+`","name":"review-team"}`)
 	h.teamSvc = team.NewService(team.WithStore(store))
 	replay, replaySkipped := create()
 	if replay.ID != cloned.ID || replay.LeadAgentID != cloned.LeadAgentID {
@@ -186,6 +219,15 @@ func TestTeamTemplateCreationRollbackUsesAgentController(t *testing.T) {
 		return len(items)
 	}
 	initialCount := listCount()
+	checkDetailError := func() {
+		t.Helper()
+		response := httptest.NewRecorder()
+		h.Routes().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/hub/templates/local.rollback-team", nil))
+		if response.Code != http.StatusBadGateway || !strings.Contains(response.Body.String(), "team_template_detail_failed") {
+			t.Fatalf("broken team detail: %d %s", response.Code, response.Body.String())
+		}
+	}
+	checkDetailError()
 	for attempt := 0; attempt < 2; attempt++ {
 		response := httptest.NewRecorder()
 		h.Routes().ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/v1/teams", strings.NewReader(
@@ -198,4 +240,8 @@ func TestTeamTemplateCreationRollbackUsesAgentController(t *testing.T) {
 			t.Fatalf("attempt %d left %d agents; initial count was %d", attempt+1, got, initialCount)
 		}
 	}
+	if err := os.Rename(filepath.Join(hubRoot, "templates", "rollback-team", "agents"), filepath.Join(hubRoot, "missing-agents")); err != nil {
+		t.Fatal(err)
+	}
+	checkDetailError()
 }

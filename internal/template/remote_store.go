@@ -647,7 +647,7 @@ func (s *RemoteStore) FetchWorkspace(ctx context.Context, id string) (WorkspaceR
 			_ = os.RemoveAll(dst)
 			return WorkspaceRef{}, err
 		}
-		return WorkspaceRef{Kind: WorkspaceKindDir, Path: dst, Temporary: true}, nil
+		return WorkspaceRef{Kind: WorkspaceKindDir, Path: dst, Temporary: true, teamManifest: &manifest}, nil
 	}
 	return materializeTemplateDir(root, "")
 }

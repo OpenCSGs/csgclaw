@@ -40,6 +40,7 @@ function setup(
   templatesQuery?: { isLoading?: boolean; isFetching?: boolean },
   activePane = paneFromLocation(`/templates/${selectedTemplateID}`),
   selectedPath = "instructions/AGENTS.md",
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } }),
 ) {
   useWorkspaceUiStore.setState({
     selectedHubResourceType: "template",
@@ -50,7 +51,6 @@ function setup(
     selectedMCPServerName: "",
     selectedKnowledgeBaseID: "",
   });
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
@@ -111,6 +111,12 @@ describe("template detail loading", () => {
     expect(result.current.selectedHubTemplateView?.team?.members).toEqual([writer]);
     expect(fetchHubTemplate).toHaveBeenCalledExactlyOnceWith(templateID);
     unmount();
+    // Reopen while the previous detail is still fresh in the shared cache.
+    const reopened = setup(templateID, [catalog], true, undefined, undefined, "", client);
+    await waitFor(() => expect(reopened.result.current.selectedHubTemplateView?.revision).toBe(1));
+    expect(reopened.result.current.selectedHubTemplateView?.team?.members).toEqual([writer]);
+    expect(fetchHubTemplate).toHaveBeenCalledTimes(2);
+    reopened.unmount();
     client.clear();
   });
 

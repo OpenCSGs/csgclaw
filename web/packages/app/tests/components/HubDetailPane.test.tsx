@@ -233,6 +233,8 @@ function renderHubDetailPane(
   selectedResourceType: "mcp" | "skill" | "template" = "template",
   options: {
     selectedTemplate?: HubTemplate;
+    detailError?: string;
+    onRetry?: () => void;
     publishedTemplate?: HubTemplate;
     agenticHubSiteURL?: string;
     templateUsername?: string;
@@ -316,9 +318,10 @@ function renderHubDetailPane(
         hub={{
           detailPaneProps: {
             detailLoading: false,
+            detailError: options.detailError,
             error: "",
             loaded: options.loaded ?? true,
-            onRetry: vi.fn(),
+            onRetry: options.onRetry ?? vi.fn(),
             onSelectSkill: vi.fn(),
             onSelectSkillFile: vi.fn(),
             onSelectTemplate: options.onSelectTemplate || vi.fn(),
@@ -765,6 +768,26 @@ async function openMCPDetail(user: ReturnType<typeof userEvent.setup>, name = /g
 }
 
 describe("HubDetailPane", () => {
+  it("offers retry and prevents creation when a team profile cannot be loaded", async () => {
+    const user = userEvent.setup();
+    const onRetry = vi.fn();
+    const selected = {
+      ...template,
+      template_type: "team",
+      team: { title: "Team", lead_member_id: "lead", members: [{ id: "lead", name: "Lead", path: "agents/lead" }] },
+    };
+    renderHubDetailPane("template", {
+      selectedTemplate: selected,
+      templates: [selected],
+      detailError: "Profiles unavailable",
+      onRetry,
+    });
+    expect(await screen.findByText("Profiles unavailable")).toBeVisible();
+    expect(screen.getByRole("button", { name: "teamCreateFromTemplate" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: /retry/i }));
+    expect(onRetry).toHaveBeenCalledOnce();
+  });
+
   it("shows the template display name in the list and omits the ID subtitle", async () => {
     const user = userEvent.setup();
     const selected: HubTemplate = {

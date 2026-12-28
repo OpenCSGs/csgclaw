@@ -33,6 +33,9 @@ describe("tasks API", () => {
     await createTeamRequest({
       request_id: "same-create",
       template_id: "local.research-team",
+      expected_template_uid: "research-uid",
+      expected_revision: 2,
+      expected_updated_at: "2026-12-10T00:00:00.123456789Z",
       lead_agent_id: "u-manager",
       member_agent_ids: ["u-worker"],
       title: "release",
@@ -50,6 +53,9 @@ describe("tasks API", () => {
     expect(body).toMatchObject({
       request_id: "same-create",
       template_id: "local.research-team",
+      expected_template_uid: "research-uid",
+      expected_revision: 2,
+      expected_updated_at: "2026-12-10T00:00:00.123456789Z",
       lead_agent_id: "u-manager",
       member_agent_ids: ["u-worker"],
       title: "release",

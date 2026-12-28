@@ -539,9 +539,10 @@ export function useWorkspaceRemoteMCPServersQuery(search = "", options: { enable
 
 export function useWorkspaceHubTemplateQuery(
   templateID: string,
-  options: { enabled?: boolean } = {},
+  options: { enabled?: boolean; staleTime?: number } = {},
 ): UseQueryResult<HubTemplate> {
   return useQuery<HubTemplate>({
+    ...options,
     queryKey: workspaceQueryKeys.hubTemplate(templateID),
     queryFn: () => fetchHubTemplate(templateID),
     enabled: Boolean(templateID) && options.enabled !== false,

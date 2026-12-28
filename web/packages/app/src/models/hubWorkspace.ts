@@ -138,9 +138,14 @@ export type HubTemplate = AgentTemplateLike & {
   } | null;
 };
 
+export function hasTeamMemberProfiles(template: HubTemplate): boolean {
+  const members = template.team?.members;
+  return Boolean(members?.length && members.every((member) => member.agent));
+}
+
 export function hasCompleteHubTemplateDetail(template: HubTemplate | null | undefined): boolean {
   if (!template?.id || typeof template.revision !== "number" || template.revision < 1) return false;
-  return template.template_type !== "team" || Boolean(template.team?.members?.every((member) => member.agent));
+  return template.template_type !== "team" || hasTeamMemberProfiles(template);
 }
 
 export type HubTemplateMetadata = {

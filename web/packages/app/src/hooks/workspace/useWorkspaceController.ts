@@ -764,7 +764,13 @@ export function useWorkspaceController(): WorkspaceController {
         if (!templateID) return;
         const title = typeof template.team?.title === "string" ? template.team.title : undefined;
         try {
-          const created = await createAgentTeam({ template_id: templateID, title });
+          const created = await createAgentTeam({
+            template_id: templateID,
+            title,
+            expected_template_uid: template.uid,
+            expected_revision: template.revision,
+            expected_updated_at: template.updated_at || undefined,
+          });
           if (created) navigatePane({ type: WorkspacePaneTypes.team, id: created.id }, rooms);
         } catch {
           // createAgentTeam reports an error in the template view.

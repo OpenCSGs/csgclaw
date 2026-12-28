@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { errorMessage } from "@/api/client";
+import { localizeAPIError } from "@/shared/i18n";
 import { fetchHubWorkspace, fetchHubWorkspaceFile, updateHubWorkspaceFile } from "@/api/hub";
 import { hasSkillName, isOfficialSkill, isPersonalSkill } from "@/models/skillhub";
 import { hasCompleteHubTemplateDetail, mergeHubTemplateDetail, type HubWorkspaceFile } from "@/models/hubWorkspace";
@@ -238,6 +239,9 @@ export function useWorkspaceHubSelection({
     activePane.resourceType === "template" &&
     String(activePane.id ?? "") === selectedHubTemplateId;
   const hubTemplateDetailQuery = useWorkspaceHubTemplateQuery(selectedHubTemplateId, {
+    // Re-selecting a team must revalidate its manifest even within the app's
+    // default cache window. A cached list can lag behind a publication.
+    ...(selectedHubTemplate?.template_type === "team" ? { staleTime: 0 } : {}),
     // Team summaries need detail to supply the member profiles.
     // A direct route may fetch in parallel with the list instead of waiting for it.
     enabled:
@@ -590,7 +594,9 @@ export function useWorkspaceHubSelection({
   const listError = manualError || (templatesQuery?.isError ? t("resourcesLoadFailed") : "");
   const detailError =
     !canUseSelectedHubTemplate && hubTemplateDetailQuery.error
-      ? errorMessage(hubTemplateDetailQuery.error, t("resourcesWorkspaceLoadFailed"))
+      ? selectedHubTemplate?.template_type === "team"
+        ? localizeAPIError(hubTemplateDetailQuery.error, t, t("errors.team_template_detail_failed"))
+        : errorMessage(hubTemplateDetailQuery.error, t("resourcesWorkspaceLoadFailed"))
       : "";
   const workspaceTreeError = hubWorkspaceQuery.error
     ? errorMessage(hubWorkspaceQuery.error, t("resourcesWorkspaceLoadFailed"))
@@ -682,12 +688,18 @@ export function useWorkspaceHubSelection({
     t,
   });
 
-  const retry = useCallback(async () => {
+  const retryTemplate = useCallback(async () => {
     if (refreshTemplates) {
       await refreshTemplates();
     }
     if (selectedHubTemplateId) {
       await refetchHubTemplateDetail();
+    }
+  }, [refetchHubTemplateDetail, refreshTemplates, selectedHubTemplateId]);
+
+  const retry = useCallback(async () => {
+    await retryTemplate();
+    if (selectedHubTemplateId) {
       await refetchHubWorkspace();
     }
     await refetchSkills();
@@ -696,12 +708,11 @@ export function useWorkspaceHubSelection({
     }
     await refetchMCPServers();
   }, [
-    refetchHubTemplateDetail,
     refetchHubWorkspace,
     refetchMCPServers,
     refetchSkillTree,
     refetchSkills,
-    refreshTemplates,
+    retryTemplate,
     selectedHubSkillName,
     selectedHubTemplateId,
   ]);
@@ -818,6 +829,8 @@ export function useWorkspaceHubSelection({
       mcpServers,
       selectedTemplate: selectedHubTemplateView,
       selectedTemplateId: selectedHubTemplateId,
+      detailLoading: hubTemplateDetailQuery.isFetching,
+      detailError,
       selectedSkill: selectedHubSkill,
       selectedSkillName: selectedHubSkillName,
       selectedSkillPath: selectedHubSkillPath,
@@ -891,7 +904,7 @@ export function useWorkspaceHubSelection({
       skillFile: skillFileQuery.data ?? null,
       skillFileLoading: skillFileQuery.isFetching,
       skillFileError,
-      onRetry: retry,
+      onRetry: selectedHubTemplate?.template_type === "team" ? retryTemplate : retry,
       onSelectTemplate: (item: HubTemplate | null | undefined) => {
         if (item?.id) {
           setSelectedHubResourceType("template");

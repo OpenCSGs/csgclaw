@@ -100,15 +100,18 @@ type TeamEvent struct {
 }
 
 type CreateTeamRequest struct {
-	TemplateID           string   `json:"template_id,omitempty"`
-	RequestID            string   `json:"request_id,omitempty"`
-	Title                string   `json:"title,omitempty"`
-	Description          string   `json:"description,omitempty"`
-	CollaborationGuide   string   `json:"collaboration_guide,omitempty"`
-	LeadAgentID          string   `json:"lead_agent_id,omitempty"`
-	LeadParticipantID    string   `json:"lead_participant_id,omitempty"`
-	MemberAgentIDs       []string `json:"member_agent_ids,omitempty"`
-	MemberParticipantIDs []string `json:"member_participant_ids,omitempty"`
+	TemplateID           string     `json:"template_id,omitempty"`
+	ExpectedTemplateUID  string     `json:"expected_template_uid,omitempty"`
+	ExpectedRevision     *int       `json:"expected_revision,omitempty"`
+	ExpectedUpdatedAt    *time.Time `json:"expected_updated_at,omitempty"`
+	RequestID            string     `json:"request_id,omitempty"`
+	Title                string     `json:"title,omitempty"`
+	Description          string     `json:"description,omitempty"`
+	CollaborationGuide   string     `json:"collaboration_guide,omitempty"`
+	LeadAgentID          string     `json:"lead_agent_id,omitempty"`
+	LeadParticipantID    string     `json:"lead_participant_id,omitempty"`
+	MemberAgentIDs       []string   `json:"member_agent_ids,omitempty"`
+	MemberParticipantIDs []string   `json:"member_participant_ids,omitempty"`
 }
 
 type PatchTeamRequest struct {

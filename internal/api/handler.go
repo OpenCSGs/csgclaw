@@ -2443,6 +2443,14 @@ func (h *Handler) handleHubTemplateByResolvedID(w http.ResponseWriter, r *http.R
 		}
 		presented, err := h.presentHubTemplateDetail(r.Context(), hubSvc, item)
 		if err != nil {
+			if errors.Is(err, hub.ErrTemplateVersionChanged) {
+				writeTeamError(w, err)
+				return
+			}
+			if item.TemplateType == hub.TemplateTypeTeam {
+				writeCodedAPIError(w, http.StatusBadGateway, "team_template_detail_failed", "Could not load team member profiles. Please retry.")
+				return
+			}
 			status := http.StatusInternalServerError
 			if errors.Is(err, os.ErrNotExist) {
 				status = http.StatusNotFound

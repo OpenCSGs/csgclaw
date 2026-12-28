@@ -14,6 +14,7 @@ import (
 	"csgclaw/internal/participant"
 	"csgclaw/internal/taskcore"
 	"csgclaw/internal/team"
+	hub "csgclaw/internal/template"
 )
 
 func (h *Handler) requireTeamService(w http.ResponseWriter) (*team.Service, bool) {
@@ -82,6 +83,8 @@ func (h *Handler) ensureTeamExists(w http.ResponseWriter, svc *team.Service, tea
 
 func writeTeamError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, hub.ErrTemplateVersionChanged):
+		writeCodedAPIError(w, http.StatusConflict, "team_template_changed", "The team template has changed. Refresh and review it before creating the team.")
 	case errors.Is(err, team.ErrTeamNotFound), errors.Is(err, team.ErrTaskNotFound), errors.Is(err, team.ErrApprovalNotFound):
 		http.Error(w, err.Error(), http.StatusNotFound)
 	case errors.Is(err, team.ErrTaskNotClaimable),

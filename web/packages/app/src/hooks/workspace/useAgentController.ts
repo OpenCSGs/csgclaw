@@ -2996,6 +2996,10 @@ export function useAgentController({
       const message = localizeAPIError(err, t, t("teamActionFailed"));
       setTeamActionError(message);
       if (payload.template_id) {
+        if (apiErrorCode(err) === "team_template_changed") {
+          void queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.hubTemplates() });
+          void queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.hubTemplate(payload.template_id) });
+        }
         showNotice({ message, closeLabel: t("close"), tone: "warning" });
       }
       throw err;

@@ -4689,6 +4689,8 @@ export const messages = {
       template_version_not_found: "该模板版本不存在或已被清理。",
       template_version_invalid: "模板版本号无效。",
       template_version_changed: "模板当前生效版本已变化，请刷新后确认发布的版本。",
+      team_template_changed: "团队模板已更新，请刷新并确认成员后重新创建。",
+      team_template_detail_failed: "无法加载团队成员档案，请重试。",
       template_publish_failed: "模板发布失败，请稍后重试。",
       template_publish_file_too_large: "模板中有文件超过单文件大小上限，请缩小或移除该文件后重新发布。",
       template_publish_total_too_large: "模板总大小超过 100 MiB 上限，请缩小或移除部分文件后重新发布。",
@@ -9699,6 +9701,8 @@ export const messages = {
       template_version_invalid: "Invalid template revision.",
       template_version_changed:
         "The active template version has changed. Refresh and confirm the version before publishing.",
+      team_template_changed: "The team template has changed. Refresh and review the members before creating the team.",
+      team_template_detail_failed: "Could not load the team member profiles. Please retry.",
       template_publish_failed: "Template publishing failed. Try again later.",
       template_publish_file_too_large:
         "A template file exceeds the per-file size limit. Reduce its size or remove it before publishing again.",
