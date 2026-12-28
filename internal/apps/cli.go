@@ -1,6 +1,7 @@
 package apps
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -444,6 +445,7 @@ func (s *Service) runConnectorWork(scion bool, wake <-chan struct{}, drain <-cha
 			s.cliWorkMu.Lock()
 			_ = s.cleanupMigration(s.ctx)
 			s.cliWorkMu.Unlock()
+			s.refreshCLIResourceStatuses(s.ctx)
 			continue
 		}
 		for {
@@ -459,6 +461,68 @@ func (s *Service) runConnectorWork(scion bool, wake <-chan struct{}, drain <-cha
 			}
 			break
 		}
+	}
+}
+
+// refreshCLIResourceStatuses verifies the global CLI authorization against the
+// installed CLI. The saved status is only a snapshot; it must not keep a
+// connector looking ready after the official CLI can no longer use its tokens.
+func (s *Service) refreshCLIResourceStatuses(ctx context.Context) {
+	const statusRefreshInterval = 5 * time.Minute
+	s.mu.Lock()
+	var ids []string
+	now := time.Now()
+	for id, e := range s.entries {
+		r := e.record
+		if r.AgentID != "" || r.ScionAgent != "" || r.AppID != "feishu" || r.CLI == nil ||
+			r.Disconnected || activeCLI(r.CLI.Operation) || (!r.CLI.Ready && r.AuthStatus == nil) ||
+			(!r.CheckedAt.IsZero() && now.Sub(r.CheckedAt) < statusRefreshInterval) {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	s.mu.Unlock()
+	sort.Strings(ids)
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return
+		}
+		s.cliWorkMu.Lock()
+		r, err := s.cliSnapshot(id)
+		if err == nil && r.CLI != nil && !activeCLI(r.CLI.Operation) && !r.Disconnected &&
+			(r.CheckedAt.IsZero() || time.Since(r.CheckedAt) >= statusRefreshInterval) {
+			ready, status, checkErr := s.checkCLIStatus(ctx, id, r)
+			if checkErr == nil {
+				changed := false
+				s.mu.Lock()
+				current, findErr := s.findLocked("", id)
+				if findErr == nil {
+					next := copyJSON(current.record)
+					changed = next.CLI.Ready != ready || !bytes.Equal(next.AuthStatus, status)
+					next.CLI.Ready = ready
+					next.AuthStatus = status
+					next.CheckedAt = time.Now().UTC()
+					if changed {
+						next.Revision++
+					}
+					findErr = s.persistLocked(id, &next)
+					if findErr == nil {
+						current.record = next
+						for _, binding := range s.entries {
+							if binding.record.ResourceID == id {
+								hydrateBinding(&binding.record, next)
+							}
+						}
+					}
+				}
+				s.mu.Unlock()
+				err = findErr
+				if err == nil && changed {
+					_ = s.applyCLIWorkers(ctx, id)
+				}
+			}
+		}
+		s.cliWorkMu.Unlock()
 	}
 }
 

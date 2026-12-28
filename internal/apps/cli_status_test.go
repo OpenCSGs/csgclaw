@@ -12,6 +12,89 @@ import (
 	"csgclaw/internal/localstore"
 )
 
+func TestFeishuCLIStatusRefreshKeepsBotAndUserAuthorizationDistinct(t *testing.T) {
+	s, fixture, id := newCLIFixture(t)
+	if got := waitCLIOperation(t, s, id, startCLITest(t, s, id, "connect", "connect-status-refresh")); got.Status != "completed" {
+		t.Fatalf("connect=%+v", got)
+	}
+	fixture.runtime.mu.Lock()
+	fixture.runtime.running["worker"] = true
+	fixture.runtime.mu.Unlock()
+	binding, err := s.Bind(context.Background(), "worker", BindRequest{ResourceID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := waitCLIBinding(t, s, binding.InstallationID, "worker"); got.Status != "connected" {
+		t.Fatalf("binding=%+v", got)
+	}
+
+	fixture.mu.Lock()
+	fixture.user = true
+	fixture.mu.Unlock()
+	if err := s.editCLI(id, func(r *record) error { r.CheckedAt = time.Time{}; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	s.refreshCLIResourceStatuses(context.Background())
+	item, err := s.Get(context.Background(), "", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var status struct {
+		Identities struct {
+			Bot struct {
+				Available bool `json:"available"`
+			} `json:"bot"`
+			User struct {
+				Available bool `json:"available"`
+			} `json:"user"`
+		} `json:"identities"`
+	}
+	if err := json.Unmarshal(item.AuthStatus, &status); err != nil || !status.Identities.Bot.Available || !status.Identities.User.Available {
+		t.Fatalf("fresh bot/user status=%s, err=%v", item.AuthStatus, err)
+	}
+
+	fixture.mu.Lock()
+	fixture.user = false
+	fixture.mu.Unlock()
+	if err := s.editCLI(id, func(r *record) error { r.CheckedAt = time.Time{}; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	s.refreshCLIResourceStatuses(context.Background())
+	item, err = s.Get(context.Background(), "", id)
+	if err != nil || item.Status != "connected" || !item.Authorized {
+		t.Fatalf("bot authorization should remain available after user expiry: %+v, err=%v", item, err)
+	}
+	if got := waitCLIBinding(t, s, binding.InstallationID, "worker"); got.Status != "connected" || got.AppliedRevision != item.Revision {
+		t.Fatalf("worker did not receive refreshed identity status: %+v", got)
+	}
+	if err := json.Unmarshal(item.AuthStatus, &status); err != nil || !status.Identities.Bot.Available || status.Identities.User.Available {
+		t.Fatalf("refreshed bot/user status=%s, err=%v", item.AuthStatus, err)
+	}
+
+	fixture.mu.Lock()
+	fixture.botExpired = true
+	fixture.mu.Unlock()
+	if err := s.editCLI(id, func(r *record) error { r.CheckedAt = time.Time{}; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	s.refreshCLIResourceStatuses(context.Background())
+	item, err = s.Get(context.Background(), "", id)
+	if err != nil || item.Status != "needs_configuration" || item.Authorized {
+		t.Fatalf("expired resource status=%+v, err=%v", item, err)
+	}
+	if got := waitCLIBinding(t, s, binding.InstallationID, "worker"); got.Status != "needs_configuration" || got.AppliedRevision != item.Revision {
+		t.Fatalf("worker retained expired authorization projection: %+v", got)
+	}
+	fixture.runtime.mu.Lock()
+	defer fixture.runtime.mu.Unlock()
+	if fixture.runtime.configured["worker"] != nil {
+		t.Fatal("worker retained the unavailable lark-cli projection")
+	}
+	if _, _, err := s.CLIProjection("worker", id); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func assertCancelledCLIResource(t *testing.T, s *Service, id, status string) {
 	t.Helper()
 	check := func(item Installation, err error) {
@@ -166,6 +249,9 @@ func TestLoadResourcesRepairsCancelledCLIErrors(t *testing.T) {
 				return saved[id]
 			}
 			before := readSaved()
+			// A service restart invalidates the previous process's Feishu auth
+			// check time so the first status request verifies the current runtime.
+			before.CheckedAt = time.Time{}
 			for restart := 0; restart < 2; restart++ {
 				restored, err := NewService(s.path, s.options)
 				if err != nil {
@@ -185,6 +271,9 @@ func TestLoadResourcesRepairsCancelledCLIErrors(t *testing.T) {
 					t.Fatal(err)
 				}
 				after := readSaved()
+				// Status reads refresh this timestamp; compare persisted connector
+				// state independently of the health-check schedule.
+				after.CheckedAt = before.CheckedAt
 				if tc.repair {
 					if after.LastError != "" || after.LastErrorCode != "" || after.LastErrorHTTPStatus != 0 {
 						t.Fatal("cancelled error repair was not saved")
@@ -196,7 +285,16 @@ func TestLoadResourcesRepairsCancelledCLIErrors(t *testing.T) {
 				want, _ := json.Marshal(before)
 				got, _ := json.Marshal(after)
 				if !bytes.Equal(want, got) {
-					t.Fatal("reload changed saved state beyond the cancelled resource error")
+					var wantFields, gotFields map[string]json.RawMessage
+					_ = json.Unmarshal(want, &wantFields)
+					_ = json.Unmarshal(got, &gotFields)
+					var changed []string
+					for key := range wantFields {
+						if !bytes.Equal(wantFields[key], gotFields[key]) {
+							changed = append(changed, key)
+						}
+					}
+					t.Fatalf("reload changed saved state fields %v", changed)
 				}
 			}
 		})

@@ -77,6 +77,16 @@ func (s *Service) loadResources(stored map[string]record) error {
 			stored[id] = r
 		}
 	}
+	// A service restart may also restart or replace a worker's credential
+	// environment. Do not trust an authorization snapshot from the previous
+	// process until the installed CLI has checked it again.
+	for id, r := range stored {
+		if r.AgentID == "" && r.ScionAgent == "" && r.AppID == "feishu" && r.CLI != nil && r.AuthStatus != nil {
+			r.CheckedAt = time.Time{}
+			stored[id] = r
+			converted = true
+		}
+	}
 	ids := make([]string, 0, len(stored))
 	for id := range stored {
 		ids = append(ids, id)

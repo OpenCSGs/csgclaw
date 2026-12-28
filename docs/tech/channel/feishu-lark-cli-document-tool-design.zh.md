@@ -127,7 +127,7 @@ lark-cli auth status --json
 
 第一条命令产生授权地址和 `device_code`；后端只向前端返回展示所需的地址、会话 ID 和有效期。第二条命令由后端任务等待完成。页面轮询 CSGClaw 的会话接口，不直接轮询飞书。调用参数、输出和日志经过敏感字段过滤。[官方登录实现](https://github.com/larksuite/cli/blob/9067ec079bfa0b1ae2266cd91d1c1ee4a1ce824d/cmd/auth/login.go)
 
-`auth status` 的退出码为零不代表个人授权成功；适配器必须检查 JSON 中的 `identities.user`、`identities.bot` 和账号标识。首次连接完成时增加 `auth status --verify --json` 验证；普通页面刷新读取缓存状态，避免反复请求飞书。[官方状态实现](https://github.com/larksuite/cli/blob/9067ec079bfa0b1ae2266cd91d1c1ee4a1ce824d/cmd/auth/status.go)
+`auth status` 的退出码为零不代表个人授权成功；适配器必须检查 JSON 中的 `identities.user`、`identities.bot` 和账号标识。首次连接完成时增加 `auth status --verify --json` 验证；服务端最多每五分钟复核一次全局飞书 CLI 授权，页面读取状态快照，仅在快照过期时触发复核。机器人和个人身份分别更新，任一身份失效不能被另一身份的授权状态掩盖。[官方状态实现](https://github.com/larksuite/cli/blob/9067ec079bfa0b1ae2266cd91d1c1ee4a1ce824d/cmd/auth/status.go)
 
 ### 5.3 权限与身份
 
@@ -248,7 +248,7 @@ Codex、DSH 的 Stop 在现有 runtime 进程管理代码中完成主进程、�
 
 全局连接器保存一个机器人的配置和对应个人授权。初始化、授权、状态检查及全部 worker 调用通过 `LARKSUITE_CLI_CONFIG_DIR` 使用同一稳定目录，共用官方刷新锁。Agent 目录仅保存配置引用、运行环境和 Skills 副本。[官方刷新锁实现](https://github.com/larksuite/cli/blob/9067ec079bfa0b1ae2266cd91d1c1ee4a1ce824d/internal/auth/token_lock.go)
 
-配置目录路径保持稳定，更新文件采用原子替换。登录、退出、断开和重新配置复用资源级串行管理，修改共享配置前按第 6.3 节停止受影响的 runtime 及相关 CLI 子进程。授权等待期间不持有 Agent 生命周期锁，后端保留管理操作状态；配置完成后按原运行意图恢复 runtime。日常 token 刷新由官方 CLI 的同目录刷新锁协调。
+配置目录路径保持稳定，更新文件采用原子替换。登录、退出、断开和重新配置复用资源级串行管理，修改共享配置前按第 6.3 节停止受影响的 runtime 及相关 CLI 子进程。授权等待期间不持有 Agent 生命周期锁，后端保留管理操作状态；配置完成后按原运行意图恢复 runtime。日常 token 刷新由官方 CLI 的同目录刷新锁协调。服务端定期使用同一配置目录运行 `auth status --verify --json`；身份状态变化时更新全局 revision 并重新应用已启用 worker 的投影，使失效凭证不会继续被报告为可用。
 
 全局配置或个人授权变更后，后端重新读取 CLI 状态，更新 revision，并同步已开启 worker 的环境和 Skills。操作失败或取消时，等待关联进程结束，读取 CLI 当前保存的身份与授权状态，再应用相应的 worker 配置。恢复失败时保留操作错误及启动限制，用户重试断开连接，完成清理后重新连接。
 

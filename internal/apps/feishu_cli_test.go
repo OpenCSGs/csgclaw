@@ -110,25 +110,28 @@ func (r *cliRuntimeStub) PlanSkills(string, string, string, []skill.ManagedSkill
 func (r *cliRuntimeStub) ApplySkills(context.Context, string, skill.SkillPlan) error { return nil }
 
 type cliFixture struct {
-	mu      sync.Mutex
-	user    bool
-	calls   []string
-	runtime *cliRuntimeStub
-	wait    func(context.Context) error
+	mu         sync.Mutex
+	user       bool
+	botExpired bool
+	calls      []string
+	runtime    *cliRuntimeStub
+	wait       func(context.Context) error
 }
 
 func (f *cliFixture) run(ctx context.Context, c connectorcli.Client, _ io.Reader, args ...string) ([]byte, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, strings.Join(args, " "))
 	f.mu.Unlock()
-	f.runtime.mu.Lock()
-	for id, running := range f.runtime.running {
-		if running && f.runtime.configured[id] != nil {
-			f.runtime.mu.Unlock()
-			return nil, errors.New("CLI command ran before workers stopped")
+	if len(args) < 2 || strings.Join(args[:2], " ") != "auth status" {
+		f.runtime.mu.Lock()
+		for id, running := range f.runtime.running {
+			if running && f.runtime.configured[id] != nil {
+				f.runtime.mu.Unlock()
+				return nil, errors.New("CLI command ran before workers stopped")
+			}
 		}
+		f.runtime.mu.Unlock()
 	}
-	f.runtime.mu.Unlock()
 	switch strings.Join(args[:2], " ") {
 	case "config init":
 		return nil, larkcli.AtomicWrite(filepath.Join(c.ConfigDir, "config.json"), []byte(`{"apps":[{"appId":"cli_test"}]}`))
@@ -140,10 +143,11 @@ func (f *cliFixture) run(ctx context.Context, c connectorcli.Client, _ io.Reader
 		}
 		verified := true
 		s := larkcli.Status{AppID: "cli_test"}
-		s.Identities.Bot = larkcli.Identity{Available: true, Verified: &verified}
 		f.mu.Lock()
 		user := f.user
+		botExpired := f.botExpired
 		f.mu.Unlock()
+		s.Identities.Bot = larkcli.Identity{Available: !botExpired, Verified: &verified}
 		if user {
 			s.Identities.User = larkcli.Identity{Available: true, Verified: &verified, OpenID: "ou_test", Scope: "test:scope"}
 		}
