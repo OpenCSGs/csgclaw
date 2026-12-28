@@ -81,21 +81,13 @@ export const reportRenderer: RendererObject = {
       }
       flushDiagram();
       const html = this.parser.parseInline(line);
-      // Split packed plain-text summaries visually, without adding newlines.
-      const items =
-        line.length === 1 && line[0].type === "text" && marker.test(source) ? html.split(/(?=[①-⑳])/u) : [html];
-      blocks.push(items.map((item) => '<div data-report-line class="' + styles.line + '">' + item + "</div>").join(""));
+      blocks.push('<div data-report-line class="' + styles.line + '">' + html + "</div>");
     }
     flushDiagram();
     return '<div class="' + styles.paragraph + '">' + blocks.join("\n") + "</div>" + escapeHTML(raw.slice(text.length));
   },
 };
 
-// Report summaries have a small, known vocabulary of section headings. A
-// generic Han-run-before-colon rule also catches ordinary prose such as
-// "注意：…", so keep the whitelist explicit.
-const section = /^(?:各项结果|工作区现状|待验证项|归档路径)(?:（\p{Script=Han}{1,12}）)?(?=：)/u;
-const marker = /^[①-⑳][ \t]*/;
 const maxUnbreakableIdentifierLength = 16;
 const inline =
   /(?:https?:\/\/|www\.)[^\s，。；]+|(?:[A-Za-z]:[\\/]|\/)(?:[\w.-]+[\\/])+[\w.-]+|(?<![A-Za-z0-9_-])[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)+|→/g;
@@ -105,26 +97,6 @@ function span(className: string, text: string) {
   element.className = className;
   element.textContent = text;
   return element;
-}
-
-function decorateLine(line: Element) {
-  const first = line.firstChild;
-  if (!(first instanceof Text)) return;
-  const prefix = marker.exec(first.data)?.[0];
-  if (prefix) {
-    line.classList.add(styles.item);
-    first.before(span(styles.marker, prefix));
-    first.deleteData(0, prefix.length);
-  } else if (section.test(first.data)) {
-    line.classList.add(styles.section);
-  } else {
-    return;
-  }
-  const label = (prefix ? /^(?!https?:|\d{1,2}:)[^：:\n]{1,48}(?=[：:])/ : section).exec(first.data)?.[0];
-  if (label) {
-    first.before(span(styles.label, label));
-    first.deleteData(0, label.length);
-  }
 }
 
 function decorateText(node: Text) {
@@ -146,7 +118,6 @@ function decorateText(node: Text) {
 }
 
 export function decorateReport(root: DocumentFragment) {
-  root.querySelectorAll("." + styles.line).forEach(decorateLine);
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const nodes: Text[] = [];
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {

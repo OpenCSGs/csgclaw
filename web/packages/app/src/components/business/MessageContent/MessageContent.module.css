@@ -190,40 +190,46 @@
   }
 }
 
-.markdown {
+.markdown,
+.report {
   min-width: 0;
+  font-size: var(--text-sm-size);
+  max-inline-size: 54em;
+}
+
+.markdown {
+  font:
+    var(--font-weight-normal) var(--text-sm-size) / 1.7 system-ui,
+    var(--font-sans);
+  text-autospace: ideograph-alpha ideograph-numeric;
+  text-wrap: pretty;
+  word-break: normal;
   overflow-wrap: anywhere;
 }
 
+.markdown strong {
+  font-weight: var(--font-weight-semibold);
+}
+
 .markdown :is(h1, h2, h3, h4, h5, h6) {
-  margin: var(--space-4) 0 var(--space-2);
-  font: var(--text-md-semibold);
-  color: inherit;
+  margin-block: var(--space-6) var(--space-2);
+  font-size: var(--text-md-size);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.35;
+  text-wrap: balance;
 }
 
 .markdown h1 {
-  font: var(--text-xl-semibold);
+  font-size: var(--text-xl-size);
 }
 
 .markdown h2 {
-  font: var(--text-lg-semibold);
+  font-size: var(--text-lg-size);
 }
 
 .markdown :is(h4, h5, h6) {
-  margin-top: var(--space-3);
-  font: var(--text-md-medium);
-}
-
-.markdown :is(h5, h6) {
-  font: var(--text-sm-semibold);
-}
-
-.markdown h6 {
-  font-weight: var(--font-weight-medium);
-}
-
-.markdown :is(h1, h2, h3, h4, h5, h6) strong {
-  font-weight: inherit;
+  margin-block-start: var(--space-4);
+  font-size: var(--text-sm-size);
 }
 
 .markdown hr {
@@ -232,35 +238,96 @@
   border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent);
 }
 
-.markdown:global(.message-content) :is(p, ul, ol, pre, blockquote, table) {
-  margin: var(--space-2) 0;
+.markdown:global(.message-content) :is(.paragraph, p, ul, ol, pre, blockquote, table, .tableScroll) {
+  margin-block: var(--space-3);
+}
+
+.markdown:global(.message-content)
+  :is(h1, h2, h3, h4, h5, h6)
+  + :is(.paragraph, p, ul, ol, pre, blockquote, table, .tableScroll) {
+  margin-block-start: var(--space-2);
 }
 
 .markdown:global(.message-content) :is(ul, ol) {
-  padding-left: var(--space-6);
+  padding-left: 0;
+  padding-inline-start: 1.6em;
+  list-style-position: outside;
 }
 
-.markdown:global(.message-content) li > :is(ul, ol),
+.markdown:global(.message-content) ol {
+  list-style-type: decimal;
+}
+
+.markdown:global(.message-content) ul {
+  list-style-type: disc;
+}
+
+.markdown:global(.message-content) li > :is(ul, ol) {
+  margin-block: var(--space-1) 0;
+  padding-inline-start: 1.3em;
+}
+
 .markdown:global(.message-content) li + li {
-  margin-top: var(--space-1);
+  margin-block-start: var(--space-1);
 }
 
-.markdown:global(.message-content) blockquote {
-  padding-left: var(--space-3);
-  border-left-width: var(--space-0-5);
-  border-left-color: currentColor;
+.markdown li::marker {
+  color: color-mix(in srgb, currentColor 72%, transparent);
+}
+
+.markdown:global(.message-content) a {
+  color: var(--primary-strong);
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 0.2em;
+}
+
+:root[data-theme="dark"] :global(.message-row.own) .markdown a {
   color: inherit;
 }
 
-.markdown:global(.message-content) :not(pre) > code {
-  padding: var(--space-0-5) var(--space-1);
+.markdown a:hover {
+  text-decoration-color: currentColor;
+}
+
+.markdown:global(.message-content) blockquote {
+  border-left: 0;
+  padding-left: 0;
+  border-inline-start: var(--space-0-5) solid color-mix(in srgb, currentColor 22%, transparent);
+  padding-inline-start: var(--space-3);
+  color: color-mix(in srgb, currentColor 80%, var(--muted));
+}
+
+.markdown code,
+.markdown pre {
+  font-family: var(--font-mono), var(--font-sans);
+  font-variant-ligatures: none;
+  text-autospace: no-autospace;
+}
+
+:root .markdown:global(.message-content) :not(pre) > code {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  color: inherit;
+  padding: 0.1em var(--space-1);
   border-radius: var(--radius-sm);
   box-decoration-break: clone;
+  font-size: 0.9em;
 }
 
 .markdown:global(.message-content) pre {
   box-sizing: border-box;
-  padding: var(--space-3);
+  background: var(--panel-soft);
+  color: var(--text);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+  overflow-x: auto;
+  text-wrap: nowrap;
+}
+
+.markdown pre,
+.markdown pre code {
+  white-space: pre;
+  overflow-wrap: normal;
+  line-height: 1.6;
 }
 
 .markdown img {
@@ -268,35 +335,57 @@
   height: auto;
 }
 
-.markdown:global(.message-content) table {
+.markdown:global(.message-content) table,
+.markdown .tableScroll {
   display: block;
+  max-width: 100%;
   overflow-x: auto;
   overscroll-behavior-x: contain;
-  font: var(--text-sm-normal);
+}
+
+.markdown:global(.message-content) .tableScroll table {
+  display: table;
+  margin: 0;
+  width: 100%;
 }
 
 .markdown:global(.message-content) :is(th, td) {
   min-width: 6em;
   vertical-align: top;
   padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  line-height: 1.5;
 }
 
 .markdown:global(.message-content) th {
   font-weight: var(--font-weight-semibold);
-  background: color-mix(in srgb, currentColor 6%, transparent);
+  background: color-mix(in srgb, currentColor 5%, transparent);
+}
+
+.markdown tr:last-child td {
+  border-bottom: 0;
+}
+
+.markdown [align="right"] {
+  text-align: right;
+}
+
+.markdown [align="center"] {
+  text-align: center;
 }
 
 .markdown:global(.message-content) > :first-child,
 .markdown :is(li, blockquote) > :first-child {
-  margin-top: 0;
+  margin-block-start: 0;
 }
 
 .markdown:global(.message-content) > :last-child,
 .markdown :is(li, blockquote) > :last-child {
-  margin-bottom: 0;
+  margin-block-end: 0;
 }
 
-/* Hosted and roundtable agent replies share typography. Cards keep their own skin. */
+/* Report layout keeps the collapse control aligned with the reading column. */
 :global(.message-row) :global(.message-card):has(.report) {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -315,28 +404,13 @@
   background: linear-gradient(180deg, transparent, var(--chat-transcript-bg, var(--bg)) 94%);
 }
 
-.report,
-.report :global(.long-message-collapse),
-.report .markdown {
+.report :global(.long-message-collapse) {
   min-width: 0;
-  max-width: 100%;
 }
 
 .report {
   container-type: inline-size;
-}
-
-.report .markdown:global(.message-content) {
-  font:
-    400 14px/1.7 system-ui,
-    var(--font-sans);
   font-variant-numeric: tabular-nums;
-  word-break: normal;
-  overflow-wrap: anywhere;
-}
-
-.report .markdown:global(.message-content) :is(.paragraph, p, ol, ul, blockquote, pre, .tableScroll) {
-  margin: 12px 0;
 }
 
 .report .blankLines {
@@ -349,26 +423,8 @@
   white-space: pre-wrap;
 }
 
-.report .item {
-  padding-left: 1.6em;
-  text-indent: -1.6em;
-  margin-top: 9px;
-}
-
-.report .marker {
-  display: inline-block;
-  width: 1.6em;
-  text-indent: 0;
-  white-space: pre;
-}
-
-.report .section {
-  margin-top: 14px;
-}
-
-.report .label,
-.report strong {
-  font-weight: 600;
+.report .line + .line {
+  margin-block-start: var(--space-2);
 }
 
 .report .identifier {
@@ -386,113 +442,8 @@
   margin-inline: 2px;
 }
 
-.report .path,
-.report .markdown code,
-.report .markdown pre {
+.report .path {
   font-family: var(--font-mono), var(--font-sans);
   font-variant-ligatures: none;
-}
-
-.report .path {
   overflow-wrap: anywhere;
-}
-
-.report .markdown :is(h1, h2, h3, h4) {
-  font-weight: 600;
-  line-height: 1.4;
-  margin: 18px 0 8px;
-}
-
-.report .markdown h1 {
-  font-size: 21px;
-}
-
-.report .markdown h2 {
-  font-size: 18px;
-}
-
-.report .markdown h3 {
-  font-size: 16px;
-}
-
-.report .markdown h4 {
-  font-size: 15px;
-}
-
-.report .markdown:global(.message-content) :is(ul, ol) {
-  padding-left: 1.65em;
-  list-style-position: outside;
-}
-
-.report .markdown:global(.message-content) li + li {
-  margin-top: 6px;
-}
-
-.report .markdown:global(.message-content) blockquote {
-  border-left: 3px solid var(--line);
-  padding-left: 12px;
-  color: color-mix(in srgb, var(--text) 80%, var(--muted));
-}
-
-:root .report .markdown:global(.message-content) :not(pre) > code {
-  border: 1px solid var(--line);
-  background: var(--panel-soft);
-  color: inherit;
-  padding: 1px 4px;
-  border-radius: 5px;
-}
-
-.report .markdown:global(.message-content) pre {
-  background: var(--panel-soft);
-  color: var(--text);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  padding: 12px 14px;
-  overflow-x: auto;
-}
-
-.report .markdown pre,
-.report .markdown pre code {
-  white-space: pre;
-  overflow-wrap: normal;
-  line-height: 1.5;
-}
-
-.report .tableScroll {
-  overflow-x: auto;
-  max-width: 100%;
-  overscroll-behavior-x: contain;
-}
-
-.report .markdown .tableScroll table {
-  display: table;
-  margin: 0;
-  width: 100%;
-  font: inherit;
-}
-
-.report .tableScroll table :is(th, td) {
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  background: transparent;
-  padding: 9px 12px;
-  min-width: 7em;
-}
-
-.report .tableScroll [align="right"] {
-  text-align: right;
-}
-
-.report .tableScroll [align="center"] {
-  text-align: center;
-}
-
-.report
-  .markdown:global(.message-content)
-  :is(.line, .paragraph, ul, ol, pre, blockquote, .tableScroll, h1, h2, h3, h4):first-child {
-  margin-top: 0;
-}
-
-.report .markdown:global(.message-content) :is(.line, .paragraph, ul, ol, pre, blockquote, .tableScroll):last-child {
-  margin-bottom: 0;
 }

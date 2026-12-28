@@ -403,6 +403,24 @@ describe("MessageSelectionMenu", () => {
     });
   });
 
+  it("uses the same selected text for keyboard and menu copy after a link with a repeated task ID", async () => {
+    const report = "前 [查看](https://example.com/task-5) task-5 已完成。";
+    const { container } = render(<Harness report={report} />);
+    const line = container.querySelector("[data-report-line]")!;
+    const range = document.createRange();
+    range.setStart(line.querySelector("span")!.firstChild!, 0);
+    range.setEnd(line.lastChild!, 4);
+    window.getSelection()!.addRange(range);
+    fireEvent.pointerUp(document);
+    const setData = vi.fn();
+    fireEvent.copy(document.body, { clipboardData: { setData } });
+    expect(setData).toHaveBeenCalledWith("text/plain", "task-5 已完成");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^copy$/i }));
+    });
+    expect(writeTextToClipboard).toHaveBeenCalledWith("task-5 已完成");
+  });
+
   it("leaves native copy alone outside the hosted answer", () => {
     render(<Harness report="① A-Developer：task-5" />);
     selectText(screen.getByText("gamma"));

@@ -77,21 +77,18 @@ describe("hosted agent reports", () => {
     expect(body.querySelectorAll("." + styles.arrow)).toHaveLength(2);
   });
 
-  it("separates B32 roles, section labels and paths while preserving single line breaks and spaces", () => {
+  it("preserves each explicit line, its spacing and the original text of the selection", () => {
     const body = report(summary);
     expect(body.textContent).toBe(summary);
     expect(body.querySelector("p")).toBeNull();
-    const items = body.querySelectorAll("div." + styles.item);
-    expect(Array.from(items, (item) => item.textContent)).toEqual(summary.split("\n").slice(1, 5));
-    expect(items[0].querySelector("." + styles.label)?.textContent).toBe("B-Planner (task-16)");
-    expect(Array.from(body.querySelectorAll("." + styles.section + " ." + styles.label), (n) => n.textContent)).toEqual(
-      ["各项结果", "工作区现状", "待验证项（本次未完成）"],
-    );
+    const lines = body.querySelectorAll("[data-report-line]");
+    expect(Array.from(lines, (line) => line.textContent)).toEqual(summary.split("\n"));
+    expect(body.querySelector("strong, h1, h2, h3, ol, ul")).toBeNull();
     expect(body.querySelector("." + styles.path)?.textContent).toBe(path);
     expect(body.querySelector("." + styles.path + " span")).toBeNull();
     const range = document.createRange();
-    range.setStart(items[0], 0);
-    range.setEnd(items[3], items[3].childNodes.length);
+    range.setStart(lines[1], 0);
+    range.setEnd(lines[4], lines[4].childNodes.length);
     const selected = summary.split("\n").slice(1, 5).join("\n");
     expect(range.toString()).toBe(selected);
     expect(sourceSelection(range)).toBe(selected);
@@ -118,7 +115,7 @@ describe("hosted agent reports", () => {
   ])("does not treat ordinary Chinese prose as a section heading (%s)", (text) => {
     const body = report(text);
     expect(body.textContent).toBe(text);
-    expect(body.querySelector("." + styles.section + ", ." + styles.label)).toBeNull();
+    expect(body.querySelector("strong, h1, h2, h3")).toBeNull();
   });
 
   it("keeps only short identifiers unbreakable", () => {
@@ -163,14 +160,66 @@ describe("hosted agent reports", () => {
     expect(sourceSelection(range)).toBe(text);
   });
 
-  it("separates packed roles visually without inventing newlines", () => {
-    const text = "① A-Developer：完成 ② B-Planner：等待③ C-Reviewer：未执行④ D-Tester：未执行";
+  it.each([
+    "① A-Developer：完成 ② B-Planner：等待③ C-Reviewer：未执行④ D-Tester：未执行",
+    "① B-Planner：完成验收，已检查第①项、②项。",
+    "① 方案：对照①和②，保留原文。",
+    "① B-Planner：检查 ② 项，见第③条。",
+    "① First: done ② Second: pending",
+    "① 開始：完了 ② 終了：未確認",
+  ])("preserves a single line of prose with circled numbers (%s)", (text) => {
     const body = report(text);
-    expect(body.querySelectorAll("div." + styles.item)).toHaveLength(4);
+    expect(body.querySelectorAll("[data-report-line]")).toHaveLength(1);
+    expect(body.querySelector("ol, ul, strong")).toBeNull();
     expect(body.textContent).toBe(text);
     const range = document.createRange();
     range.selectNodeContents(body);
     expect(sourceSelection(range)).toBe(text);
+  });
+
+  it("uses Markdown structure for headings, numbered lists and emphasis in any language", () => {
+    const body = report("## Résultats\n\n3. **確認**：第①項\n4. **Review**: see ②\n\n- 下一步");
+    expect(body.querySelector("h2")?.textContent).toBe("Résultats");
+    expect(body.querySelector("ol")?.start).toBe(3);
+    expect(Array.from(body.querySelectorAll("ol li"), (item) => item.textContent)).toEqual([
+      "確認：第①項",
+      "Review: see ②",
+    ]);
+    expect(body.querySelectorAll("ol strong")).toHaveLength(2);
+    expect(body.querySelector("ul li")?.textContent).toBe("下一步");
+  });
+
+  it.each([
+    ["前 [查看](https://example.com/task-5) task-5 已完成。", "task-5 已完成", "task-5 已完成"],
+    [
+      "前 [查看](https://example.com/task-5) task-5 已完成。",
+      "查看 task-5",
+      "[查看](https://example.com/task-5) task-5",
+    ],
+    ["前 **重点** 和后文。", "重点 和后文", "**重点** 和后文"],
+    ["前 **重点** 和后文。", "点 和后文", "点 和后文"],
+    ["前 **重点** 和后文。", "前 重", "前 重"],
+    ["前 **重点** 和后文。", "前 重点", "前 **重点**"],
+    ["前 [查看](https://example.com/task-5) task-5 已完成。", "看 task-5", "看 task-5"],
+    ["前 &amp; 后文", "& 后文", "& 后文"],
+    ["前 [任务](https://example.com/task-5) task-5 task-5。", "task-5 task-5", "task-5 task-5"],
+  ])("copies only the selected text or complete Markdown in %s", (text, selected, expected) => {
+    const body = report(text);
+    const start = body.textContent!.indexOf(selected);
+    const range = document.createRange();
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    let offset = 0;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const end = offset + node.textContent!.length;
+      if (offset <= start && start < end) range.setStart(node, start - offset);
+      if (end >= start + selected.length) {
+        range.setEnd(node, start + selected.length - offset);
+        break;
+      }
+      offset = end;
+    }
+    expect(range.toString()).toBe(selected);
+    expect(sourceSelection(range)).toBe(expected);
   });
 
   it("copies the original Markdown between partial selection boundaries", () => {
@@ -195,8 +244,7 @@ describe("hosted agent reports", () => {
     const text = "⑳ 10:58 已更新\n" + "A".repeat(40) + "-B-Planner";
     const body = report(text);
     expect(body.textContent).toBe(text);
-    expect(body.querySelectorAll("." + styles.item)).toHaveLength(1);
-    expect(body.querySelector("." + styles.label + ", ." + styles.identifier)).toBeNull();
+    expect(body.querySelector("strong, ." + styles.identifier)).toBeNull();
   });
 
   it("uses the same markup during streaming, after completion and on reopen", () => {

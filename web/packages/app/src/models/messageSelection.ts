@@ -7,6 +7,7 @@
  *   without using fixed positioning, so the menu scrolls with the text.
  */
 
+import { Marked, type Token } from "marked";
 import { mentionMarkupPattern } from "@/components/business/MessageContent/mentions";
 
 export const messageContentSelector = ".message-content";
@@ -19,8 +20,6 @@ export const messageRowSelector = "[data-message-id]";
 
 /** Upper bound for a single quote so one selection cannot flood the draft. */
 export const messageQuoteLimit = 2000;
-
-const scionReferencePattern = /<scion_ref>([^<]*)<\/scion_ref>/g;
 
 const paragraphTags = new Set([
   "ADDRESS",
@@ -87,58 +86,70 @@ export function sourceSelection(range: Range): string | undefined {
   // Marked emits separator newlines around block elements.
   if (/^\n*$/.test(prefix) && /^\n*$/.test(suffix) && !source.startsWith("\n") && !source.endsWith("\n")) return source;
 
-  // Markdown may omit list markers, table separators or emphasis between
-  // the endpoints. Locate the visible text runs in reading order.
-  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-  const mentions = Array.from(source.matchAll(mentionMarkupPattern));
-  const scionReferences = Array.from(source.matchAll(scionReferencePattern), (match) => {
-    let label = "";
-    try {
-      const reference = JSON.parse(match[1]) as { label?: unknown } | null;
-      label = String(reference?.label ?? "");
-    } catch {
-      // An unrenderable reference stays in the source; it has no anchor to map.
+  // The range gives offsets in the rendered text, including repeated words.
+  // Only use raw Markdown when tokens align from the start through the selection.
+  return selectedMarkdown(source, body.textContent ?? "", prefix.length, selected.length) ?? selected;
+}
+
+// Parse only on partial copy. Recognize the two message-specific inline forms
+// as single tokens, so their attributes and URLs never become visible text.
+const leadingMention = new RegExp("^" + mentionMarkupPattern.source);
+const selectionParser = new Marked(
+  { breaks: true, gfm: true },
+  {
+    extensions: [
+      {
+        name: "messageReference",
+        level: "inline",
+        tokenizer(input) {
+          const mention = leadingMention.exec(input);
+          if (mention) return { type: "mention", raw: mention[0], text: "@" + mention[2] };
+          const reference = /^<scion_ref>([^<]*)<\/scion_ref>/.exec(input);
+          if (!reference) return;
+          try {
+            const payload = JSON.parse(reference[1]) as { label?: unknown } | null;
+            if (typeof payload?.label === "string") {
+              return { type: "scionReference", raw: reference[0], text: "#" + payload.label };
+            }
+          } catch {
+            // Malformed references cannot be mapped reliably.
+          }
+        },
+      },
+    ],
+  },
+);
+
+function selectedMarkdown(source: string, visible: string, start: number, length: number) {
+  const end = start + length;
+  let offset = 0;
+  let result = "";
+  for (const block of selectionParser.lexer(source)) {
+    // Lists, tables and code blocks have generated separators. Let the caller
+    // copy the selection directly when the source cannot be aligned.
+    if (block.type !== "paragraph" && block.type !== "space") return;
+    const tokens: Token[] | undefined = block.type === "space" ? [block] : "tokens" in block ? block.tokens : undefined;
+    if (!tokens) return;
+    for (const token of tokens) {
+      const plain = token.type === "text" || token.type === "space";
+      const text = plain || token.type === "br" ? token.raw : "text" in token ? token.text : undefined;
+      if (typeof text !== "string" || !visible.startsWith(text, offset)) return;
+      const next = offset + text.length;
+      if (start < next && end > offset) {
+        if (plain) {
+          result += text.slice(Math.max(0, start - offset), end - offset);
+        } else if (token.type === "scionReference" || (start <= offset && end >= next)) {
+          result += token.raw;
+        } else {
+          // A partial link or emphasis would expose a hidden URL or an orphan delimiter.
+          return;
+        }
+      }
+      offset = next;
+      if (offset >= end) return result;
     }
-    const index = match.index ?? 0;
-    return { index, end: index + match[0].length, label };
-  });
-  let cursor = 0;
-  let start: number | undefined;
-  let end: number | undefined;
-  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
-    const value = text.textContent ?? "";
-    if (!value.trim() && text.parentElement?.closest("pre") == null) continue;
-    const scionAnchor = text.parentElement?.closest<HTMLElement>(".message-scion-reference");
-    const scion = scionAnchor && scionReferences.find((ref) => ref.index >= cursor && `#${ref.label}` === value);
-    if (scion && scionAnchor) {
-      // A reference is one atomic visible label. Even a selection that starts or
-      // ends inside the link must copy the complete original tag.
-      cursor = scion.end;
-      if (!range.intersectsNode(scionAnchor)) continue;
-      start ??= scion.index;
-      end = scion.end;
-      continue;
-    }
-    const userID = text.parentElement?.closest<HTMLElement>(".message-mention")?.dataset.userId;
-    const mention = userID && mentions.find((m) => m.index >= cursor && m[1] === userID && "@" + m[2] === value);
-    const offset = source.indexOf(value, cursor);
-    // A displayed @name can be a literal or a rendered <at> tag.
-    if (mention && (offset < 0 || mention.index < offset)) {
-      const from = mention.index;
-      cursor = from + mention[0].length;
-      if (!range.intersectsNode(text)) continue;
-      const name = from + mention[0].indexOf(">") + 1;
-      start ??= text === range.startContainer && range.startOffset > 0 ? name + range.startOffset - 1 : from;
-      end = text === range.endContainer && range.endOffset < value.length ? name + range.endOffset - 1 : cursor;
-      continue;
-    }
-    if (offset < 0) continue;
-    cursor = offset + value.length;
-    if (!range.intersectsNode(text)) continue;
-    start ??= offset + (text === range.startContainer ? range.startOffset : 0);
-    end = offset + (text === range.endContainer ? range.endOffset : value.length);
   }
-  return start !== undefined && end !== undefined ? source.slice(start, end) : selected;
+  return undefined;
 }
 
 /**

@@ -686,12 +686,6 @@
   background: var(--panel-strong);
 }
 
-.message-row .message-bubble .message-content p {
-  font-size: var(--text-md-size);
-  font-weight: var(--font-weight-light);
-  line-height: var(--text-md-line-height);
-}
-
 .message-row.own .message-bubble .message-content .message-mention,
 .message-row.own .message-bubble .message-content .message-slash-token,
 .message-row.own .message-bubble .message-content p > .message-mention,
