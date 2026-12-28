@@ -1913,6 +1913,20 @@ delta. The stream is established and `message_start` is flushed before the agent
 finishes. Stream failures emit `error`, `message_delta` with `stop_reason: error`,
 and `message_stop`.
 
+If the turn ends in a model rate limit, the established stream keeps HTTP 200.
+The `error` event retains its existing fields and adds `error.status` (429),
+`error.code` and, when known, `error.reset_seconds` (positive whole seconds).
+
+```text
+event: error
+data: {"type":"error","error":{"type":"server_error","message":"The model request queue is currently full. Please try again later or choose another model.","request_id":"resp_example","status":429,"code":"queue_full","reset_seconds":67}}
+```
+
+Codes include `capacity_exceeded`, `queue_full`, `user_g_rate_limit_exceeded`,
+`user_rate_limit_exceeded`, `token_plan_quota_exceeded` and
+`upstream_rate_limit_exceeded`. Treat `rate_limit_exceeded` as a general limit
+with no attribution. Clients must also handle older streams without these fields.
+
 Only one turn may run for a session at a time.
 Different session IDs may run concurrently.
 Different agents can use the same external `session_id` independently.

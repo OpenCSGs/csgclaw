@@ -1844,6 +1844,20 @@ runtime 会降级为一个文本 delta。Agent 完成前，连接已建立并先
 `message_start`。流式失败依次返回 `error`、带 `stop_reason: error` 的
 `message_delta` 和 `message_stop`。
 
+若本轮因模型限流失败，已建立的流保持 HTTP 200。`error` 事件保留原有字段，
+新增 `error.status`（429）和 `error.code`。有明确等待时间时，返回正整数
+`error.reset_seconds`，单位为秒。
+
+```text
+event: error
+data: {"type":"error","error":{"type":"server_error","message":"The model request queue is currently full. Please try again later or choose another model.","request_id":"resp_example","status":429,"code":"queue_full","reset_seconds":67}}
+```
+
+错误码包括 `capacity_exceeded`、`queue_full`、`user_g_rate_limit_exceeded`、
+`user_rate_limit_exceeded`、`token_plan_quota_exceeded` 和
+`upstream_rate_limit_exceeded`。`rate_limit_exceeded` 表示通用限流，不能据此判断来源。
+客户端还需兼容缺少这些字段的旧版事件。
+
 同一个 session 同时只允许一个 turn。
 不同 session ID 可以并发执行。
 不同 Agent 可以各自使用同一个外部 `session_id`。
