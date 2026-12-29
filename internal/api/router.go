@@ -206,6 +206,7 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 			r.Get("/catalog", h.handleConnectorCatalog)
 			r.Get("/catalog/{app_id}", h.handleConnectorCatalog)
 			r.Get("/scion/agents", h.handleScionAgents)
+			r.Get("/scion/namespaces", h.handleScionNamespaces)
 			r.Put("/scion/agents/{agent_id}/favorite", h.handleScionFavorite)
 			r.Get("/scion/repositories", h.handleScionRepositories)
 			r.Get("/scion/references", h.handleScionReferenceSearch)

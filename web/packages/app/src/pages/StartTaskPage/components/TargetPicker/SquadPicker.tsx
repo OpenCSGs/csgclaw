@@ -1,8 +1,9 @@
 import { ScionRepositoryPicker } from "@/components/business/TaskConfigurationToolbar/ScionRepositoryPicker";
 import { useScionAgents } from "@/hooks/useScionAgents";
-import { scionAgentStatus, scionAgentName, matchesScionAgent } from "@/models/scion";
+import { scionAgentAvatar, scionAgentName, matchesScionAgent } from "@/models/scion";
 import { useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, Check } from "lucide-react";
+import { CloudBadge } from "@/components/business/CloudBadge";
 import { AgentAvatarContent } from "@/components/business/AgentAvatar";
 import { Button, Checkbox, Field, IconButton, InlineError, TextInput, Tooltip } from "@/components/ui";
 import { isManagerAgent } from "@/models/agents";
@@ -51,7 +52,7 @@ export function SquadPicker({
   const [selectedRepo, setSelectedRepo] = useState(repository || "");
   const [chooseRepo, setChooseRepo] = useState(false);
   const remote = useScionAgents(selectedRepo, Boolean(selectedRepo));
-  const candidatesRemote = (remote.data?.agents ?? []).filter((a) => matchesScionAgent(a, query));
+  const candidatesRemote = (selectedRepo ? (remote.data?.agents ?? []) : []).filter((a) => matchesScionAgent(a, query));
   const remoteIDs = draft.filter((id) => id.startsWith("scion_remote:"));
   const members = [...selected.map((item) => item.id), ...remoteIDs];
   const canSave = Boolean(members.length && name.trim() && !saving && !teamActionBusy);
@@ -122,52 +123,38 @@ export function SquadPicker({
             </span>
             <span className={styles.rowBadge}>{t(selectedRepo ? "scionLeader" : "iaSquadHost")}</span>
           </li>
-          {candidates.map(({ id, name, avatar }) => (
-            <li key={id}>
-              <label className={classNames(styles.row, styles.squadRow)} title={name}>
-                <Checkbox
-                  checked={draft.includes(id)}
-                  disabled={saving}
-                  aria-label={name}
-                  onCheckedChange={(checked) => {
-                    setError(undefined);
-                    setDraft((current) => (checked ? [...current, id] : current.filter((value) => value !== id)));
-                  }}
-                />
-                <span className={classNames("iaAvatarFrame", styles.rowIcon)} aria-hidden="true">
-                  <AgentAvatarContent avatar={avatar} fallback={name.slice(0, 1)} />
-                </span>
-                <span className={styles.rowName}>{name}</span>
-              </label>
-            </li>
-          ))}
-          {selectedRepo && candidatesRemote.length > 0 && <li className={styles.remoteHeading}>{t("scionRemote")}</li>}
-          {selectedRepo &&
-            candidatesRemote.map((agent) => {
-              const id = "scion_remote:" + agent.agent_id;
-              return (
-                <li key={id}>
-                  <label className={classNames(styles.row, styles.squadRow)} title={agent.canonical_name}>
-                    <Checkbox
-                      checked={draft.includes(id)}
-                      disabled={saving}
-                      aria-label={
-                        agent.local_id && candidates.some((item) => item.id === agent.local_id)
-                          ? scionAgentName(agent) + " · Scion"
-                          : scionAgentName(agent)
-                      }
-                      onCheckedChange={(checked) =>
-                        setDraft((current) => (checked ? [...current, id] : current.filter((item) => item !== id)))
-                      }
-                    />
-                    <span className={styles.rowName}>
-                      {scionAgentName(agent)} · {agent.created_by} · Scion
-                    </span>
-                    <span className={styles.rowBadge}>{t(scionAgentStatus(agent))}</span>
-                  </label>
-                </li>
-              );
-            })}
+          {[
+            ...candidates,
+            ...candidatesRemote.map((agent) => ({
+              id: "scion_remote:" + agent.agent_id,
+              name: scionAgentName(agent),
+              avatar: scionAgentAvatar(agent.agent_id, agent.avatar),
+              scion: agent,
+            })),
+          ].map((item) => {
+            const { id, name, avatar } = item;
+            const remote = "scion" in item ? item.scion : undefined;
+            return (
+              <li key={id}>
+                <label className={classNames(styles.row, styles.squadRow)} title={remote?.canonical_name ?? name}>
+                  <Checkbox
+                    checked={draft.includes(id)}
+                    disabled={saving}
+                    aria-label={remote && candidates.some((item) => item.name === name) ? name + " · Scion" : name}
+                    onCheckedChange={(checked) => {
+                      setError(undefined);
+                      setDraft((current) => (checked ? [...current, id] : current.filter((value) => value !== id)));
+                    }}
+                  />
+                  <span className={classNames("iaAvatarFrame", styles.rowIcon)} aria-hidden="true">
+                    <AgentAvatarContent avatar={avatar} fallback={name.slice(0, 1)} />
+                  </span>
+                  <span className={styles.rowName}>{name}</span>
+                  {remote && <CloudBadge label={t("agentPlazaCloud")} />}
+                </label>
+              </li>
+            );
+          })}
         </ul>
         {!selectedRepo ? (
           <p className={styles.empty}>{t("scionChooseFirst")}</p>
@@ -175,7 +162,7 @@ export function SquadPicker({
           <InlineError>{t("scionRegistryFailed")}</InlineError>
         ) : remote.isPending ? (
           <p role="status">{t("loading")}</p>
-        ) : !candidatesRemote.length ? (
+        ) : !candidatesRemote.length && !candidates.length ? (
           <p className={styles.empty}>{t("scionRegistryEmpty")}</p>
         ) : null}
         {!candidates.length && !candidatesRemote.length ? (

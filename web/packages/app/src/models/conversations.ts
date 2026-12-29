@@ -48,6 +48,7 @@ export type IMParticipantLike = {
 };
 
 export type IMUser = {
+  scion?: { agentID: string; creator: string; owned: boolean; status?: string; busy?: boolean };
   display_name?: string;
   agent_id?: string | null;
   agent_state?: "archived" | "deleted" | "";

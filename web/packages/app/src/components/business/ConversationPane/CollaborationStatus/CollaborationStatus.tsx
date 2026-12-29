@@ -1,6 +1,7 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { CircleAlert, Square } from "lucide-react";
 import { Button, IconButton, Tooltip } from "@/components/ui";
+import { CloudBadge } from "@/components/business/CloudBadge";
 import { AgentAvatarContent } from "@/components/business/AgentAvatar";
 import { imEventsConnected, subscribeIMConnection } from "@/shared/realtime/imEvents";
 import { avatarFallbackText } from "@/shared/avatar";
@@ -15,7 +16,7 @@ import {
 } from "@/models/conversations";
 import { collaborationWork, collaborationWorkSummary, type CollaborationWork } from "@/models/collaborationWork";
 import { scionRoomWork } from "@/models/cloudTasks";
-import { scionChatUserID } from "@/models/scion";
+import { scionAgentAvatar, scionChatUserID, scionChatAgentID } from "@/models/scion";
 import { progressActive } from "@/models/turnProgress";
 import { resolveMessageAgent } from "../MessageTimeline";
 import { ContextUsageRing } from "../ContextUsageRing";
@@ -55,7 +56,7 @@ export function CollaborationStatus({
         active.push({
           id: member.id,
           senderID: scionChatUserID(member.agent_id),
-          remote: { name: member.name + " · Scion", label },
+          remote: { name: member.name, label },
         });
       }
     }
@@ -148,7 +149,9 @@ function Member({
   const agent = user ? resolveMessageAgent(agents, user, work.senderID) : undefined;
   const name =
     work.remote?.name ?? (user ? userDisplayName(work.senderID, usersById) : participant?.name || work.senderID);
-  const avatar = work.remote ? undefined : user?.avatar || agent?.avatar;
+  const avatar = work.remote
+    ? user?.avatar || scionAgentAvatar(scionChatAgentID(work.senderID))
+    : user?.avatar || agent?.avatar;
   const fallback = agent
     ? resolveAgentAvatarFallback(agent, usersById)
     : avatarFallbackText(avatar, name, work.senderID);
@@ -172,6 +175,7 @@ function Member({
       <span className={styles.copy}>
         <span className={styles.identity}>
           <strong title={name}>{name}</strong>
+          {work.remote && <CloudBadge label={t("agentPlazaCloud")} />}
           <span className={styles.action}>
             {problem ? <CircleAlert size={12} aria-hidden="true" /> : null}
             <span title={label}>{label}</span>

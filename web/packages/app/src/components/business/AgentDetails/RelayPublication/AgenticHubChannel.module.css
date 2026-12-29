@@ -168,3 +168,83 @@
 .dialog .footer {
   flex-wrap: wrap;
 }
+
+.scionPanel {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.scionField {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.scionField > [data-csg-field] {
+  margin: 0;
+}
+
+.scionField + .scionField {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.scionLabel,
+.scionHint,
+.namespace > span {
+  margin: 0;
+  color: var(--muted);
+  font: var(--text-xs-normal);
+}
+
+.scionLabel {
+  font: var(--text-xs-medium);
+}
+
+.scionValue {
+  color: var(--text);
+  font: var(--text-sm-medium);
+}
+
+.namespace {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  max-width: 100%;
+}
+
+.namespace > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scionSegmented {
+  width: 100%;
+}
+
+.scionSegmented > [data-csg-control="segmented-control"] {
+  flex: 1;
+  min-width: 0;
+}
+
+.scionRepos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.scionRepos > button {
+  max-width: 100%;
+}
+
+.scionRepos > button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

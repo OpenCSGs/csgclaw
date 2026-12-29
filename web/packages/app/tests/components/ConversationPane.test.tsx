@@ -533,7 +533,9 @@ describe("ConversationPane", () => {
       onStopWorkingTurn: vi.fn(),
     });
     const dock = screen.getByRole("region", { name: t("collaborationActivity") });
-    expect(dock).toHaveTextContent("Developer · Scion");
+    expect(dock).toHaveTextContent("Developer");
+    expect(dock).toHaveTextContent(t("agentPlazaCloud"));
+    expect(dock.querySelector("img")?.getAttribute("src")).toMatch(/^avatar\//);
     expect(dock).toHaveTextContent(t("scionRemoteReplying"));
     expect(dock.querySelector("[data-work-lease-id]")).toBeNull();
     expect(within(dock).queryByRole("button")).toBeNull();

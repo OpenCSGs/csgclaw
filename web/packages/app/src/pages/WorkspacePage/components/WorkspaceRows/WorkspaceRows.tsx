@@ -366,7 +366,10 @@ export function WorkspaceConversationRow({
         {isDirect && displayUser ? (
           <AgentAvatarContent avatar={directAvatar} fallback={directAvatarFallback} />
         ) : (
-          <RoomAvatar members={roomAvatarMembers} count={conversation.members.length} />
+          <RoomAvatar
+            members={roomAvatarMembers}
+            count={conversation.members.length + (conversation.scion_remote_members?.length ?? 0)}
+          />
         )}
       </span>
       <span className={styles.main}>

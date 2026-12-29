@@ -499,10 +499,11 @@ type UpdateRoomRequest struct {
 }
 
 type AddRoomMembersRequest struct {
-	RoomID    string   `json:"room_id,omitempty"`
-	InviterID string   `json:"inviter_id"`
-	UserIDs   []string `json:"user_ids"`
-	Locale    string   `json:"locale"`
+	ScionRemoteMembers []ScionRemoteMember `json:"scion_remote_members,omitempty"`
+	RoomID             string              `json:"room_id,omitempty"`
+	InviterID          string              `json:"inviter_id"`
+	UserIDs            []string            `json:"user_ids"`
+	Locale             string              `json:"locale"`
 }
 
 type VersionResponse struct {

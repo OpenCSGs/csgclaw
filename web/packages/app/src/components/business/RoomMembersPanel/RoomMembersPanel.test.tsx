@@ -25,6 +25,30 @@ function props(overrides: Partial<RoomMembersPanelProps> = {}): RoomMembersPanel
 }
 
 describe("RoomMembersPanel", () => {
+  it("uses a single searchable list for local and Scion agents and preserves the cloud label after joining", async () => {
+    const user = userEvent.setup();
+    const cloud = {
+      id: "user-scion-dev",
+      name: "Dev",
+      avatar: "avatar/3D-2.png",
+      role: "cloud",
+      scion: { agentID: "dev", creator: "alice", owned: true },
+    };
+    const candidates = [...Array.from({ length: 6 }, (_, i) => ({ id: "local" + i, name: "Local" + i })), cloud];
+    const t = createTranslator("zh");
+    const { rerender } = render(<RoomMembersPanel {...props({ candidates, t })} />);
+    await user.type(screen.getByRole("searchbox"), "alice scion");
+    expect(screen.getByText("1/7")).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: "Dev · 云端" })).toBeVisible();
+    expect(screen.getByText("我发布的 · CSGScion")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "清空搜索" }));
+    expect(screen.getByText("7/7")).toBeVisible();
+    rerender(<RoomMembersPanel {...props({ members: [cloud], candidates: candidates.slice(0, 6), t })} />);
+    expect(screen.getByText("云端")).toBeVisible();
+    expect(screen.getByText("我发布的 · CSGScion")).toBeVisible();
+    expect(screen.queryByRole("checkbox", { name: "Dev · 云端" })).toBeNull();
+  });
+
   it("displays member and invitee display names while removing by the original user ID", async () => {
     const user = userEvent.setup();
     const onRemoveMember = vi.fn();

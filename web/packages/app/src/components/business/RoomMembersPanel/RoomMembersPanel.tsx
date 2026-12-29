@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
-import { BellRing, Crown, Ellipsis, ScrollText, Trash2, X } from "lucide-react";
+import { BellRing, Crown, Ellipsis, ScrollText, Search, Trash2, X } from "lucide-react";
+import { CloudBadge } from "@/components/business/CloudBadge";
 import { AgentAvatarContent } from "@/components/business/AgentAvatar";
 import {
   Button,
@@ -22,8 +23,8 @@ import {
   InlineError,
   SegmentedControl,
   Switch,
+  TextInput,
 } from "@/components/ui";
-import { ScionRemoteMembers } from "./ScionRemoteMembers";
 import { isActiveScionAgent } from "@/models/scion";
 import { isNotificationBotAgent } from "@/models/agents";
 import type { AgentLike } from "@/models/agents";
@@ -36,7 +37,7 @@ import styles from "./RoomMembersPanel.module.css";
 import { RoomCollaborationGuide } from "./RoomCollaborationGuide";
 
 export type RoomMembersPanelProps = {
-  scionRoom?: import("@/models/conversations").IMConversation;
+  scionError?: string;
   agents?: AgentLike[];
   candidates: IMUser[];
   currentUserID: string;
@@ -71,7 +72,7 @@ export function RoomMembersPanel({
   inviteUserIDs,
   inviteBusy = false,
   members,
-  scionRoom,
+  scionError,
   memberActionBusyID = "",
   memberActionError = "",
   onRemoveMember,
@@ -105,7 +106,31 @@ export function RoomMembersPanel({
   const regularCandidates = candidates.filter((user) => !isExternal(user));
   const externalMembers = members.filter(isExternal);
   const externalCandidates = candidates.filter(isExternal);
-  const candidateIDs = regularCandidates.map((user) => user.id);
+  const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  const showSearch = regularCandidates.length > 6;
+  const terms = showSearch && query.trim() ? query.trim().toLocaleLowerCase().split(/\s+/) : [];
+  const visibleCandidates = regularCandidates.filter((user) => {
+    const fields = [
+      memberDisplayName(user),
+      user.name,
+      user.id,
+      user.agent_id,
+      user.role,
+      user.scion?.creator,
+      user.scion && t("agentPlazaCloud"),
+      user.scion && "CSGScion",
+      memberSource(user, t),
+    ];
+    const searchable = fields.join(" ").toLocaleLowerCase();
+    return terms.every((term) => searchable.includes(term));
+  });
+  const candidateIDs = visibleCandidates.map((user) => user.id);
+  const selectAllLabel = t(terms.length ? "memberSearchSelectAll" : "allMembers");
+  function clearSearch() {
+    setQuery("");
+    searchRef.current?.focus({ preventScroll: true });
+  }
   const allSelected = candidateIDs.length > 0 && candidateIDs.every((id) => inviteUserIDs.includes(id));
   const selectedCount = candidateIDs.filter((id) => inviteUserIDs.includes(id)).length;
   const busy = inviteBusy || Boolean(memberActionBusyID || savingLeaderID);
@@ -196,12 +221,12 @@ export function RoomMembersPanel({
     const leader = user.id === coordinator?.id;
     const own = user.id === currentUserID;
     const name = memberDisplayName(user);
-    const canMakeLeader = !own && !leader && Boolean(coordinator?.onChange) && isActiveScionAgent(user);
+    const canMakeLeader = !user.scion && !own && !leader && Boolean(coordinator?.onChange) && isActiveScionAgent(user);
     const canRemove = !own && !leader;
     const hasInstructions = leader && Boolean(coordinator?.instructions);
     return (
       <div key={user.id} className={styles.memberRow}>
-        {onPreviewUser ? (
+        {onPreviewUser && !user.scion ? (
           <button
             type="button"
             className={styles.avatarButton}
@@ -215,6 +240,7 @@ export function RoomMembersPanel({
         )}
         <MemberCopy
           user={user}
+          t={t}
           badge={
             leader ? (
               <span className={styles.leaderBadge}>
@@ -276,7 +302,7 @@ export function RoomMembersPanel({
               )}
               {canMakeLeader && canRemove && <DropdownMenuSeparator />}
               {canRemove && (
-                <DropdownMenuItem danger onSelect={() => void onRemoveMember(user.id)}>
+                <DropdownMenuItem danger disabled={user.scion?.busy} onSelect={() => void onRemoveMember(user.id)}>
                   <Trash2 size={15} aria-hidden="true" />
                   {t("removeMemberTitle")}
                 </DropdownMenuItem>
@@ -294,11 +320,11 @@ export function RoomMembersPanel({
         <Checkbox
           checked={inviteUserIDs.includes(user.id)}
           disabled={busy}
-          aria-label={memberDisplayName(user)}
+          aria-label={user.scion ? memberDisplayName(user) + " · " + t("agentPlazaCloud") : memberDisplayName(user)}
           onCheckedChange={() => onInviteUserIDsChange((current) => toggleSelection(current, user.id))}
         />
         <MemberAvatar user={user} />
-        <MemberCopy user={user} />
+        <MemberCopy user={user} t={t} />
       </label>
     );
   }
@@ -344,17 +370,49 @@ export function RoomMembersPanel({
           {coordinator && <p className={styles.hint}>{t("scionLeaderHint")}</p>}
           <div className={styles.memberList}>{regularMembers.map(renderMember)}</div>
         </section>
-        {scionRoom && <ScionRemoteMembers room={scionRoom} t={t} />}
         <section className={styles.section} aria-label={t("addMembers")}>
           <h3>{t("addMembers")}</h3>
+          {scionError && <InlineError>{scionError}</InlineError>}
+          {showSearch && (
+            <div className={styles.search}>
+              <Search size={15} aria-hidden="true" />
+              <TextInput
+                ref={searchRef}
+                type="search"
+                variant="plain"
+                aria-label={t("memberSearchLabel")}
+                placeholder={t("roomMemberSearchPlaceholder")}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+              <span
+                role="status"
+                aria-label={t("memberSearchResultCount", {
+                  shown: visibleCandidates.length,
+                  total: regularCandidates.length,
+                })}
+              >
+                {visibleCandidates.length}/{regularCandidates.length}
+              </span>
+              {query && (
+                <IconButton
+                  icon={<X size={14} />}
+                  size="sm"
+                  variant="tertiaryGray"
+                  label={t("memberSearchClear")}
+                  onClick={clearSearch}
+                />
+              )}
+            </div>
+          )}
           <div className={styles.memberList}>
-            {regularCandidates.length ? (
+            {visibleCandidates.length ? (
               <>
                 <label className={classNames(styles.memberRow, styles.selectAll)}>
                   <Checkbox
                     checked={allSelected ? true : selectedCount > 0 ? "indeterminate" : false}
                     disabled={busy}
-                    aria-label={t("allMembers")}
+                    aria-label={selectAllLabel}
                     onCheckedChange={() =>
                       onInviteUserIDsChange((current) =>
                         candidateIDs.every((id) => current.includes(id))
@@ -364,22 +422,31 @@ export function RoomMembersPanel({
                     }
                   />
                   <span className={styles.memberCopy}>
-                    <strong>{t("allMembers")}</strong>
+                    <strong>{selectAllLabel}</strong>
                     <small>
                       {selectedCount}/{candidateIDs.length}
                     </small>
                   </span>
                   <span className={styles.avatarGroup} aria-hidden="true">
-                    {regularCandidates.slice(0, 6).map((user) => (
+                    {visibleCandidates.slice(0, 6).map((user) => (
                       <MemberAvatar key={user.id} user={user} />
                     ))}
-                    {regularCandidates.length > 6 ? (
-                      <span className={styles.avatarMore}>+{regularCandidates.length - 6}</span>
+                    {visibleCandidates.length > 6 ? (
+                      <span className={styles.avatarMore}>+{visibleCandidates.length - 6}</span>
                     ) : null}
                   </span>
                 </label>
-                {regularCandidates.map(renderCandidate)}
+                <div className={classNames(styles.memberList, showSearch && styles.candidateScroll)}>
+                  {visibleCandidates.map(renderCandidate)}
+                </div>
               </>
+            ) : terms.length ? (
+              <div className={styles.empty}>
+                <span>{t("memberSearchEmptyTitle")}</span>
+                <Button size="sm" onClick={clearSearch}>
+                  {t("memberSearchClear")}
+                </Button>
+              </div>
             ) : (
               <p className={styles.hint}>{t("noInviteCandidates")}</p>
             )}
@@ -510,7 +577,7 @@ export function RoomMembersPanel({
 }
 
 function memberDisplayName(user: IMUser): string {
-  return user.display_name || user.name || user.id;
+  return (user.scion && user.name) || user.display_name || user.name || user.id;
 }
 
 function MemberAvatar({ user }: { user: IMUser }) {
@@ -524,14 +591,23 @@ function MemberAvatar({ user }: { user: IMUser }) {
   );
 }
 
-function MemberCopy({ user, badge }: { user: IMUser; badge?: ReactNode }) {
+function memberSource(user: IMUser, t: TranslateFn) {
+  if (!user.scion) return user.id;
+  const owner = user.scion.owned ? t("agentPlazaOwned") : user.scion.creator;
+  const status = user.scion.status && user.scion.status !== "scionAvailable" ? " · " + t(user.scion.status) : "";
+  return owner + " · CSGScion" + status;
+}
+
+function MemberCopy({ user, badge, t }: { user: IMUser; badge?: ReactNode; t: TranslateFn }) {
+  const source = memberSource(user, t);
   return (
     <span className={styles.memberCopy}>
       <span className={styles.memberName}>
         <strong>{memberDisplayName(user)}</strong>
+        {user.scion && <CloudBadge label={t("agentPlazaCloud")} />}
         {badge}
       </span>
-      <small>{user.id}</small>
+      <small title={user.scion ? source : undefined}>{source}</small>
     </span>
   );
 }

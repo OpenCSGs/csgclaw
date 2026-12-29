@@ -24,7 +24,7 @@ import {
   type AgentLike,
 } from "@/models/agents";
 import { useScionAgents } from "@/hooks/useScionAgents";
-import { matchesScionAgent, scionAgentName, scionAgentStatus } from "@/models/scion";
+import { matchesScionAgent, scionAgentName, scionAgentStatus, scionAgentAvatar } from "@/models/scion";
 import { ScionProfile, AgentPlaza, AgentPlazaLayout, CloudAgentDetail } from "./components/AgentPlaza";
 import { TemplatesMarket, type TemplatesMarketFilter } from "./components/TemplatesMarket";
 import { useCloudAgents } from "@/hooks/workspace/useCloudAgents";
@@ -213,13 +213,15 @@ export function AgentOverviewPage() {
   const authed = isAuthenticated(props.authStatus) && !props.authExpired;
   const selectedTemplateID = templates.some((item) => item.id === requestedTemplateID) ? requestedTemplateID : "";
   const matches = (name: string) => name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
-  const scionAvatar = (localID?: string) =>
-    localID
-      ? resolveAgentAvatarSource(
-          props.workerAgentItems.find((item) => item.id === localID),
+  const scionAvatar = (item: (typeof favorites)[number]) =>
+    scionAgentAvatar(
+      item.agent_id,
+      item.avatar ||
+        resolveAgentAvatarSource(
+          props.workerAgentItems.find((local) => local.id === item.local_id),
           props.usersById,
-        )
-      : undefined;
+        ),
+    );
   const agents = props.workerAgentItems.filter((agent) => matches(agent.name || agent.id || ""));
   const teams = props.teams.filter((team) => matches(team.title));
   const templateUsername = authed ? props.authStatus?.user_id : "";
@@ -390,10 +392,7 @@ export function AgentOverviewPage() {
                         }}
                       >
                         <span className={styles.avatar}>
-                          <AgentAvatarContent
-                            avatar={scionAvatar(item.local_id)}
-                            fallback={scionAgentName(item).slice(0, 1)}
-                          />
+                          <AgentAvatarContent avatar={scionAvatar(item)} fallback={scionAgentName(item).slice(0, 1)} />
                         </span>
                         <span className={styles.identity}>
                           <span className={styles.rowName}>
@@ -661,7 +660,7 @@ export function AgentOverviewPage() {
             {selectedScion ? (
               <ScionProfile
                 agent={selectedScion}
-                avatar={scionAvatar(selectedScion.local_id)}
+                avatar={scionAvatar(selectedScion)}
                 t={t}
                 onRemove={() => navigate({ pathname: location.pathname, search: "" })}
               />

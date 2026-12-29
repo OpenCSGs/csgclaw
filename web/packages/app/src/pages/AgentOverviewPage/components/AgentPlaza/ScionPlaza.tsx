@@ -26,7 +26,7 @@ import {
   StatusDot,
 } from "@/components/ui";
 import type { TranslateFn } from "@/models/conversations";
-import { scionAgentName, scionAgentStatus, scionCloudAgent } from "@/models/scion";
+import { scionAgentAvatar, scionAgentName, scionAgentStatus, scionCloudAgent } from "@/models/scion";
 import gridStyles from "../AgentDiscoveryGrid.module.css";
 import styles from "./AgentPlaza.module.css";
 
@@ -96,7 +96,10 @@ export function ScionProfile({
         <AgentProfileHeader
           avatar={
             <EntityAvatar>
-              <AgentAvatarContent avatar={avatar} fallback={name.slice(0, 1)} />
+              <AgentAvatarContent
+                avatar={avatar || scionAgentAvatar(agent.agent_id, agent.avatar)}
+                fallback={name.slice(0, 1)}
+              />
             </EntityAvatar>
           }
           title={
@@ -233,7 +236,10 @@ export function ScionPlaza({
             <article key={agent.agent_id} className={styles.card}>
               <header>
                 <span className={styles.avatar}>
-                  <AgentAvatarContent fallback={name.slice(0, 1)} />
+                  <AgentAvatarContent
+                    avatar={scionAgentAvatar(agent.agent_id, agent.avatar)}
+                    fallback={name.slice(0, 1)}
+                  />
                 </span>
                 <div className={styles.identity}>
                   <h2>

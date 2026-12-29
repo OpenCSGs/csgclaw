@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -23,6 +24,15 @@ type scionRegistryFixture struct {
 func (f *scionRegistryFixture) Call(ctx context.Context, name string, args map[string]any, out any) error {
 	var reply any
 	switch name {
+	case "org_list":
+		if args["mine"] != true {
+			return fmt.Errorf("missing membership filter")
+		}
+		reply = map[string]any{"orgs": []map[string]string{
+			{"name": "acme/team", "hierarchy_role": "maintainer"},
+			{"name": "acme", "hierarchy_role": "reporter"},
+			{"name": "user/bob", "hierarchy_role": "owner"},
+		}}
 	case "repo_eligible_agents_list":
 		workers := 1
 		if f.offline {
@@ -192,12 +202,52 @@ func TestScionRemoteDispatchGuards(t *testing.T) {
 	}
 }
 
+func TestScionRemoteMixedInvitation(t *testing.T) {
+	h, room, f := remoteDispatchFixture(t)
+	f.offline = true
+	if _, err := h.im.SetScionRemoteMembers(room.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.im.RemoveRoomMembers(apitypes.AddRoomMembersRequest{RoomID: room.ID, InviterID: "admin", UserIDs: []string{"qa"}}); err != nil {
+		t.Fatal(err)
+	}
+	invite := func(agent string) int {
+		body := fmt.Sprintf(`{"room_id":%q,"inviter_id":"admin","user_ids":["qa"],"scion_remote_members":[{"agent_id":%q,"name":"forged"}]}`, room.ID, agent)
+		w := httptest.NewRecorder()
+		h.handleAddRoomMembers(w, httptest.NewRequest("POST", "/api/v1/rooms/invite", strings.NewReader(body)), "")
+		return w.Code
+	}
+	if status := invite("other"); status < 400 {
+		t.Fatalf("unexpected status: %d", status)
+	}
+	current, _ := h.im.Room(room.ID)
+	if len(current.Members) != len(room.Members)-1 || len(current.ScionRemoteMembers) != 0 {
+		t.Fatal("invited members after a rejected request")
+	}
+	if status := invite("remote-dev"); status != 200 {
+		t.Fatalf("failed to invite mixed members: %d", status)
+	}
+	current, _ = h.im.Room(room.ID)
+	if len(current.Members) != len(room.Members) || len(current.ScionRemoteMembers) != 1 || current.ScionRemoteMembers[0].Name != "Developer" {
+		t.Fatal("did not add both members with the registry identity")
+	}
+}
+
 func TestScionRemoteMembershipWithoutWorker(t *testing.T) {
 	h, room, f := remoteDispatchFixture(t)
 	f.offline = true
 	members, err := h.resolveScionRemoteMembers(t.Context(), room.ScionRepository, []apitypes.ScionRemoteMember{{AgentID: "remote-dev"}})
 	if err != nil || len(members) != 1 || members[0].Name != "Developer" {
 		t.Fatalf("offline registry member: %+v %v", members, err)
+	}
+}
+
+func TestScionRegistryNamespaces(t *testing.T) {
+	h, _, _ := remoteDispatchFixture(t)
+	w := httptest.NewRecorder()
+	h.handleScionNamespaces(w, httptest.NewRequest("GET", "/api/v1/connectors/scion/namespaces", nil))
+	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"namespaces":["acme/team"]}` {
+		t.Fatalf("namespaces: %d %s", w.Code, w.Body.String())
 	}
 }
 

@@ -12,8 +12,6 @@ import { workspaceQueryKeys } from "@/hooks/workspace/workspaceQueries";
 import type { TranslateFn } from "@/models/conversations";
 import { AgenticHubChannel } from "./AgenticHubChannel";
 
-vi.mock("@/api/scionRegistry", () => ({ scionPublication: vi.fn(), changeScionPublication: vi.fn() }));
-vi.mock("@/api/scionRooms", () => ({ scionRepositories: vi.fn() }));
 vi.mock("@/api/relay", () => ({
   updateRelaySettings: vi.fn(),
   fetchRelayPublication: vi.fn(),
@@ -444,91 +442,4 @@ it("recovers in the open dialog when both initial status lookups fail without ca
   expect(publishRelayAgent).not.toHaveBeenCalled();
   expect(unpublishRelayAgent).not.toHaveBeenCalled();
   expect(updateRelaySettings).not.toHaveBeenCalled();
-});
-
-it("shows a Scion credential error for an already registered worker", async () => {
-  const { scionPublication, changeScionPublication } = await import("@/api/scionRegistry");
-  const { scionRepositories } = await import("@/api/scionRooms");
-  vi.mocked(scionPublication).mockResolvedValue({
-    owner: "alice",
-    registered: true,
-    enabled: false,
-    running: false,
-    repo_scope_mode: "selected_repos",
-    repos: ["acme/demo"],
-    agent: {
-      agent_id: "remote",
-      display_name: "Alpha",
-      canonical_name: "user/alice/alpha",
-      namespace: "user/alice",
-      created_by: "alice",
-      description: "",
-      favorite: false,
-      capacity: { online_workers: 0, schedulable_slots: 0 },
-      intake: { state: "accepting" },
-      repo_scope_policy: { mode: "selected_repos" },
-      version_detail: {},
-    },
-  });
-  vi.mocked(scionRepositories).mockResolvedValue({ repos: ["acme/demo"], truncated: false });
-  vi.mocked(changeScionPublication).mockRejectedValueOnce({ code: "scion_worker_credential_failed" });
-  const user = userEvent.setup();
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <Harness />
-    </QueryClientProvider>,
-  );
-  await user.click(screen.getByRole("button", { name: "scionManage" }));
-  await user.click(await screen.findByRole("button", { name: "scionWorkerStart" }));
-  expect(screen.getByRole("combobox", { name: "scionRepo" })).toBeVisible();
-  expect(await screen.findByText("scionWorkerCredentialFailed")).toBeVisible();
-  expect(screen.queryByText("scionRegistryFailed")).not.toBeInTheDocument();
-  expect(changeScionPublication).toHaveBeenCalledWith("agent-alpha", { enabled: true });
-});
-
-it("defaults new Scion registrations to the whole namespace without loading individual repositories", async () => {
-  const { scionPublication, changeScionPublication } = await import("@/api/scionRegistry");
-  const { scionRepositories } = await import("@/api/scionRooms");
-  vi.mocked(scionPublication).mockResolvedValue({ owner: "alice", registered: false, enabled: false, running: false });
-  vi.mocked(scionRepositories).mockClear();
-  vi.mocked(changeScionPublication).mockResolvedValue({
-    owner: "alice",
-    registered: true,
-    running: true,
-    enabled: true,
-    repo_scope_mode: "namespace_all",
-    repos: [],
-    agent: {
-      agent_id: "remote",
-      display_name: "Alpha",
-      canonical_name: "user/alice/alpha",
-      namespace: "user/alice",
-      created_by: "alice",
-      description: "",
-      favorite: false,
-      capacity: { online_workers: 1, schedulable_slots: 1 },
-      intake: { state: "accepting" },
-      repo_scope_policy: { mode: "namespace_all" },
-      version_detail: {},
-    },
-  });
-  const user = userEvent.setup();
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <Harness />
-    </QueryClientProvider>,
-  );
-  await user.click(screen.getByRole("button", { name: "scionManage" }));
-  const publish = await screen.findByRole("button", { name: "scionPublish" });
-  expect(publish).toBeEnabled();
-  expect(screen.queryByRole("combobox", { name: "scionRepo" })).toBeNull();
-  expect(scionRepositories).not.toHaveBeenCalled();
-  await user.click(publish);
-  expect(changeScionPublication).toHaveBeenCalledWith("agent-alpha", {
-    namespace: "user/alice",
-    repo_scope_mode: "namespace_all",
-    repos: [],
-  });
-  expect(await screen.findByText("scionRegistered")).toBeVisible();
-  expect(publishRelayAgent).not.toHaveBeenCalled();
 });

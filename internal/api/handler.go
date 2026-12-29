@@ -794,10 +794,11 @@ type createMessageRequest struct {
 }
 
 type addRoomMembersRequest struct {
-	RoomID    string   `json:"room_id"`
-	InviterID string   `json:"inviter_id"`
-	UserIDs   []string `json:"user_ids"`
-	Locale    string   `json:"locale"`
+	ScionRemoteMembers []apitypes.ScionRemoteMember `json:"scion_remote_members,omitempty"`
+	RoomID             string                       `json:"room_id"`
+	InviterID          string                       `json:"inviter_id"`
+	UserIDs            []string                     `json:"user_ids"`
+	Locale             string                       `json:"locale"`
 }
 
 type removeRoomMemberRequest struct {
@@ -3938,12 +3939,28 @@ func (h *Handler) handleAddRoomMembers(w http.ResponseWriter, r *http.Request, p
 		writeAgentSessionError(w, 409, "relay_task_text_only", "cloud task members cannot be changed", nil)
 		return
 	}
-	if room, found := h.im.Room(serviceReq.RoomID); found && !room.IsDirect && usesScionAgentIdentity(room) {
+	room, found := h.im.Room(serviceReq.RoomID)
+	if len(req.ScionRemoteMembers) > 0 {
+		if !found || !usesRepositoryScionIssues(room) || room.IsDirect || room.ScionRepository == "" {
+			http.Error(w, "Scion collaboration required", http.StatusBadRequest)
+			return
+		}
+		defer h.scionRooms.lock(room.ID)()
+	}
+	if found && !room.IsDirect && usesScionAgentIdentity(room) {
 		inviter := h.im.ResolveUserID(serviceReq.InviterID)
 		if appRequestAgentID(r) != "" || r.Header.Get("X-CSGClaw-Caller-Agent") != "" ||
 			inviter != h.im.ResolveUserID(h.im.CurrentUserID()) || !slices.Contains(room.Members, inviter) || room.Archived {
 			http.Error(w, "a room user must authorize Scion room membership", http.StatusForbidden)
 			return
+		}
+		if len(req.ScionRemoteMembers) > 0 {
+			remote, err := h.resolveScionRemoteMembers(r.Context(), room.ScionRepository, req.ScionRemoteMembers)
+			if err != nil {
+				scionRegistryError(w, err)
+				return
+			}
+			serviceReq.ScionRemoteMembers = remote
 		}
 		h.scionCredentialMu.Lock()
 		defer h.scionCredentialMu.Unlock()
@@ -3952,7 +3969,7 @@ func (h *Handler) handleAddRoomMembers(w http.ResponseWriter, r *http.Request, p
 			return
 		}
 	}
-	room, err := channel.AddRoomMembers(serviceReq)
+	room, err = channel.AddRoomMembers(serviceReq)
 	if err != nil {
 		writeAPIError(w, err, http.StatusBadRequest)
 		return

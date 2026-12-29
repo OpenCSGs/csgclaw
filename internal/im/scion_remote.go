@@ -20,10 +20,11 @@ func (s *Service) SetScionRemoteMembers(id string, members []apitypes.ScionRemot
 			return Room{}, errors.New("cancel the remote task before removing its member")
 		}
 	}
-	previous := room.ScionRemoteMembers
+	previous := *room
 	room.ScionRemoteMembers = slices.Clone(members)
+	room.Subtitle = formatRoomSubtitle(len(room.Members) + len(members))
 	if err := s.saveRoomLocked(*room); err != nil {
-		room.ScionRemoteMembers = previous
+		*room = previous
 		return Room{}, err
 	}
 	result := s.presentRoomLocked(*room, room.Locale)

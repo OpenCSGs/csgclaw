@@ -1,5 +1,6 @@
 import { CLOUD_AGENT_AVATARS, normalizeAvatarPath } from "@/shared/avatar";
 import type { IMConversation, IMUser } from "./conversations";
+import { scionAgentAvatar, scionChatAgentID } from "./scion";
 
 const cloudTypeAvatars = new Map<string, string>([
   ...Object.entries(CLOUD_AGENT_AVATARS),
@@ -23,11 +24,12 @@ export function withCloudAgentAvatars(
   );
   return users.map((user) => {
     const reference = references.get(user.id);
-    if (user.role === "cloud" && user.id.startsWith("user-scion-"))
+    const scionID = user.role === "cloud" && scionChatAgentID(user.id);
+    if (scionID)
       return {
         ...user,
         display_name: user.name?.replace(/-Scion-[a-f0-9]{8}$/, " · Scion"),
-        avatar: "/icons/csgscion.svg",
+        avatar: scionAgentAvatar(scionID, catalog?.find((item) => item.id === "scion_remote:" + scionID)?.avatar),
       };
     if (!reference) return user;
     const agent = catalog?.find(

@@ -3377,7 +3377,7 @@ func (s *Service) CreateRoom(req CreateRoomRequest) (Room, error) {
 		ManagerID:          managerID,
 		ID:                 s.newRoomIDLocked(),
 		Title:              title,
-		Subtitle:           formatRoomSubtitle(len(members)),
+		Subtitle:           formatRoomSubtitle(len(members) + len(req.ScionRemoteMembers)),
 		Description:        description,
 		Locale:             messagePresentationLocale(req.Locale),
 		IsDirect:           req.IsDirect,
@@ -3452,7 +3452,7 @@ func (s *Service) AddRoomMembers(req AddRoomMembersRequest) (Room, error) {
 	if inviterID == "" {
 		return Room{}, ErrInviterIDRequired
 	}
-	if len(req.UserIDs) == 0 {
+	if len(req.UserIDs) == 0 && len(req.ScionRemoteMembers) == 0 {
 		return Room{}, ErrUserIDsRequired
 	}
 
@@ -3513,30 +3513,50 @@ func (s *Service) AddRoomMembers(req AddRoomMembersRequest) (Room, error) {
 		existing[userID] = struct{}{}
 		addedIDs = append(addedIDs, userID)
 	}
-	if len(addedIDs) == 0 {
+	var remote []apitypes.ScionRemoteMember
+	if len(req.ScionRemoteMembers) > 0 {
+		if room.Archived || !room.IsScion() || room.Flow != nil || !s.isScionAgentMemberLocked(room.Members, room.CoordinatorID) {
+			return Room{}, errors.New("active Scion room and local coordinator required")
+		}
+		for _, member := range req.ScionRemoteMembers {
+			if !slices.ContainsFunc(room.ScionRemoteMembers, func(m apitypes.ScionRemoteMember) bool { return m.AgentID == member.AgentID }) {
+				remote = append(remote, member)
+			}
+		}
+	}
+	if len(addedIDs) == 0 && len(remote) == 0 {
 		return Room{}, ErrNoNewUsersToInvite
 	}
 
+	previous := *room
+	room.ScionRemoteMembers = append(room.ScionRemoteMembers, remote...)
 	room.Members = append(room.Members, addedIDs...)
-	room.Subtitle = formatRoomSubtitle(len(room.Members))
-	room.Messages = append(room.Messages, Message{
-		ID:       identity.NewID("msg-"),
-		SenderID: inviterID,
-		Kind:     MessageKindEvent,
-		Event: &EventPayload{
-			Key:       "room_members_added",
-			ActorID:   inviterID,
-			TargetIDs: append([]string(nil), addedIDs...),
-		},
-		CreatedAt: time.Now().UTC(),
-		Mentions:  s.mentionsForUserIDs(addedIDs),
-	})
+	room.Subtitle = formatRoomSubtitle(len(room.Members) + len(room.ScionRemoteMembers))
+	if len(addedIDs) > 0 {
+		room.Messages = append(room.Messages, Message{
+			ID:       identity.NewID("msg-"),
+			SenderID: inviterID,
+			Kind:     MessageKindEvent,
+			Event: &EventPayload{
+				Key:       "room_members_added",
+				ActorID:   inviterID,
+				TargetIDs: append([]string(nil), addedIDs...),
+			},
+			CreatedAt: time.Now().UTC(),
+			Mentions:  s.mentionsForUserIDs(addedIDs),
+		})
+	}
 	if err := s.saveLocked(); err != nil {
+		*room = previous
 		return Room{}, err
 	}
 
 	presented := s.presentRoomLocked(*room, messagePresentationLocale(req.Locale))
-	s.publishRoomEventLocked(EventTypeRoomMembersAdded, presented)
+	if len(addedIDs) == 0 {
+		s.publishRoomEventLocked(EventTypeRoomUpdated, presented)
+	} else {
+		s.publishRoomEventLocked(EventTypeRoomMembersAdded, presented)
+	}
 	return presented, nil
 }
 
@@ -3627,7 +3647,7 @@ func (s *Service) RemoveRoomMembers(req AddRoomMembersRequest) (Room, error) {
 	for _, id := range removedIDs {
 		delete(room.ContextUsage, id)
 	}
-	room.Subtitle = formatRoomSubtitle(len(room.Members))
+	room.Subtitle = formatRoomSubtitle(len(room.Members) + len(room.ScionRemoteMembers))
 	room.Messages = append(room.Messages, Message{
 		ID:       identity.NewID("msg-"),
 		SenderID: inviterID,

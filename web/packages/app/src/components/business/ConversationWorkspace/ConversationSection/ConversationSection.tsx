@@ -72,7 +72,11 @@ export function ConversationSection({
                   />
                 </div>
               ) : (
-                <RoomAvatar members={roomAvatarMembers} count={conversation.members.length} size={48} />
+                <RoomAvatar
+                  members={roomAvatarMembers}
+                  count={conversation.members.length + (conversation.scion_remote_members?.length ?? 0)}
+                  size={48}
+                />
               )}
               <div className={`conversation-main ${styles["conversation-main"]}`}>
                 <div className={`conversation-head ${styles["conversation-head"]}`}>

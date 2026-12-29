@@ -1,6 +1,19 @@
 import type { ScionRegistryAgent } from "@/api/scionRegistry";
 
 import type { CloudAgent } from "./cloudAgents";
+import { AGENT_AVATAR_OPTIONS, normalizeAgentAvatarPath } from "@/shared/avatarOptions";
+
+// A remote Agent may be visible before it has a local chat identity.
+// Use the same built-in portraits for all views and keep its choice stable.
+export function scionAgentAvatar(agentID: string, avatar?: string | null) {
+  const local = normalizeAgentAvatarPath(avatar);
+  if (local) return local;
+  let index = 0;
+  for (const character of agentID) {
+    index = (index * 31 + character.charCodeAt(0)) % AGENT_AVATAR_OPTIONS.length;
+  }
+  return AGENT_AVATAR_OPTIONS[index].value;
+}
 
 export function scionCloudAgent(agent: ScionRegistryAgent): CloudAgent {
   return {
@@ -15,14 +28,19 @@ export function scionCloudAgent(agent: ScionRegistryAgent): CloudAgent {
     visibility: "private",
     lastSeenAt: null,
     status: agent.capacity.online_workers && agent.intake.state === "accepting" ? "online" : "offline",
-    avatar: "/icons/csgscion.svg",
+    avatar: scionAgentAvatar(agent.agent_id, agent.avatar),
     type: "scion",
     scion: agent,
   };
 }
 
+const scionChatPrefix = "user-scion-";
 export function scionChatUserID(agentID: string) {
-  return "user-scion-" + agentID;
+  return scionChatPrefix + agentID;
+}
+
+export function scionChatAgentID(userID: string) {
+  return userID.startsWith(scionChatPrefix) ? userID.slice(scionChatPrefix.length) : "";
 }
 
 export function scionAgentStatus(agent: ScionRegistryAgent) {

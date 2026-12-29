@@ -837,11 +837,6 @@ function ConversationPaneContent({
         <RoomMembersPanel
           key={`members:${conversation.id}`}
           {...memberPanelProps}
-          scionRoom={
-            roomType(conversation) === RoomTypes.scion && !conversation.flow && !conversation.archived
-              ? conversation
-              : undefined
-          }
           collaborationGuide={
             hasRoomSettings
               ? {

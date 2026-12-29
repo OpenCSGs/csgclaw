@@ -22,7 +22,6 @@ import type { AuthStatus } from "@/models/auth";
 import type { TranslateFn } from "@/models/conversations";
 import { localizeAPIErrorWithDiagnostics } from "@/shared/i18n";
 import { relayLoginKey, saveRelayLogin, type RelayLoginDraft } from "@/shared/storage/relayLogin";
-import { ScionPublication } from "./ScionPublication";
 import agenticHubLogo from "./agentichub.svg";
 import dialogStyles from "./AgenticHubChannel.module.css";
 import styles from "../AgentDetailPane/AgentChannels.module.css";
@@ -223,7 +222,7 @@ export function AgenticHubChannel({
             disabled={busy}
             onClick={() => open("manage")}
           >
-            <Link2 aria-hidden="true" size="var(--space-4)" />
+            <Link2 aria-hidden="true" size={16} />
             {t(
               hasRegistration || pendingConnection || unavailable ? "agenticHubManageConnection" : "agenticHubConnect",
             )}
@@ -235,21 +234,10 @@ export function AgenticHubChannel({
               disabled={busy || mismatch || needsLogin}
               onClick={() => open("disconnect")}
             >
-              <Unlink2 aria-hidden="true" size="var(--space-4)" />
+              <Unlink2 aria-hidden="true" size={16} />
               {t("agenticHubDisconnect")}
             </Button>
           ) : null}
-        </span>
-      </div>
-      <div className={styles["agent-channel-row"]}>
-        <span className={styles["agent-channel-icon"]}>
-          <img src="icons/csgscion.svg" alt="" width={20} height={20} />
-        </span>
-        <span className={styles["agent-channel-main"]}>
-          <span className={styles["agent-channel-name"]}>CSGScion</span>
-        </span>
-        <span className={styles["agent-channel-actions"]}>
-          <ScionPublication agentID={agentID} agentName={agentName} supported={readOnlySupported} t={t} />
         </span>
       </div>
       <DialogRoot open={dialog !== null} onOpenChange={(value) => !value && !busy && close()}>
@@ -296,7 +284,7 @@ export function AgenticHubChannel({
                         loading={status.isFetching}
                         onClick={() => void status.refetch({ cancelRefetch: false })}
                       >
-                        <RefreshCw aria-hidden="true" size="var(--space-4)" />
+                        <RefreshCw aria-hidden="true" size={16} />
                         {t("agenticHubRefreshStatus")}
                       </Button>
                     )}
@@ -323,7 +311,7 @@ export function AgenticHubChannel({
                             setDialog("logout");
                           }}
                         >
-                          <LogOut aria-hidden="true" size="var(--space-4)" /> {t("agenticHubLogout")}
+                          <LogOut aria-hidden="true" size={16} /> {t("agenticHubLogout")}
                         </Button>
                       )}
                     </dd>
@@ -462,7 +450,7 @@ export function AgenticHubChannel({
                 }}
                 disabled={busy}
               >
-                <LogIn size="var(--space-4)" aria-hidden="true" />
+                <LogIn size={16} aria-hidden="true" />
                 {t("relayLoginAction")}
               </Button>
             ) : dialog === "manage" && editable ? (
@@ -487,7 +475,7 @@ export function AgenticHubChannel({
                   void operation.then(close).catch(() => {});
                 }}
               >
-                {disconnecting ? null : <Link2 size="var(--space-4)" aria-hidden="true" />}
+                {disconnecting ? null : <Link2 size={16} aria-hidden="true" />}
                 {t(disconnecting ? "agenticHubDisconnect" : "agenticHubConnectAction")}
               </Button>
             ) : null}

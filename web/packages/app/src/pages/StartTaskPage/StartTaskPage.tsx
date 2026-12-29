@@ -14,7 +14,13 @@ import {
   subscribeToComposerDraft,
 } from "@/shared/storage/composerDrafts";
 import { isResourceSnapshot } from "@/models/agentResources";
-import { scionRecipientIDs, scionCloudAgent, scionChatUserID, scionAgentStatus } from "@/models/scion";
+import {
+  scionRecipientIDs,
+  scionCloudAgent,
+  scionChatUserID,
+  scionAgentStatus,
+  scionAgentAvatar,
+} from "@/models/scion";
 import { useScionAgents } from "@/hooks/useScionAgents";
 import { useQuery } from "@tanstack/react-query";
 import { scionRepositories } from "@/api/scionRooms";
@@ -314,7 +320,10 @@ function StartTaskForm({
   };
   const coordinator = agents.find((agent) => agent.id === selectedTeam?.lead_agent_id) ?? manager;
   const peerRoom = isGroup && scion;
-  const remoteIDs = recipient.kind === "squad" ? recipient.members.filter((id) => id.startsWith("scion_remote:")) : [];
+  const remoteIDs = useMemo(
+    () => (recipient.kind === "squad" ? recipient.members.filter((id) => id.startsWith("scion_remote:")) : []),
+    [recipient],
+  );
   const groupNeedsRepository = remoteIDs.length > 0 && !scion;
   const cloudTarget = selected.startsWith("cloud:");
   const speechAgentID = cloudTarget ? "" : (selectedAgent ?? coordinator)?.id || "";
@@ -463,7 +472,7 @@ function StartTaskForm({
               name: agent.display_name,
               display_name: agent.display_name + " · Scion",
               role: "cloud",
-              avatar: "/icons/csgscion.svg",
+              avatar: scionAgentAvatar(agent.agent_id, agent.avatar),
             }),
           ),
       );

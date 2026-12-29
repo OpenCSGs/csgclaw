@@ -354,7 +354,8 @@ export function useWorkspaceController(): WorkspaceController {
     () => resolveManagerDirectConversation(rooms, displayData?.current_user_id ?? "", agent.managerAgent),
     [agent.managerAgent, displayData?.current_user_id, rooms],
   );
-  const cloudTarget = rooms.find((room) => room.id === (activePane.id || activeConversationId))?.cloud_agent;
+  const currentRoom = rooms.find((room) => room.id === (activePane.id || activeConversationId));
+  const cloudTarget = currentRoom?.cloud_agent;
   const roomPaneVisible =
     activePane.type === WorkspacePaneTypes.conversation && location.pathname !== "/" && location.pathname !== "/new";
   const scionTarget = cloudTarget?.provider === "scion";
@@ -363,7 +364,12 @@ export function useWorkspaceController(): WorkspaceController {
     roomPaneVisible && Boolean(cloudTarget) && !scionTarget,
     scionTarget ? undefined : cloudTarget,
   );
-  const remote = useScionAgents(cloudTarget?.repository ?? "", roomPaneVisible && scionTarget);
+  const scionGroup =
+    currentRoom?.type === "scion" && !currentRoom.flow && !currentRoom.archived && !!currentRoom.scion_repository;
+  const remote = useScionAgents(
+    scionTarget ? cloudTarget?.repository : currentRoom?.scion_repository,
+    roomPaneVisible && (scionTarget || scionGroup),
+  );
   const cloudAvatarMetadata = useCloudAgentAvatarMetadata(auth.status);
   const conversation = useConversationController({
     activeConversationId,
@@ -374,6 +380,7 @@ export function useWorkspaceController(): WorkspaceController {
         ? null
         : cloud.catalog,
     cloudAvatarMetadata,
+    scionRegistry: scionGroup ? remote : undefined,
     addedCloudAgentIDs: cloud.addedIDs,
     autoSelectFallbackConversation: location.pathname !== "/" && location.pathname !== "/new",
     workspaceDialogOpen,

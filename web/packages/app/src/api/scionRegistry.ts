@@ -6,9 +6,11 @@ export type ScionRegistryAgent = {
   canonical_name: string;
   display_name: string;
   namespace: string;
+  visibility?: "private" | "internal" | "public";
   created_by: string;
   description: string;
   local_id?: string;
+  avatar?: string;
   favorite: boolean;
   capacity: { online_workers: number; schedulable_slots: number };
   intake: { state: string };
@@ -55,6 +57,9 @@ export function listScionAgents(repository: string, signal: AbortSignal) {
 }
 export function setScionFavorite(id: string, favorite: boolean) {
   return put<void>("/api/v1/connectors/scion/agents/" + encodeURIComponent(id) + "/favorite", { favorite });
+}
+export function scionNamespaces(signal: AbortSignal) {
+  return get<{ namespaces: string[] }>("/api/v1/connectors/scion/namespaces", { signal, cache: "no-store" });
 }
 export function scionPublication(id: string, signal: AbortSignal) {
   return get<ScionPublication>(publicationPath(id), { signal, cache: "no-store" });

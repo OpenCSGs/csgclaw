@@ -29,6 +29,7 @@ type registryAgent struct {
 	Name        string `json:"canonical_name"`
 	DisplayName string `json:"display_name"`
 	Namespace   string `json:"namespace"`
+	Visibility  string `json:"visibility,omitempty"`
 	Creator     string `json:"created_by"`
 	Description string `json:"description"`
 	Scope       struct {
@@ -52,6 +53,7 @@ type registryAgent struct {
 	} `json:"intake"`
 	Favorite bool   `json:"favorite"`
 	LocalID  string `json:"local_id,omitempty"`
+	Avatar   string `json:"avatar,omitempty"`
 }
 
 func (a registryAgent) available() bool {
@@ -137,14 +139,67 @@ func (h *Handler) handleScionAgents(w http.ResponseWriter, r *http.Request) {
 	for i := range agents {
 		a := &agents[i]
 		a.Favorite = state.Favorites[a.ID]
+		a.LocalID, a.Avatar = "", ""
 		for id, p := range state.Publications {
 			if p.AgentID == a.ID {
 				a.LocalID = id
+				a.Avatar = h.scionLocalAvatar(id)
 				break
 			}
 		}
 	}
 	writeJSON(w, 200, map[string]any{"agents": agents, "owner": state.Owner})
+}
+
+func (h *Handler) scionLocalAvatar(id string) string {
+	if h.im != nil {
+		for _, userID := range h.agentChatUserIDs(id) {
+			if user, ok := h.im.User(userID); ok && user.Avatar != "" {
+				return user.Avatar
+			}
+		}
+	}
+	if h.svc != nil {
+		if local, ok := h.svc.Agent(id); ok {
+			return local.Avatar
+		}
+	}
+	return ""
+}
+
+func (h *Handler) handleScionNamespaces(w http.ResponseWriter, r *http.Request) {
+	setNoStoreHeaders(w)
+	if !scionRegistryUser(w, r) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	c, err := h.connectScion(ctx, apitypes.Room{})
+	if err != nil {
+		scionRegistryError(w, err)
+		return
+	}
+	defer c.Close()
+	var result struct {
+		Orgs []struct {
+			Name string `json:"name"`
+			Role string `json:"hierarchy_role"`
+		} `json:"orgs"`
+	}
+	if err := c.Call(ctx, "org_list", map[string]any{"mine": true}, &result); err != nil {
+		scionRegistryError(w, err)
+		return
+	}
+	namespaces := []string{}
+	for _, org := range result.Orgs {
+		if org.Role == "reporter" || org.Role == "" || strings.HasPrefix(org.Name, "user/") {
+			continue
+		}
+		if (publicationRequest{Namespace: org.Name, Scope: "namespace_all"}).validate("") == nil {
+			namespaces = append(namespaces, org.Name)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"namespaces": namespaces})
 }
 
 func scionRegistryUser(w http.ResponseWriter, r *http.Request) bool {
@@ -271,13 +326,17 @@ func (h *Handler) handleScionPublication(w http.ResponseWriter, r *http.Request)
 		scionRegistryError(w, err)
 		return
 	}
+	p := state.Publications[id]
+	if r.Method == http.MethodGet && p.AgentID == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"owner": state.Owner, "registered": false, "enabled": false, "running": false})
+		return
+	}
 	c, err := h.connectScion(ctx, apitypes.Room{})
 	if err != nil {
 		scionRegistryError(w, err)
 		return
 	}
 	defer c.Close()
-	p := state.Publications[id]
 	if r.Method != http.MethodGet {
 		var in publicationRequest
 		if r.Method != http.MethodDelete && json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&in) != nil {

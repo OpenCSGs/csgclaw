@@ -66,6 +66,7 @@ export type CreateRoomPayload = {
 };
 
 export type InviteRoomUsersPayload = {
+  scion_remote_members?: { agent_id: string }[];
   inviter_id: string;
   locale?: string;
   room_id: string;

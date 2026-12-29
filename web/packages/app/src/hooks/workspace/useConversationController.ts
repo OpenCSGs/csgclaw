@@ -1,6 +1,8 @@
 import { matchAgentSkillShorthand } from "@/api/agentResources";
 import type { QueuedRestoreDraft, QueuedRestorePlan } from "@/components/business/ConversationPane/types";
-import { scionRecipientIDs, scionChatUserID } from "@/models/scion";
+import { scionRecipientIDs, scionChatUserID, scionAgentAvatar, scionAgentName, scionAgentStatus } from "@/models/scion";
+import { scionRoomWork } from "@/models/cloudTasks";
+import { changeScionMember } from "@/api/scionRegistry";
 import { createUUID } from "@/shared/lib/uuid";
 import { CANONICAL_MANAGER_AGENT_ID } from "@/shared/constants/agents";
 import { ACTION_RETRY_COMPUTER_USE } from "@/shared/constants/messages";
@@ -595,6 +597,7 @@ export function useConversationController({
   authStatuses,
   cloudCatalog,
   cloudAvatarMetadata,
+  scionRegistry,
   addedCloudAgentIDs,
   data,
   locale,
@@ -744,9 +747,68 @@ export function useConversationController({
     };
   }, []);
 
+  const activeConversation = useMemo(
+    () => data?.rooms.find((item) => item.id === activeConversationId) ?? null,
+    [data, activeConversationId],
+  );
+  const selectedConversation = activePane.type === WorkspacePaneTypes.conversation ? activeConversation : null;
+  const showInvite = Boolean(
+    selectedConversation && !isDirectConversation(selectedConversation) && sidePanelState.activePanel === "members",
+  );
+  const scionMembers = useMemo(() => {
+    const members = activeConversation?.scion_remote_members ?? [];
+    const available = scionRegistry?.data?.agents ?? [];
+    const work = activeConversation && scionRoomWork(activeConversation);
+    const users = members.map((member): IMUser => {
+      const agent = available.find((item) => item.agent_id === member.agent_id);
+      const status = work?.get(member);
+      return {
+        id: scionChatUserID(member.agent_id),
+        role: "cloud",
+        name: member.name,
+        display_name: member.name + " · Scion",
+        avatar: scionAgentAvatar(member.agent_id, agent?.avatar),
+        scion: {
+          agentID: member.agent_id,
+          creator: member.created_by,
+          owned: member.created_by === scionRegistry?.data?.owner,
+          status: status || (agent ? scionAgentStatus(agent) : undefined),
+          busy: !!status,
+        },
+      };
+    });
+    const candidates = showInvite
+      ? available
+          .filter((agent) => !members.some((item) => item.agent_id === agent.agent_id))
+          .map(
+            (agent): IMUser => ({
+              id: scionChatUserID(agent.agent_id),
+              role: "cloud",
+              name: scionAgentName(agent),
+              avatar: scionAgentAvatar(agent.agent_id, agent.avatar),
+              scion: {
+                agentID: agent.agent_id,
+                creator: agent.created_by,
+                owned: agent.created_by === scionRegistry?.data?.owner,
+              },
+            }),
+          )
+      : [];
+    return { users, candidates };
+  }, [activeConversation, scionRegistry?.data, showInvite]);
+  const scionMentions = scionMembers.users;
   const managerDisplayName = agents.find((agent) => agent.id === CANONICAL_MANAGER_AGENT_ID)?.display_name;
   const displayUsers = useMemo(() => {
-    const users = withCloudAgentAvatars(data?.users, rooms, cloudAvatarMetadata ?? cloudCatalog);
+    const users = withCloudAgentAvatars(
+      data?.users,
+      rooms,
+      activeConversation?.cloud_agent?.provider === "scion" ? cloudCatalog : (cloudAvatarMetadata ?? cloudCatalog),
+    );
+    for (const member of scionMentions) {
+      const index = users.findIndex((user) => user.id === member.id);
+      if (index < 0) users.push(member);
+      else users[index] = { ...users[index], ...member };
+    }
     return managerDisplayName
       ? users.map((user) =>
           localIdentitiesMatch(user.id, CANONICAL_MANAGER_AGENT_ID)
@@ -754,7 +816,15 @@ export function useConversationController({
             : user,
         )
       : users;
-  }, [data?.users, rooms, cloudAvatarMetadata, cloudCatalog, managerDisplayName]);
+  }, [
+    data?.users,
+    rooms,
+    cloudAvatarMetadata,
+    cloudCatalog,
+    managerDisplayName,
+    activeConversation?.cloud_agent?.provider,
+    scionMentions,
+  ]);
   const usersById = useMemo(() => buildUsersById(displayUsers), [displayUsers]);
 
   useEffect(() => {
@@ -783,10 +853,6 @@ export function useConversationController({
       });
     });
   }, [agents, handleOpenCSGRuntimeAuthenticationError, managerProfile, rooms, usersById]);
-  const activeConversation = useMemo(
-    () => data?.rooms.find((item) => item.id === activeConversationId) ?? null,
-    [data, activeConversationId],
-  );
   const cloudTask = activeConversation?.cloud_agent;
   const cloudAgentOnline =
     cloudTask && cloudCatalog
@@ -834,10 +900,6 @@ export function useConversationController({
     [threadGroups],
   );
   const roomCount = rooms.length;
-  const selectedConversation = activePane.type === WorkspacePaneTypes.conversation ? activeConversation : null;
-  const showInvite = Boolean(
-    selectedConversation && !isDirectConversation(selectedConversation) && sidePanelState.activePanel === "members",
-  );
   const activeChannel =
     selectedConversation && !isDirectConversation(selectedConversation) ? selectedConversation : null;
   const selectedConversationID = selectedConversation?.id ?? "";
@@ -1029,22 +1091,12 @@ export function useConversationController({
         .map((id) => resolveUserByLocalIdentity(id, usersById))
         .filter((user): user is IMUser => Boolean(user))
     : [];
-  const inviteCandidates = roomInviteCandidates(activeConversation, displayUsers, agents);
+  const inviteCandidates = [
+    ...roomInviteCandidates(activeConversation, displayUsers, agents),
+    ...scionMembers.candidates,
+  ];
   const inviteActionLabel = t("memberManagement");
 
-  const scionMentions = useMemo(
-    () =>
-      (activeConversation?.scion_remote_members ?? []).map(
-        (member): IMUser => ({
-          id: scionChatUserID(member.agent_id),
-          name: member.name,
-          display_name: member.name + " · Scion",
-          role: "cloud",
-          avatar: "/icons/csgscion.svg",
-        }),
-      ),
-    [activeConversation?.scion_remote_members],
-  );
   const mentionCandidates = useMemo(() => {
     if (!data || !composerMentionState || activeConversation?.cloud_agent) {
       return [];
@@ -2178,10 +2230,14 @@ export function useConversationController({
     setSubmitError("");
     setMemberActionError("");
     try {
+      const remote = scionMembers.candidates.filter((member) => userIDs.includes(member.id));
       const updated = await inviteRoomUsersRequest({
         room_id: roomID,
         inviter_id: data.current_user_id,
-        user_ids: userIDs,
+        user_ids: userIDs.filter((id) => !remote.some((member) => member.id === id)),
+        ...(remote.length
+          ? { scion_remote_members: remote.map((member) => ({ agent_id: member.scion!.agentID })) }
+          : {}),
         locale,
       });
       setBootstrapData((current) => upsertConversationInData(current, updated));
@@ -2211,12 +2267,15 @@ export function useConversationController({
     setMemberActionBusyID(memberID);
     setMemberActionError("");
     try {
-      const updated = await removeRoomUserRequest({
-        room_id: activeConversation.id,
-        inviter_id: data.current_user_id,
-        member_id: memberID,
-        locale,
-      });
+      const remote = scionMentions.find((member) => member.id === memberID)?.scion;
+      const updated = remote
+        ? await changeScionMember(roomID, remote.agentID, true)
+        : await removeRoomUserRequest({
+            room_id: activeConversation.id,
+            inviter_id: data.current_user_id,
+            member_id: memberID,
+            locale,
+          });
       setBootstrapData((current) => upsertConversationInData(current, updated));
       if (activeRoomIDRef.current === roomID) setComposerError("");
     } catch (err) {
@@ -2731,7 +2790,8 @@ export function useConversationController({
                   ...roomExternalMessageCandidates(activeConversation, displayUsers, agents),
                 ]),
               ],
-              members: activeConversationMembers,
+              members: [...activeConversationMembers, ...scionMentions],
+              scionError: scionRegistry?.isError ? t("scionRegistryFailed") : "",
               currentUserID: data.current_user_id || "",
               inviteUserIDs,
               inviteBusy,

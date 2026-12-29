@@ -127,6 +127,7 @@ import { avatarFallbackText } from "@/shared/avatar";
 import type { RelayPublicationController } from "@/hooks/workspace/useRelayPublication";
 import { RelayPublication } from "../RelayPublication";
 import { AgenticHubChannel } from "../RelayPublication/AgenticHubChannel";
+import { ScionPublication } from "../RelayPublication/ScionPublication";
 import type { AgentTemplatePublishTarget } from "@/api/hub";
 import {
   StatusBadge,
@@ -2890,11 +2891,11 @@ function AgentChannelsSection({
   const disconnectBusy = busyKey.endsWith(":feishu:disconnect");
   const statusLabel = connected ? t("feishuConnected") : pending ? t("feishuPending") : t("feishuDisconnected");
   const statusIcon = connected ? (
-    <CheckCircle2 aria-hidden="true" size="var(--space-4)" />
+    <CheckCircle2 aria-hidden="true" size={16} />
   ) : pending ? (
-    <CircleDashed aria-hidden="true" size="var(--space-4)" />
+    <CircleDashed aria-hidden="true" size={16} />
   ) : (
-    <Link2 aria-hidden="true" size="var(--space-4)" />
+    <Link2 aria-hidden="true" size={16} />
   );
   const connectLabel = connected ? t("feishuReconnect") : t("feishuConnect");
   const canStart = Boolean(onStartFeishuConnect);
@@ -2943,7 +2944,7 @@ function AgentChannelsSection({
               disabled={actionBusy}
               onClick={() => window.open(connectURL, "_blank", "noopener,noreferrer")}
             >
-              <ExternalLink aria-hidden="true" size="var(--space-4)" />
+              <ExternalLink aria-hidden="true" size={16} />
               {t("feishuOpenConnection")}
             </Button>
           ) : null}
@@ -2956,11 +2957,7 @@ function AgentChannelsSection({
             disabled={!canStart || actionBusy}
             onClick={() => onStartFeishuConnect?.(item)}
           >
-            {connected ? (
-              <RefreshCw aria-hidden="true" size="var(--space-4)" />
-            ) : (
-              <Link2 aria-hidden="true" size="var(--space-4)" />
-            )}
+            {connected ? <RefreshCw aria-hidden="true" size={16} /> : <Link2 aria-hidden="true" size={16} />}
             {connectLabel}
           </Button>
           {connected ? (
@@ -2973,7 +2970,7 @@ function AgentChannelsSection({
               disabled={!canDisconnect || actionBusy}
               onClick={() => onDisconnectFeishu?.(item)}
             >
-              <Unlink2 aria-hidden="true" size="var(--space-4)" />
+              <Unlink2 aria-hidden="true" size={16} />
               {disconnectLabel}
             </Button>
           ) : null}
@@ -2989,6 +2986,15 @@ function AgentChannelsSection({
           t={t}
         />
       ) : null}
+      {relayPublication && (
+        <ScionPublication
+          key={String(item.id)}
+          agentID={relayPublication.agentID}
+          agentName={String(item.name || "")}
+          supported={readOnlyRelaySupported}
+          t={t}
+        />
+      )}
     </section>
   );
 }

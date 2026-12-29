@@ -184,6 +184,7 @@ function renderConversationController(
     authStatuses?: Parameters<typeof useConversationController>[0]["authStatuses"];
     cloudCatalog?: Parameters<typeof useConversationController>[0]["cloudCatalog"];
     cloudAvatarMetadata?: Parameters<typeof useConversationController>[0]["cloudAvatarMetadata"];
+    scionRegistry?: Parameters<typeof useConversationController>[0]["scionRegistry"];
     addedCloudAgentIDs?: readonly string[];
     locale?: "en" | "zh";
     t?: TranslateFn;
@@ -226,6 +227,7 @@ function renderConversationController(
         authStatuses: options.authStatuses ?? {},
         cloudCatalog,
         cloudAvatarMetadata: options.cloudAvatarMetadata,
+        scionRegistry: options.scionRegistry,
         addedCloudAgentIDs,
         data,
         locale: options.locale ?? "en",
@@ -2326,6 +2328,47 @@ describe("useConversationController", () => {
       locale: "en",
     });
     expect(result.current.conversationViewProps.memberPanelProps).not.toBeNull();
+  });
+
+  it("invites selected local and Scion members together without mixing their identities", async () => {
+    const conversation = {
+      ...directConversation,
+      type: RoomTypes.scion,
+      scion_repository: "acme/demo",
+      is_direct: false,
+      members: ["u-admin", "u-dev"],
+    };
+    const remote = {
+      agent_id: "remote-dev",
+      canonical_name: "acme/dev",
+      display_name: "Dev",
+      namespace: "acme",
+      description: "",
+      created_by: "alice",
+      favorite: true,
+      avatar: "avatar/3D-2.png",
+      capacity: { online_workers: 0, schedulable_slots: 0 },
+      intake: { state: "accepting" },
+      repo_scope_policy: { mode: "namespace_all" },
+      version_detail: {},
+    };
+    apiMocks.inviteRoomUsersRequest.mockResolvedValue(conversation);
+    const { result } = renderConversationController({
+      data: groupConversationData(conversation),
+      agents: [{ id: "agent-qa" }],
+      scionRegistry: { data: { agents: [remote], owner: "alice" }, isError: false },
+    });
+    act(() => result.current.conversationViewProps.onInviteAction());
+    act(() =>
+      result.current.conversationViewProps.memberPanelProps?.onInviteUserIDsChange(["u-qa", "user-scion-remote-dev"]),
+    );
+    await act(async () => result.current.conversationViewProps.memberPanelProps?.onInvite());
+    expect(apiMocks.inviteRoomUsersRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        user_ids: ["u-qa"],
+        scion_remote_members: [{ agent_id: "remote-dev" }],
+      }),
+    );
   });
 
   it("retains invitation selection after failure and prevents duplicate submissions", async () => {
