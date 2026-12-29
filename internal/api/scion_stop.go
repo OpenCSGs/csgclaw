@@ -101,7 +101,7 @@ func (h *Handler) cancelScionExecution(ctx context.Context, room apitypes.Room, 
 	}
 	source, ok := h.im.ScionCoordinatorRequest(room.ID, room.CoordinatorID, in.SourceID)
 	if !ok {
-		return result, errors.New("stopping work requires a current human request addressed to the coordinator")
+		return result, errors.New("Use the latest human request in this discussion. Read and acknowledge new messages, then pass its ID as source_message_id. Do not repeat a superseded request")
 	}
 	c, err := h.connectScionAsAgent(ctx, room, actor)
 	if err != nil {

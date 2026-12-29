@@ -30,6 +30,60 @@ func (c *scionStopClient) Call(ctx context.Context, name string, args map[string
 	return c.testScion.Call(ctx, name, args, out)
 }
 
+func TestScionStopCorrectionDuringActiveTurn(t *testing.T) {
+	h, room, remote := repositoryTestRoom(t)
+	remote.issues[38] = scionIssue{Number: 38, Kind: "epic", State: "open"}
+	remote.issues[39] = scionIssue{Number: 39, Parent: 38, State: "open", Lane: "ready"}
+	remote.issues[40] = scionIssue{Number: 40, Parent: 38, State: "open", Lane: "blocked"}
+	send := func(text string) string {
+		t.Helper()
+		m, err := h.im.CreateMessage(im.CreateMessageRequest{RoomID: room.ID, SenderID: "admin", Content: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.ID
+	}
+	root := send("开发和测试")
+	for _, n := range []int{39, 40} {
+		if err := h.im.LinkScionIssue(room.ID, n, root, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := send("取消 #40")
+	if _, admitted, err := h.im.AdmitAutonomousNotification(room.ID, first, "pt-manager"); err != nil || !admitted {
+		t.Fatal("missing active turn", err)
+	}
+	earlier := send("取消 38 这个")
+	latest := send("取消 38 这个\n只要取消这个就行")
+	bind := func(actor, operation, source string) string {
+		t.Helper()
+		args := map[string]any{"operation": operation, "source_message_id": source}
+		if err := h.scopeAppPlatformRoomConversation(actor, "room_scion_work", roomToolConversation(t, room.ID, ""), first, args); err != nil {
+			t.Fatal(err)
+		}
+		return args["source_message_id"].(string)
+	}
+	if bind("agent-manager", "cancel", latest) != first {
+		t.Fatal("unread correction authorized a stop")
+	}
+	page, err := h.im.PrepareUnread(room.ID, "pt-manager", "", 50, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.im.AcknowledgeUnread(apitypes.UnreadAck{RoomID: room.ID, ParticipantID: "pt-manager", Token: page.Token}); err != nil {
+		t.Fatal(err)
+	}
+	if bind("agent-manager", "cancel", earlier) != first || bind("agent-dev", "cancel", latest) != first ||
+		bind("agent-manager", "close", latest) != first || bind("agent-manager", "assign", latest) != first {
+		t.Fatal("a stale request, another Agent or a different operation was rebound")
+	}
+	input := scionWorkInput{Operation: "cancel", Number: 38, All: true, SourceID: bind("agent-manager", "cancel", latest)}
+	out, err := h.scionConversation(t.Context(), room.ID, "manager", input, false)
+	if err != nil || !slices.Equal(out.(scionStopResult).Stopped, []int{39, 40}) || remote.closed != 0 {
+		t.Fatal("the latest correction should stop the linked work", out, err)
+	}
+}
+
 func TestScionStopCorrectionUsesTypedEpicAfterSelectedIssue(t *testing.T) {
 	h, room, remote := repositoryTestRoom(t)
 	remote.issues[35] = scionIssue{Number: 35, Kind: "epic", State: "open"}

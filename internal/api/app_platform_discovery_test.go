@@ -93,6 +93,12 @@ func TestPlatformDiscoveryPermissions(t *testing.T) {
 	if !slices.Equal(names, []string{"room_task_create"}) {
 		t.Fatal(names)
 	}
+	var help mcp.Tool
+	callTaskTool(t, manager, discoverPlatform, map[string]any{"query": "room_task_create", "help": true}, &help)
+	if help.Name != "room_task_create" || help.InputSchema == nil {
+		t.Fatal("missing tool help", help)
+	}
+	denyTaskTool(t, worker, discoverPlatform, map[string]any{"query": "room_task_create", "help": true})
 	denyTaskTool(t, manager, discoverPlatform, query("unknown operation"))
 	denyTaskTool(t, manager, discoverPlatform, map[string]any{"query": 42})
 	denyTaskTool(t, manager, "browser_list", map[string]any{"room_id": 42})
@@ -131,6 +137,49 @@ func TestPlatformDiscoveryPermissions(t *testing.T) {
 	h.registerAppPlatformTools(id)
 	if !reflect.DeepEqual(before, list()) {
 		t.Fatal("rollback changed original definitions")
+	}
+}
+
+func TestPlatformArgumentFeedback(t *testing.T) {
+	h, room, _ := repositoryTestRoom(t)
+	h.appPlatformAgents = make(map[string]string)
+	const actor = "agent-manager"
+	h.registerAppPlatformTools(actor)
+	tool := h.apps.PlatformTools(actor)["room_scion_work"]
+	schema := tool.InputSchema.(map[string]any)
+	called := false
+	h.platformBatch = []apps.PlatformRegistration{}
+	h.addScopedPlatformTool(func(_ string, name string, _ *mcp.CallToolRequest, args map[string]any) error {
+		return h.scopeAppPlatformRoomConversation(actor, name, roomToolConversation(t, room.ID, ""), "source", args)
+	}, actor, tool.Name, tool.Description, schema["properties"].(map[string]any), schema["required"].([]string), false,
+		func(context.Context, *mcp.CallToolRequest, map[string]any) (any, error) {
+			called = true
+			return nil, nil
+		})
+	handler := h.platformBatch[0].Handler
+	for _, tc := range []struct {
+		input string
+		want  string
+	}{
+		{`{"title":"播客页面开发","kind":"feature","parent":38}`, `operation="create"`},
+		{`{"operation":"private-value"}`, "one of"},
+		{`{"operation":"assign","number":"private-value"}`, "number. Expected integer >= 1"},
+		{`{"operation":"create","blocked_by":[0]}`, "blocked_by. Expected array of integer >= 1"},
+		{`{"operation":"create","kind":"private-value"}`, "kind. Expected one of"},
+		{`{"operation":"create","private-value":"x"}`, "unexpected field"},
+	} {
+		result, err := handler(t.Context(), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: json.RawMessage(tc.input)}})
+		if err != nil || !result.IsError || called {
+			t.Fatal("invalid arguments reached the handler", err)
+		}
+		msg := result.Content[0].(*mcp.TextContent).Text
+		if !strings.Contains(msg, tc.want) || strings.Contains(msg, "private-value") {
+			t.Fatalf("expected %q without argument values, got %q", tc.want, msg)
+		}
+	}
+	result, err := handler(t.Context(), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: json.RawMessage(`{"operation":"create","title":"播客页面开发","parent":38}`)}})
+	if err != nil || result.IsError || !called {
+		t.Fatal("corrected call failed", err)
 	}
 }
 

@@ -42,7 +42,7 @@ python3 scripts/compare-manager-requests.py origin/main HEAD
 默认保持现有工具列表。
 启动服务前设置 `CSGCLAW_TOOL_DISCOVERY=1` 可以启用按需加载，取消变量并重启即可恢复。
 启用后，支持命名空间且没有原生工具搜索的请求会按当轮内容预加载工具。
-模型也能调用 `discover_platform_tools` 查找其他有权限的工具。
+模型也能调用 `discover_platform_tools` 查找其他有权限的工具。用精确工具名作为 `query` 并传 `help=true` 查看参数。对 `room_scion_work` 和 `room_scion_inspect`，可再传 `operation` 查看单项操作。
 如果必须先查找再调用，可能多一次模型请求，完整任务的输入量也可能增加。
 单独运行以下测试检查真实 Codex 进程发出的工具定义和请求次数。
 

@@ -12,12 +12,78 @@ import (
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/apps"
 	"csgclaw/internal/im"
+	agentruntime "csgclaw/internal/runtime"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestScionMCPNativeTools(t *testing.T) {
 	for _, direct := range []bool{false, true} {
 		t.Run(fmt.Sprintf("direct=%v", direct), func(t *testing.T) { testScionMCPNativeTools(t, direct) })
+	}
+}
+
+func TestScionToolHelpByOperation(t *testing.T) {
+	h, room, _ := repositoryTestRoom(t)
+	h.appPlatformAgents = make(map[string]string)
+	const actor = "agent-manager"
+	for name, operations := range scionOperations {
+		for op := range operations {
+			args := map[string]any{"room_id": room.ID, "name": name, "operation": op}
+			help, err := h.scionTools(t.Context(), actor, args)
+			if err != nil {
+				t.Fatal(name, op, err)
+			}
+			schema := help.(map[string]any)["inputSchema"].(map[string]any)
+			fields := schema["properties"].(map[string]any)
+			if op == "create" && (!slices.Contains(schema["required"].([]string), "title") ||
+				fields["operation"].(map[string]any)["const"] != "create" || fields["parent"] == nil || fields["close_reason"] != nil) {
+				t.Fatal("expected focused create help", schema)
+			}
+		}
+	}
+	args := map[string]any{"room_id": room.ID, "name": "room_scion_work"}
+	if _, err := h.scionTools(t.Context(), "agent-outsider", args); err == nil {
+		t.Fatal("outsider obtained room help")
+	}
+	records := h.svc.(appTaskTestRecords).records
+	a := records[actor]
+	a.RuntimeOptions = map[string]any{agentruntime.ToolStatesOption: map[string]any{"room_scion_work": false}}
+	records[actor] = a
+	if _, err := h.scionTools(t.Context(), actor, args); err == nil {
+		t.Fatal("disabled tool disclosed")
+	}
+}
+
+func TestScionNativeIssueCreationLinksRoomChild(t *testing.T) {
+	h, room, _ := repositoryTestRoom(t)
+	msg, err := h.im.CreateMessage(im.CreateMessageRequest{RoomID: room.ID, SenderID: "admin", Content: "Create a test issue"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := mcp.NewServer(&mcp.Implementation{Name: "scion", Version: "1"}, nil)
+	server.AddTool(&mcp.Tool{Name: "issue_create", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{StructuredContent: map[string]any{"repo": room.ScionRepository, "number": 40, "parent_number": 38, "kind": "task", "title": "Test", "state": "open"}}, nil
+	})
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := server.Connect(t.Context(), st, nil); err != nil {
+		t.Fatal(err)
+	}
+	client, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(t.Context(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.scionRooms.connect = func(context.Context, apitypes.Room) (scionClient, error) {
+		return scionAgentSession{scionClient: scionSession{client}}, nil
+	}
+	args := map[string]any{"name": "issue_create", "source_message_id": "spoofed"}
+	if err := h.scopeAppPlatformRoomConversation("agent-manager", "room_scion_call", roomToolConversation(t, room.ID, ""), msg.ID, args); err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.scionMCP(t.Context(), "agent-manager", room.ID, scionMCPRequest{
+		name: "issue_create", arguments: json.RawMessage(`{"parent":38,"title":"Test"}`), sourceID: platformText(args, "source_message_id"),
+	})
+	if err != nil || h.im.ScionIssueTopic(room.ID, 40) != msg.ID {
+		t.Fatal("native creation should link the child to the active topic", err)
 	}
 }
 
@@ -143,6 +209,11 @@ func testScionMCPNativeTools(t *testing.T, direct bool) {
 	}
 	if got := run(scionMCPRequest{}).([]string); len(got) != 18 || !slices.IsSorted(got) {
 		t.Fatal(got)
+	}
+	h.appPlatformAgents = make(map[string]string)
+	catalog, err := h.scionTools(ctx, agentID, map[string]any{"room_id": room.ID})
+	if err != nil || !slices.Contains(catalog.([]string), "room_scion_work") || !slices.Contains(catalog.([]string), "issue_get") {
+		t.Fatal("missing local or native tools", catalog, err)
 	}
 	if got := run(scionMCPRequest{query: "NEW_READ"}).([]string); len(got) != 12 {
 		t.Fatal(got)

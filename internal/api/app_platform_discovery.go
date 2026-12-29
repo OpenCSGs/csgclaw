@@ -50,10 +50,12 @@ func platformGroup(name string) string {
 func (h *Handler) platformCatalog(id string) map[string]*mcp.Tool {
 	h.registerAppPlatformTools(id)
 	tools := h.apps.PlatformTools(id)
+	agent, _ := h.svc.Agent(id)
 	manager := h.agentPlatformManager(id)
 	readOnly := h.connectorReadOnlyAgent(id)
 	for name, t := range tools {
-		if (!manager && managerOperation(name)) || (readOnly && (t.Annotations == nil || !t.Annotations.ReadOnlyHint)) {
+		if !agentruntime.ToolEnabled(agent.RuntimeOptions, platformToolControlID(name)) ||
+			(!manager && managerOperation(name)) || (readOnly && (t.Annotations == nil || !t.Annotations.ReadOnlyHint)) {
 			delete(tools, name)
 		}
 	}
@@ -85,8 +87,19 @@ func selectPlatformTools(tools map[string]*mcp.Tool, query string) []string {
 }
 
 func (h *Handler) registerPlatformDiscovery(id string) {
-	h.addAppPlatformTool(id, discoverPlatform, "Load authorized tools for this turn by exact name, description substring (up to 8) or capability group. Use room_scion_tools for the full upstream Scion catalog. Call the returned names directly.", platformTextFields("query"), []string{"query"}, true, func(_ context.Context, _ *mcp.CallToolRequest, args map[string]any) (any, error) {
-		names := selectPlatformTools(h.platformCatalog(id), platformText(args, "query"))
+	fields := platformTextFields("query", "operation")
+	fields["help"] = map[string]any{"type": "boolean", "description": "Return the exact tool's parameters. For a multi-operation tool, optionally specify operation."}
+	h.addAppPlatformTool(id, discoverPlatform, "Find authorized tools by group, name or description. Use an exact name with help=true for parameters.", fields, []string{"query"}, true, func(_ context.Context, _ *mcp.CallToolRequest, args map[string]any) (any, error) {
+		catalog := h.platformCatalog(id)
+		query := platformText(args, "query")
+		if help, _ := args["help"].(bool); help || platformText(args, "operation") != "" {
+			tool := catalog[query]
+			if tool == nil {
+				return nil, fmt.Errorf("use an exact available tool name for help")
+			}
+			return platformToolHelp(tool, platformText(args, "operation"))
+		}
+		names := selectPlatformTools(catalog, query)
 		if len(names) == 0 {
 			return nil, fmt.Errorf("No matching tools are available. Continue with the current toolset.")
 		}

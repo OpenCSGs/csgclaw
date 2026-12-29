@@ -73,8 +73,11 @@ func (h *Handler) addScopedPlatformTool(scope platformRoomScope, agentID, name, 
 				return platformToolFailure(err), nil
 			}
 		}
-		if schemaErr != nil || resolved.Validate(args) != nil {
-			return platformToolFailure(fmt.Errorf("invalid tool arguments")), nil
+		if schemaErr != nil {
+			return platformToolFailure(fmt.Errorf("%s: tool schema unavailable", name)), nil
+		}
+		if resolved.Validate(args) != nil {
+			return platformToolFailure(platformArgumentError(name, resolved.Schema(), args)), nil
 		}
 		result, err := handler(ctx, request, args)
 		if err != nil {
@@ -205,6 +208,14 @@ func (h *Handler) scopeAppPlatformRoomConversation(agentID, name, conversation, 
 		}
 		args["room_id"] = roomID
 		if name == "room_scion_work" {
+			correction := platformText(args, "source_message_id")
+			if platformText(args, "operation") == "cancel" && correction != "" && correction != sourceID &&
+				h.im.ScionStopCorrection(roomID, h.agentPlatformParticipant(agentID), sourceID, correction) {
+				sourceID = correction
+			}
+			args["source_message_id"] = sourceID
+		}
+		if name == "room_scion_call" && platformText(args, "name") == "issue_create" {
 			args["source_message_id"] = sourceID
 		}
 		return nil

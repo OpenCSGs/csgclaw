@@ -243,6 +243,32 @@ func (s *Service) ScionCoordinatorRequest(roomID, coordinator, source string) (M
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	room := s.rooms[roomID]
+	return s.scionCoordinatorRequestLocked(room, coordinator, source)
+}
+
+// A coordinator may act on a correction read during the same turn. Require
+// the original human sender, discussion and an acknowledged inbox page.
+func (s *Service) ScionStopCorrection(roomID, coordinator, source, correction string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	room := s.rooms[roomID]
+	if room == nil || room.AutonomousState == nil {
+		return false
+	}
+	coordinator = s.resolveRoomUserIDLocked(coordinator)
+	original, ok := s.scionHumanRequestLocked(room, coordinator, source)
+	if !ok {
+		return false
+	}
+	latest, ok := s.scionCoordinatorRequestLocked(room, coordinator, correction)
+	if !ok || original.SenderID != latest.SenderID || threadRootID(original) != threadRootID(latest) {
+		return false
+	}
+	cursor := room.AutonomousState.Cursors[autonomousCursorKey(coordinator, threadRootID(original))]
+	return latest.RoomSequence > original.RoomSequence && latest.RoomSequence <= cursor.ReadThrough
+}
+
+func (s *Service) scionHumanRequestLocked(room *Room, coordinator, source string) (Message, bool) {
 	if room == nil || !room.IsScion() || room.Archived || room.CoordinatorID != coordinator || source == "" {
 		return Message{}, false
 	}
@@ -256,6 +282,15 @@ func (s *Service) ScionCoordinatorRequest(roomID, coordinator, source string) (M
 		!shouldNotifyParticipant(*room, user, m, coordinator) {
 		return Message{}, false
 	}
+	return m, true
+}
+
+func (s *Service) scionCoordinatorRequestLocked(room *Room, coordinator, source string) (Message, bool) {
+	m, ok := s.scionHumanRequestLocked(room, coordinator, source)
+	if !ok {
+		return Message{}, false
+	}
+	i := messageIndexByID(room.Messages, source)
 	for _, newer := range room.Messages[i+1:] {
 		if threadRootID(newer) == threadRootID(m) && publicAutonomousMessage(newer) && humanRole(s.users[newer.SenderID].Role) {
 			return Message{}, false

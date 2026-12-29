@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 type scionMCPRequest struct {
 	name, query string
+	sourceID    string
 	arguments   json.RawMessage
 	readOnly    bool
 }
@@ -22,19 +24,18 @@ type scionMCPRequest struct {
 func (h *Handler) registerScionMCPTools(agentID string) {
 	h.registerScionPeopleTool(agentID)
 	h.addAppPlatformTool(agentID, "room_scion_tools",
-		"Discover the current repository's native Scion MCP tools. Omit filters for every available name, use query to search names and descriptions, or name for one tool's full schema. Call it with room_scion_call.",
-		platformTextFields("room_id", "name", "query"), nil, true,
+		"List available room and native Scion tools, search with query, or get parameters with name. For room_scion_work or room_scion_inspect, add operation for focused help. Call room tools directly and native tools via room_scion_call.",
+		platformTextFields("room_id", "name", "query", "operation"), nil, true,
 		func(ctx context.Context, _ *mcp.CallToolRequest, args map[string]any) (any, error) {
-			return h.scionMCP(ctx, agentID, platformText(args, "room_id"), scionMCPRequest{
-				name: platformText(args, "name"), query: platformText(args, "query"),
-			})
+			return h.scionTools(ctx, agentID, args)
 		})
 
 	readOnly := h.connectorReadOnlyAgent(agentID)
 	fields := platformTextFields("room_id", "name")
+	fields["source_message_id"] = map[string]any{"type": "string", "description": "Supplied by the active turn for issue creation."}
 	fields["arguments"] = map[string]any{"type": "object", "additionalProperties": true, "description": "The native arguments object from room_scion_tools, or {} for no arguments."}
 	h.addAppPlatformTool(agentID, "room_scion_call",
-		"Call a native Scion MCP tool by its exact name and arguments in the current repository as the current Agent, in direct chats or Scion rooms. Get its schema with room_scion_tools. Use issue_update for agreed issue metadata changes, including human assignees resolved with room_scion_people. Assignees replaces the whole list; read the issue before adding or removing people. CSGClaw verifies assignee updates by reading the issue back. Keep room Agent assignments, claims, handoffs, delivery and closure in room_scion_work.",
+		"Call a native Scion tool by name and arguments. Get its schema with room_scion_tools. Use issue_update for metadata. Use room_scion_work for room tasks, including creation, assignment, claims, delivery and closure.",
 		fields, []string{"name", "arguments"}, readOnly,
 		func(ctx context.Context, req *mcp.CallToolRequest, args map[string]any) (any, error) {
 			// Preserve nested arguments and integers beyond float64 precision.
@@ -43,9 +44,48 @@ func (h *Handler) registerScionMCPTools(agentID string) {
 				return nil, errors.New("provide a Scion tool name and arguments object")
 			}
 			return h.scionMCP(ctx, agentID, platformText(args, "room_id"), scionMCPRequest{
-				name: platformText(args, "name"), arguments: raw.Arguments, readOnly: readOnly,
+				name: platformText(args, "name"), arguments: raw.Arguments, readOnly: readOnly, sourceID: platformText(args, "source_message_id"),
 			})
 		})
+}
+
+func (h *Handler) scionTools(ctx context.Context, agentID string, args map[string]any) (any, error) {
+	roomID := platformText(args, "room_id")
+	room, err := h.scionConversationRoom(roomID, h.agentPlatformParticipant(agentID), true)
+	if err != nil {
+		return nil, err
+	}
+	name, query := platformText(args, "name"), strings.ToLower(platformText(args, "query"))
+	operation := platformText(args, "operation")
+	if operation != "" && name == "" {
+		return nil, errors.New("provide name with operation, e.g. name=room_scion_work, operation=create")
+	}
+	var local []string
+	for key, tool := range h.platformCatalog(agentID) {
+		if !strings.HasPrefix(key, "room_scion_") || key == "room_scion_remote" && !usesRepositoryScionIssues(room) {
+			continue
+		}
+		if key == name {
+			return platformToolHelp(tool, operation)
+		}
+		if name == "" && strings.Contains(strings.ToLower(key+" "+tool.Description), query) {
+			local = append(local, key)
+		}
+	}
+	if strings.HasPrefix(name, "room_scion_") || operation != "" {
+		return nil, errors.New("room tool unavailable. List available tools with room_scion_tools")
+	}
+	if name == "" && strings.HasPrefix(query, "room_scion_") {
+		slices.Sort(local)
+		return local, nil
+	}
+	result, err := h.scionMCP(ctx, agentID, roomID, scionMCPRequest{name: name, query: query})
+	if err != nil || name != "" {
+		return result, err
+	}
+	names := append(local, result.([]string)...)
+	slices.Sort(names)
+	return slices.Compact(names), nil
 }
 
 func (h *Handler) scionMCP(ctx context.Context, agentID, roomID string, in scionMCPRequest) (any, error) {
@@ -103,6 +143,20 @@ func (h *Handler) scionMCP(ctx context.Context, agentID, roomID string, in scion
 	// A writable session delegates tool resolution and authorization directly
 	// to Scion, without fetching the entire catalog before every operation.
 	result, err := in.call(ctx, session)
+	if err == nil && in.name == "issue_create" && usesRepositoryScionIssues(room) && in.sourceID != "" &&
+		h.participantBridgeTargetForRoomMember(actor).matches(room.CoordinatorID) {
+		// Native creation can be used as a fallback. Keep the confirmed
+		// child in the original topic so later group actions include it.
+		var issue scionIssue
+		raw, marshalErr := json.Marshal(result.StructuredContent)
+		if marshalErr == nil && json.Unmarshal(raw, &issue) == nil && issue.Parent > 0 && issue.Number > 0 &&
+			issue.State == "open" && scionIdentityRepoKey(issue.Repository) == scionIdentityRepoKey(room.ScionRepository) {
+			if err := h.im.LinkScionIssue(room.ID, issue.Number, in.sourceID, 0); err != nil {
+				return nil, fmt.Errorf("issue #%d was created but could not be linked to this room. Inspect it before retrying", issue.Number)
+			}
+			h.scionIssueEvent(room, actor, issue.Number, "created", "", issue.Title, "")
+		}
+	}
 	if err == nil && (in.name == "issue_comment" || in.name == "review_comment") {
 		// Native comments can include file positions and other arguments not
 		// covered by room_scion_work. Use the confirmed ID for the room link.
