@@ -13,9 +13,9 @@ import {
 } from "@/models/agents";
 import type { CloudAgent } from "@/models/cloudAgents";
 import { resolveUserByLocalIdentity, type TranslateFn, type UsersById } from "@/models/conversations";
-import { resolveTeamAvatarMembers, type WorkspaceTeam } from "@/models/tasks";
+import { resolveTeamAvatarMembers, teamMemberIDs, type WorkspaceTeam } from "@/models/tasks";
 import { classNames } from "@/shared/lib/classNames";
-import type { TaskTarget } from "../../taskTarget";
+import { squadMembers, type TaskTarget } from "../../taskTarget";
 import { SquadPicker } from "./SquadPicker";
 import { TargetList, type TargetFilter } from "./TargetList";
 import styles from "./TargetPicker.module.css";
@@ -94,6 +94,8 @@ export function TargetPicker({
   const selectedAgent = value.kind === "agent" ? local.find((item) => item.id === value.id) : undefined;
   const selectedCloud = value.kind === "cloud" ? cloudAgents.find((item) => item.id === value.id) : undefined;
   const selectedTeam = value.kind === "team" ? teams.find((item) => item.id === value.id) : undefined;
+  const squadIDs = value.kind === "squad" ? squadMembers(value, manager?.id) : [];
+  const squadLeader = value.kind === "squad" ? (value.leader ?? manager?.id) : selectedTeam?.lead_agent_id;
   const self = usersById && currentUserID ? resolveUserByLocalIdentity(currentUserID, usersById) : undefined;
   const soloMembers = [
     { id: currentUserID || "self", name: self?.name || "", avatar: self?.avatar, accent_hex: self?.accent_hex },
@@ -104,7 +106,7 @@ export function TargetPicker({
     value.kind === "solo"
       ? soloName
       : value.kind === "squad"
-        ? t("iaSquadChip", { count: value.members.length + 1 })
+        ? t("iaSquadChip", { count: squadIDs.length })
         : selectedCloud?.name || selectedAgent?.name || selectedTeam?.title;
   const triggerLabel = !triggerName
     ? t(local.length ? "taskEntryMissingTarget" : "iaTargetEmptyAll")
@@ -186,7 +188,9 @@ export function TargetPicker({
                 members={
                   value.kind === "solo"
                     ? soloMembers
-                    : [...soloMembers, ...local.filter((item) => value.members.includes(item.id))]
+                    : [...local, ...cloudAgents]
+                        .filter((item) => squadIDs.includes(item.id))
+                        .sort((a, b) => Number(b.id === squadLeader) - Number(a.id === squadLeader))
                 }
                 showCountBadge={false}
                 size={22}
@@ -237,10 +241,12 @@ export function TargetPicker({
         {mode !== "targets" && manager ? (
           <SquadPicker
             key={manager.id}
-            manager={manager}
             agents={local}
             visibleAgents={visibleAgents}
-            initialMembers={value.kind === "squad" ? value.members : selectedTeam ? selectedTeam.member_agent_ids : []}
+            initialMembers={
+              value.kind === "squad" ? squadIDs : selectedTeam ? teamMemberIDs(selectedTeam) : [manager.id]
+            }
+            initialLeader={squadLeader || manager.id}
             repository={repository}
             query={query}
             onBack={() => switchView("targets")}

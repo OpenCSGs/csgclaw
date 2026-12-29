@@ -187,7 +187,7 @@ export function scionArtifact(room: string, task: string, commit: string, diff: 
 }
 
 export function scionRepositories(signal: AbortSignal, prefix = "") {
-  return get<{ repos: string[]; truncated: boolean }>(
+  return get<{ repos: string[]; truncated: boolean; owner?: string; last_activity_ms?: Record<string, number> }>(
     "/api/v1/connectors/scion/repositories?" + new URLSearchParams({ prefix }),
     { signal, cache: "no-store" },
   );

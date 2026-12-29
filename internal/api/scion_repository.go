@@ -73,7 +73,7 @@ func (h *Handler) handleScionRepositories(w http.ResponseWriter, r *http.Request
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	ctx := r.Context()
-	c, err := h.connectScion(ctx, apitypes.Room{})
+	c, owner, err := h.connectScionAccount(ctx, apitypes.Room{})
 	if errors.Is(err, errScionAccountRequired) {
 		writeCodedAPIError(w, http.StatusUnauthorized, "scion_account_required", err.Error())
 		return
@@ -85,9 +85,10 @@ func (h *Handler) handleScionRepositories(w http.ResponseWriter, r *http.Request
 	defer c.Close()
 	var result struct {
 		Repos []struct {
-			Name, MCP string
-			Archived  bool
-			Deleted   *int64 `json:"deleted_at_ms"`
+			Name, MCP    string
+			Archived     bool
+			Deleted      *int64 `json:"deleted_at_ms"`
+			LastActivity int64  `json:"last_activity_ms"`
 		}
 		Truncated bool
 	}
@@ -100,7 +101,7 @@ func (h *Handler) handleScionRepositories(w http.ResponseWriter, r *http.Request
 		return
 	}
 	repos := []string{}
-	seen := map[string]bool{}
+	activity := map[string]int64{}
 	for _, item := range result.Repos {
 		if item.Archived || item.Deleted != nil {
 			continue
@@ -113,12 +114,17 @@ func (h *Handler) handleScionRepositories(w http.ResponseWriter, r *http.Request
 			}
 			name = strings.TrimPrefix(item.MCP, prefix)
 		}
-		if scionRepoPath.MatchString(name) && !seen[name] {
-			repos = append(repos, name)
-			seen[name] = true
+		if !scionRepoPath.MatchString(name) {
+			continue
 		}
+		if _, seen := activity[name]; !seen {
+			repos = append(repos, name)
+		}
+		activity[name] = max(activity[name], item.LastActivity)
 	}
-	writeJSON(w, 200, map[string]any{"repos": repos, "truncated": result.Truncated})
+	writeJSON(w, 200, map[string]any{
+		"repos": repos, "truncated": result.Truncated, "owner": owner, "last_activity_ms": activity,
+	})
 }
 
 type scionEntry struct {

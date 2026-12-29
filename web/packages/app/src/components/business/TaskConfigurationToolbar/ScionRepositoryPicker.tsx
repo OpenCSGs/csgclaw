@@ -1,11 +1,14 @@
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, BookMarked, RefreshCw } from "lucide-react";
+import { ArrowLeft, RefreshCw, X } from "lucide-react";
 import { fetchAppDefinitions, fetchAppResources } from "@/api/apps";
 import { apiErrorCode } from "@/api/client";
 import { CLIDialog } from "@/components/business/Apps";
-import { Button, Combobox, TextInput } from "@/components/ui";
+import { Button, Combobox, IconButton, TextInput } from "@/components/ui";
 import type { TranslateFn } from "@/models/conversations";
+import { scionRepositoryChoices } from "@/models/scion";
+import { formatTaskUpdatedRelative } from "@/models/tasks";
+import { readRecentScionRepositories, rememberScionRepository } from "@/shared/storage/taskDirectories";
 import { useScionRepositories } from "./useScionRepositories";
 import styles from "./TaskConfigurationToolbar.module.css";
 
@@ -18,20 +21,24 @@ export function ScionRepositoryPicker({
   onChange,
   onBack,
   onCancel,
+  compact = false,
   disabled,
   t,
 }: {
-  onEscape: () => void;
+  onEscape?: () => void;
   value: string;
   initiallyOpen?: boolean;
-  onCancel: () => void;
+  onCancel?: () => void;
+  compact?: boolean;
   onBack: () => void;
   onChange: (value: string) => void;
   disabled: boolean;
   t: TranslateFn;
 }) {
   const restoreEntryFocus = useRef(false);
-  const [open, setOpen] = useState(initiallyOpen || !value);
+  const [open, setOpen] = useState(initiallyOpen ?? (!compact && !value));
+  const [query, setQuery] = useState("");
+  const [showAll, setShowAll] = useState(false);
   const [prefix, setPrefix] = useState("");
   const [filter, setFilter] = useState("");
   const repos = useScionRepositories({ enabled: open, filter });
@@ -58,7 +65,7 @@ export function ScionRepositoryPicker({
         t={t}
         onClose={() => {
           setOpen(false);
-          if (!value) onBack();
+          if (!value && !compact) onBack();
         }}
         onChanged={noConnectorChanges}
         onScionConnected={repos.refetch}
@@ -66,34 +73,42 @@ export function ScionRepositoryPicker({
     );
   }
   const label = value ? "Scion · " + value : t("scionChoose");
+  const available = repos.isError ? [] : (repos.data?.repos ?? []);
+  const recent = readRecentScionRepositories(repos.data?.owner);
+  const choices = scionRepositoryChoices(available, repos.data?.last_activity_ms, recent, query, showAll);
+  const canExpand = !query.trim() && (showAll || choices.length < available.length);
   return (
-    <div className={styles.root}>
+    <div className={compact ? styles.compactRepository : styles.root}>
       <Combobox
         open={open}
         onOpenChange={(next) => {
           setOpen(next);
-          if (!next) onCancel();
+          setQuery("");
+          setShowAll(false);
+          if (!next) onCancel?.();
         }}
+        onSearchChange={setQuery}
         disabled={disabled}
         size="sm"
         value={value}
         selectedLabel={
           <span className={styles.directoryLabel}>
-            <BookMarked size={16} aria-hidden="true" />
-            <span>{label}</span>
+            <img src="icons/csgscion.svg" width={16} height={16} alt="" />
+            <span>{compact ? value.split("/").at(-1) || t("scionRepo") : label}</span>
           </span>
         }
         triggerClassName={styles.directoryTrigger}
         triggerProps={{ "aria-label": t("scionRepo") }}
         triggerTooltip={label}
         contentProps={{
-          side: "top",
-          align: "start",
+          side: compact ? "bottom" : "top",
+          align: compact ? "end" : "start",
           onEscapeKeyDown: () => {
-            restoreEntryFocus.current = !value;
+            restoreEntryFocus.current = !value && !compact;
           },
           onCloseAutoFocus: (event) => {
-            if (!restoreEntryFocus.current) return;
+            if (!restoreEntryFocus.current || !onEscape) return;
+            restoreEntryFocus.current = false;
             event.preventDefault();
             onEscape();
           },
@@ -109,19 +124,30 @@ export function ScionRepositoryPicker({
             t("scionNoRepos")
           )
         }
-        options={(repos.isError ? [] : (repos.data?.repos ?? [])).map((repo) => ({
+        options={choices.map(({ repo, name, namespace, group, activity }) => ({
           value: repo,
           textValue: repo,
+          group: group && t(group),
+          tooltip: repo,
           label: (
-            <span className={styles.directoryLabel}>
+            <span className={styles.repositoryOption}>
+              <span className="sr-only">{repo}</span>
               <BookMarked size={16} aria-hidden="true" />
-              <span title={repo}>{repo}</span>
+              <span aria-hidden="true">
+                <span>{name}</span>
+                <small>{namespace}</small>
+              </span>
+              {group === "scionRecentlyActive" && activity > 0 && (
+                <small aria-hidden="true">
+                  {formatTaskUpdatedRelative(new Date(activity).toISOString(), document.documentElement.lang)}
+                </small>
+              )}
             </span>
           ),
         }))}
         onValueChange={(repo) => {
+          rememberScionRepository(repos.data?.owner, repo);
           onChange(repo);
-          setOpen(false);
         }}
         footer={
           <div className={styles.menuFooter}>
@@ -146,19 +172,30 @@ export function ScionRepositoryPicker({
               </div>
             )}
             <div className="flex items-center justify-between gap-2">
-              <Button size="sm" variant="tertiaryGray" onClick={onBack}>
-                <ArrowLeft size={14} />
-                {t("scionLocal")}
-              </Button>
               <Button
-                variant="tertiaryColor"
                 size="sm"
+                variant="tertiaryGray"
+                onClick={() => {
+                  setOpen(false);
+                  if (!compact || value) onBack();
+                }}
+              >
+                {compact && value ? <X size={14} /> : <ArrowLeft size={14} />}
+                {t(compact ? (value ? "scionRemoveRepository" : "cancel") : "scionLocal")}
+              </Button>
+              {canExpand && (
+                <Button size="sm" variant="tertiaryColor" onClick={() => setShowAll(!showAll)}>
+                  {t(showAll ? "scionRecentRepositories" : "scionAllRepositories")}
+                </Button>
+              )}
+              <IconButton
+                variant="tertiaryGray"
+                size="sm"
+                label={t("scionRefresh")}
+                icon={<RefreshCw size={14} />}
                 disabled={repos.isFetching || (needsConnection && connector.isFetching)}
                 onClick={() => void (needsConnection ? connector.refetch() : repos.refetch())}
-              >
-                <RefreshCw size={14} />
-                {t("scionRefresh")}
-              </Button>
+              />
             </div>
           </div>
         }

@@ -82,14 +82,21 @@ func (t scionTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func (h *Handler) connectScion(ctx context.Context, room apitypes.Room) (scionClient, error) {
+	client, _, err := h.connectScionAccount(ctx, room)
+	return client, err
+}
+
+func (h *Handler) connectScionAccount(ctx context.Context, room apitypes.Room) (scionClient, string, error) {
 	if h.scionRooms.connect != nil {
-		return h.scionRooms.connect(ctx, room)
+		client, err := h.scionRooms.connect(ctx, room)
+		return client, "", err
 	}
 	_, account, err := h.activeScionAccount(ctx)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return openScionSession(ctx, room.ScionRepository, account.Token)
+	client, err := openScionSession(ctx, room.ScionRepository, account.Token)
+	return client, account.Subject, err
 }
 
 func openScionSession(ctx context.Context, repo, token string) (scionClient, error) {

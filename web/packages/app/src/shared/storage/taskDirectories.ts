@@ -1,19 +1,33 @@
 import { driveConnectionKey, isHiddenPath, type DriveConnection } from "@/models/drive";
-import { TASK_DIRECTORIES_STORAGE_KEY } from "./keys";
+import { SCION_RECENT_REPOSITORIES_PREFIX, TASK_DIRECTORIES_STORAGE_KEY } from "./keys";
 import { writeWorkspacePreference } from "./workspacePreferences";
 
-export function readTaskDirectories(): string[] {
+function readPaths(key: string, limit: number): string[] {
   try {
-    const paths: unknown = JSON.parse(window.localStorage.getItem(TASK_DIRECTORIES_STORAGE_KEY) || "[]");
+    const paths: unknown = JSON.parse(window.localStorage.getItem(key) || "[]");
     return Array.isArray(paths)
       ? [...new Set(paths.filter((path): path is string => typeof path === "string" && Boolean(path.trim())))].slice(
           0,
-          20,
+          limit,
         )
       : [];
   } catch {
     return [];
   }
+}
+
+export function readTaskDirectories(): string[] {
+  return readPaths(TASK_DIRECTORIES_STORAGE_KEY, 20);
+}
+
+export function readRecentScionRepositories(owner?: string): string[] {
+  return owner ? readPaths(SCION_RECENT_REPOSITORIES_PREFIX + owner, 5) : [];
+}
+
+export function rememberScionRepository(owner: string | undefined, repo: string) {
+  if (!owner || !repo) return;
+  const recent = [repo, ...readRecentScionRepositories(owner).filter((path) => path !== repo)].slice(0, 5);
+  writeWorkspacePreference(SCION_RECENT_REPOSITORIES_PREFIX + owner, JSON.stringify(recent));
 }
 
 export function rememberTaskDirectory(path: string): string[] {

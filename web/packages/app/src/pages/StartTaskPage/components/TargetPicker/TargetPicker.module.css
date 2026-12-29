@@ -311,9 +311,12 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 8px 6px 0;
+  padding: var(--space-2) var(--space-2) 0 var(--space-1);
   flex: none;
   font-size: 13px;
+}
+.squadHead strong {
+  white-space: nowrap;
 }
 
 .squadEntryIcon {
@@ -326,8 +329,55 @@
   padding-left: 8px;
 }
 
-.squadHostRow {
-  cursor: default;
+.squadBody {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 1px;
+}
+
+.squadName {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.squadName .rowName {
+  flex: 0 1 auto;
+}
+
+.squadMeta {
+  color: var(--muted);
+  font-size: var(--text-xs-size);
+  line-height: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.squadLeaderBadge {
+  color: var(--primary);
+  font-weight: var(--font-weight-medium);
+}
+
+.squadLeaderRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--text-xs-size);
+}
+
+.squadLeaderRow > span {
+  flex: none;
+}
+
+.squadLeaderSelect {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .squadRow:focus-within {
@@ -419,30 +469,24 @@
     position: static;
   }
 
-  .popover[data-mode="squad"] .squadHead {
-    position: absolute;
-    inset: 11px auto auto 6px;
-    padding: 0;
-  }
-
-  .popover[data-mode="squad"] .squadHead strong,
   .popover[data-mode="name"] .searchField,
   .popover[data-mode="name"] .list {
     display: none;
   }
 
+  .popover[data-mode="squad"] .squadHead {
+    padding-top: var(--space-1);
+  }
+
   .popover[data-mode="squad"] .searchField {
-    margin-left: 38px;
+    margin-top: var(--space-1);
   }
 
   .footer,
   .squadFooter {
     padding-block: 4px;
   }
-}
-
-.remoteHeading {
-  color: var(--muted);
-  font: var(--text-xs-medium);
-  padding: var(--space-2) var(--space-3);
+  .squadFooter {
+    gap: var(--space-1);
+  }
 }

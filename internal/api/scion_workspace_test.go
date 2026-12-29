@@ -144,8 +144,11 @@ func (s *testScion) Call(_ context.Context, name string, args map[string]any, de
 		}
 		reply = map[string]any{"entries": entries}
 	case "repo_list":
+		if args["sort"] != "activity" || args["descending"] != true {
+			return errors.New("expected most recently active repositories first")
+		}
 		reply = map[string]any{"repos": []map[string]any{
-			{"name": "user/acme/demo", "mcp": scionOrigin + "/mcp/acme/demo"},
+			{"name": "user/acme/demo", "mcp": scionOrigin + "/mcp/acme/demo", "last_activity_ms": 1234},
 			{"name": "acme/archived", "archived": true}, {"name": "acme/private", "mcp": "https://example.org/mcp/acme/private"},
 			{"name": "acme/removed", "deleted_at_ms": 42}, {"name": "acme/demo"}}}
 	case "ref_list":
@@ -642,6 +645,7 @@ func TestScionRemoteRepositoryAndFiles(t *testing.T) {
 	check("connectors/scion/repositories", "", 401, `"code":"scion_account_required"`)
 	h.scionRooms.connect = connect
 	check("connectors/scion/repositories", "", 200, `"repos":["acme/demo"]`)
+	check("connectors/scion/repositories", "", 200, `"last_activity_ms":{"acme/demo":1234}`)
 	check("connectors/scion/repositories", "agent-dev", 403, "")
 	check("rooms/"+room.ID+"/scion?scope=repository", "", 200, "outside plan")
 	check("rooms/"+room.ID+"/scion?scope=repository", "", 200, `"milestone_title":"Beta","is_handoff":true`)

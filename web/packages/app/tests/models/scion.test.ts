@@ -1,6 +1,17 @@
 import { expect, it } from "vitest";
 import type { IMUser } from "@/models/conversations";
-import { scionMentionableAgents } from "@/models/scion";
+import { scionMentionableAgents, scionRepositoryChoices } from "@/models/scion";
+
+it("ranks repository name matches ahead of namespace matches and retains server order without timestamps", () => {
+  const repos = ["demo/tools", "org/micro-demo", "org/demo-2", "org/demo"];
+  expect(scionRepositoryChoices(repos, undefined, [], "", false).map((item) => item.repo)).toEqual(repos);
+  expect(scionRepositoryChoices(repos, {}, [], "DEMO", false).map((item) => item.repo)).toEqual([
+    "org/demo",
+    "org/demo-2",
+    "org/micro-demo",
+    "demo/tools",
+  ]);
+});
 
 it("limits issue comment mentions to other active room agents and skips on-demand rooms", () => {
   const dev = { id: "dev", role: "agent" };

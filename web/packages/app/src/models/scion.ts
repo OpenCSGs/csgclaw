@@ -69,6 +69,48 @@ import { mentionMarkupPattern } from "@/components/business/MessageContent/menti
 import type { ScionCloseReason, ScionReviewSummary } from "@/api/scionRooms";
 import type { IMConversation, IMUser, TranslateFn, UsersById } from "@/models/conversations";
 
+const repositoryCollator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+
+export function scionRepositoryChoices(
+  repos: string[],
+  activity: Record<string, number> | undefined,
+  recent: string[],
+  query: string,
+  showAll: boolean,
+) {
+  const needle = query.trim().toLowerCase();
+  const choices = repos.map((repo) => {
+    const split = repo.lastIndexOf("/");
+    const name = repo.slice(split + 1);
+    const lower = name.toLowerCase();
+    const rank = lower === needle ? 0 : lower.startsWith(needle) ? 1 : lower.includes(needle) ? 2 : 3;
+    return {
+      repo,
+      name,
+      namespace: repo.slice(0, split),
+      rank,
+      activity: new Date(activity?.[repo] ?? 0).getTime() || 0,
+    };
+  });
+  const byName = (a: (typeof choices)[number], b: (typeof choices)[number]) =>
+    repositoryCollator.compare(a.name, b.name) ||
+    repositoryCollator.compare(a.repo, b.repo) ||
+    a.repo.localeCompare(b.repo);
+  if (needle || showAll) {
+    return choices.sort((a, b) => a.rank - b.rank || byName(a, b)).map((item) => ({ ...item, group: undefined }));
+  }
+  const history = choices
+    .filter((item) => recent.includes(item.repo))
+    .sort((a, b) => recent.indexOf(a.repo) - recent.indexOf(b.repo));
+  // Older servers only return the activity-ordered paths.
+  const active = choices.filter((item) => !recent.includes(item.repo));
+  if (activity) active.sort((a, b) => b.activity - a.activity || byName(a, b));
+  return [
+    ...history.map((item) => ({ ...item, group: "scionRecentlyUsed" })),
+    ...active.slice(0, 5).map((item) => ({ ...item, group: "scionRecentlyActive" })),
+  ];
+}
+
 // Mirrors Scion's web routes. The MCP path for a personal repository omits "user/".
 const reserved = new Set([
   "src",

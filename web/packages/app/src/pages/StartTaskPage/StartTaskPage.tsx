@@ -82,7 +82,7 @@ import { taskConversationTitle } from "@/models/taskConversations";
 import { localIdentitiesMatch, RoomTypes, type IMConversation } from "@/models/conversations";
 import styles from "./StartTaskPage.module.css";
 import { TargetPicker } from "./components/TargetPicker";
-import { parseTaskTarget, taskTargetKey } from "./taskTarget";
+import { parseTaskTarget, squadMembers, taskTargetKey, withoutRemoteMembers } from "./taskTarget";
 import { teamMemberIDs, type WorkspaceTeam } from "@/models/tasks";
 import {
   MentionPicker,
@@ -278,10 +278,20 @@ function StartTaskForm({
   const selected = target || `agent:${manager?.id || agents[0]?.id || ""}`;
   const consent = useCloudSendConsent(selected);
   const remote = useScionAgents();
+  const recipient = useMemo(() => parseTaskTarget(selected), [selected]);
+  const remoteIDs = useMemo(
+    () => (recipient.kind === "squad" ? recipient.members.filter((id) => id.startsWith("scion_remote:")) : []),
+    [recipient],
+  );
   const cloudAgents = [
     ...cloud.agents,
     ...(remote.data?.agents ?? [])
-      .filter((agent) => agent.favorite || selected === "cloud:scion_remote:" + agent.agent_id)
+      .filter(
+        (agent) =>
+          agent.favorite ||
+          selected === "cloud:scion_remote:" + agent.agent_id ||
+          remoteIDs.includes("scion_remote:" + agent.agent_id),
+      )
       .map(scionCloudAgent),
   ];
   const selectedCloud = cloudAgents.find((agent) => selected === `cloud:${agent.id}`);
@@ -305,26 +315,28 @@ function StartTaskForm({
   const selectedAgent = agents.find((agent) => selected === `agent:${agent.id}`);
   const managerDirect = Boolean(manager && selectedAgent?.id === manager.id);
   const selectedTeam = teams.find((team) => selected === `team:${team.id}`);
-  const recipient = useMemo(() => parseTaskTarget(selected), [selected]);
-  const groupAgentIDs = useMemo(() => {
-    if (selectedTeam) return teamMemberIDs(selectedTeam);
-    return recipient.kind === "squad" ? recipient.members.filter((id) => !id.startsWith("scion_remote:")) : [];
-  }, [recipient, selectedTeam]);
-  const isGroup = Boolean(selectedTeam) || recipient.kind === "solo" || recipient.kind === "squad";
   const scion = !!scionRepo && !selected.startsWith("cloud:");
+  const groupAgentIDs = useMemo(() => {
+    if (recipient.kind === "squad") {
+      return squadMembers(recipient, manager?.id).filter((id) => !id.startsWith("scion_remote:"));
+    }
+    const ids = selectedTeam ? teamMemberIDs(selectedTeam) : [];
+    if (manager?.id && (recipient.kind === "solo" || (selectedTeam && (!scion || ids.includes(manager.id))))) {
+      return [...new Set([manager.id, ...ids])];
+    }
+    return ids;
+  }, [recipient, selectedTeam, manager?.id, scion]);
+  const isGroup = Boolean(selectedTeam) || recipient.kind === "solo" || recipient.kind === "squad";
   const scionConfiguration = {
     ...configuration,
     workspace_dir: undefined,
     drive_id: undefined,
     scion_repository: undefined,
   };
-  const coordinator = agents.find((agent) => agent.id === selectedTeam?.lead_agent_id) ?? manager;
+  const leaderID = recipient.kind === "squad" ? recipient.leader : selectedTeam?.lead_agent_id;
+  const coordinator = leaderID ? agents.find((agent) => localIdentitiesMatch(agent.id, leaderID)) : manager;
   const peerRoom = isGroup && scion;
-  const remoteIDs = useMemo(
-    () => (recipient.kind === "squad" ? recipient.members.filter((id) => id.startsWith("scion_remote:")) : []),
-    [recipient],
-  );
-  const groupNeedsRepository = remoteIDs.length > 0 && !scion;
+  const requiresScion = remoteIDs.length > 0 && !scion;
   const cloudTarget = selected.startsWith("cloud:");
   const speechAgentID = cloudTarget ? "" : (selectedAgent ?? coordinator)?.id || "";
   const cloudRecipientUnavailable = cloudTarget && !selectedCloud;
@@ -400,11 +412,7 @@ function StartTaskForm({
   const resolvePath = localFileResolver(
     window.csgclawDesktop?.getFilePath,
     cloudTarget,
-    selectedAgent
-      ? [selectedAgent]
-      : isGroup
-        ? [manager, ...groupAgentIDs.map((id) => agents.find((item) => item.id === id))]
-        : [],
+    selectedAgent ? [selectedAgent] : isGroup ? groupAgentIDs.map((id) => agents.find((item) => item.id === id)) : [],
   );
   const directFiles = Boolean(resolvePath);
   const missingAttachments = attachments.length !== selectedAttachments.length;
@@ -451,9 +459,7 @@ function StartTaskForm({
   const mentionMembers = useMemo(() => {
     const ids = new Set(groupAgentIDs);
     return agents
-      .filter((agent) =>
-        selectedAgent ? agent.id === selectedAgent.id : isGroup && (agent === manager || ids.has(agent.id || "")),
-      )
+      .filter((agent) => (selectedAgent ? agent.id === selectedAgent.id : isGroup && ids.has(agent.id || "")))
       .map(
         (agent): MentionPickerUser => ({
           id: resolveAgentChannelUserID(agent) || agent.id || "",
@@ -476,7 +482,7 @@ function StartTaskForm({
             }),
           ),
       );
-  }, [agents, selectedAgent, isGroup, manager, groupAgentIDs, remote.data, remoteIDs]);
+  }, [agents, selectedAgent, isGroup, groupAgentIDs, remote.data, remoteIDs]);
   const resourceAgentID = selectedCloud
     ? attachmentOnly
       ? undefined
@@ -505,7 +511,7 @@ function StartTaskForm({
     scionRepository: scion ? scionRepo : undefined,
     disabled: busy || resourcePicker.active,
   });
-  const slashAgentID = cloudTarget ? "" : (selectedAgent || manager)?.id || "";
+  const slashAgentID = cloudTarget ? "" : (selectedAgent || coordinator)?.id || "";
   const slashEnabled = !busy && !resourcePicker.active;
   const skills = useInfiniteAgentSkills(
     slashAgentID,
@@ -559,7 +565,7 @@ function StartTaskForm({
     selectedAgent?.name ||
     selectedTeam?.title ||
     (recipient.kind === "squad"
-      ? t("iaSquadChip", { count: groupAgentIDs.length + remoteIDs.length + 1 })
+      ? t("iaSquadChip", { count: groupAgentIDs.length + remoteIDs.length })
       : t("taskEntrySolo"));
 
   function resetFilePanel(nextCloud = cloudTarget, clearDrafts = false) {
@@ -597,7 +603,7 @@ function StartTaskForm({
   const draftFileCount = promptMentions.fileReferences(draft).length;
   const cloudOffline = Boolean(selectedCloud && selectedCloud.status !== "online");
   const cannotSend =
-    (remoteIDs.length > 0 && !scion) ||
+    requiresScion ||
     speechActive ||
     (!scion && resolvingDrive) ||
     busy ||
@@ -811,7 +817,7 @@ function StartTaskForm({
   async function start(empty = false, prompt = draft, confirmed = false, submittedDraft = getComposerDraft(draftKey)) {
     if (
       speechActive ||
-      groupNeedsRepository ||
+      requiresScion ||
       chatNeedsRepo ||
       scionChatBusy ||
       (scionChat && attachments.length)
@@ -893,15 +899,15 @@ function StartTaskForm({
           : selectedAgent
             ? [resolveAgentChannelUserID(selectedAgent) || selectedAgent.id || ""]
             : Array.from(
-                new Set([
-                  resolveAgentChannelUserID(manager) || manager?.id || "",
-                  ...groupAgentIDs.map((id) => resolveAgentChannelUserID(agents.find((item) => item.id === id)) || id),
-                ]),
+                new Set(
+                  groupAgentIDs.map((id) => resolveAgentChannelUserID(agents.find((item) => item.id === id)) || id),
+                ),
               ).filter(Boolean);
         if (!selectedCloud && !selectedAgent && !(scion ? coordinator : manager))
           throw new Error(t("taskEntryManagerMissing"));
         if (
-          (recipient.kind === "squad" && (!recipient.members.length || groupAgentIDs.includes(manager?.id || ""))) ||
+          (recipient.kind === "squad" &&
+            (groupAgentIDs.length + remoteIDs.length < 2 || !groupAgentIDs.includes(coordinator?.id || ""))) ||
           groupAgentIDs.some((id) => !agents.some((agent) => agent.id === id))
         ) {
           throw new Error(t(recipient.kind === "squad" ? "iaSquadMembersMissing" : "taskEntryMembersMissing"));
@@ -936,7 +942,9 @@ function StartTaskForm({
                 : { workspace_dir: configuration.workspace_dir, drive_id: configuration.drive_id },
           source_team_id: selectedTeam?.id,
           manager_id:
-            selectedAgent || selectedCloud ? undefined : resolveAgentChannelUserID(manager) || manager?.id || undefined,
+            isGroup && (!scion || groupAgentIDs.includes(manager?.id || ""))
+              ? resolveAgentChannelUserID(manager) || manager?.id || undefined
+              : undefined,
           client_request_id: requestID.current,
           locale: readySidebar.locale,
         });
@@ -1477,9 +1485,7 @@ function StartTaskForm({
                           }
                           if (value) setConfiguration((current) => ({ ...current, scion_repository: undefined }));
                           if (value !== scionRepo && remoteIDs.length && recipient.kind === "squad") {
-                            const localTarget = taskTargetKey(
-                              groupAgentIDs.length ? { kind: "squad", members: groupAgentIDs } : { kind: "solo" },
-                            );
+                            const localTarget = taskTargetKey(withoutRemoteMembers(recipient, manager?.id));
                             setTarget({ target: localTarget, revision: ++targetRevision.current });
                             rememberSelection(localTarget, {}, value);
                           } else {
@@ -1640,8 +1646,8 @@ function StartTaskForm({
                   <Button
                     variant="secondaryGray"
                     size="sm"
-                    disabled={busy || speechActive || !(scion ? coordinator : manager) || groupNeedsRepository}
-                    title={t(groupNeedsRepository ? "scionGroupRequired" : "taskEntryEmptyRoomHint")}
+                    disabled={busy || speechActive || !(scion ? coordinator : manager) || requiresScion}
+                    title={t(requiresScion ? "scionGroupRequired" : "taskEntryEmptyRoomHint")}
                     onClick={() => void start(true)}
                   >
                     {t("taskEntryEmptyRoom")}
