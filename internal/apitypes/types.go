@@ -347,6 +347,7 @@ type ScionIssueLink struct {
 	// Restart and cancellation retire the old worker's messages up to this room sequence.
 	// Only public message references are stored here, never the Scion lease.
 	RestartSourceID string             `json:"restart_source_id,omitempty"`
+	StopSourceID    string             `json:"stop_source_id,omitempty"`
 	RetiredOwner    string             `json:"retired_owner,omitempty"`
 	RetiredThrough  uint64             `json:"retired_through,omitempty"`
 	Review          int                `json:"review,omitempty"`

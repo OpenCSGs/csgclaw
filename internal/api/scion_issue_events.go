@@ -14,6 +14,10 @@ import (
 // Use the room's passive event stream. No mention, thread root or inbox target
 // is attached; an actual handoff is a separate message from the Agent.
 func (h *Handler) scionIssueEvent(room apitypes.Room, actor string, issue int, action, version, title, assignee string) {
+	h.recordScionIssueEvent(room, actor, issue, action, version, title, assignee, false)
+}
+
+func (h *Handler) recordScionIssueEvent(room apitypes.Room, actor string, issue int, action, version, title, assignee string, stopUnconfirmed bool) {
 	if !room.IsScion() {
 		return
 	}
@@ -33,14 +37,24 @@ func (h *Handler) scionIssueEvent(room apitypes.Room, actor string, issue int, a
 		label = "Scion"
 	}
 	data := map[string]any{"scion_action": action}
+	if stopUnconfirmed {
+		data["stop_unconfirmed"] = true
+	}
 	if title != "" {
 		data["issue_title"] = title
 	}
 	if assignee != "" {
 		data["issue_assignee"] = assignee
 	}
+	content := label + " · " + action
+	if action == "user_stopped" {
+		content = label + " · User requested a stop"
+		if room.Locale == "zh" || room.Locale == "zh-CN" {
+			content = label + " · 用户已要求停止本次执行"
+		}
+	}
 	_, err := h.im.DeliverEvent(im.DeliverEventRequest{
-		RoomID: room.ID, SenderID: actor, Content: label + " · " + action,
+		RoomID: room.ID, SenderID: actor, Content: content,
 		MessageID: scionKey(room.ID, "event/"+action+"/"+version, issue),
 		Event:     &im.EventPayload{Key: "scion_issue_changed", ActorID: actor, Title: label}, Metadata: data,
 	})
@@ -50,11 +64,15 @@ func (h *Handler) scionIssueEvent(room apitypes.Room, actor string, issue int, a
 }
 
 func (h *Handler) scionClosedEvent(room apitypes.Room, actor string, issue scionIssue) {
+	h.scionClosureEvent(room, actor, issue, false)
+}
+
+func (h *Handler) scionClosureEvent(room apitypes.Room, actor string, issue scionIssue, stopUnconfirmed bool) {
 	action := "closed"
 	if issue.Reason == "not_planned" {
 		action = "not_planned"
 	}
-	h.scionIssueEvent(room, actor, issue.Number, action, strconv.FormatInt(issue.ClosedAt, 10), issue.Title, "")
+	h.recordScionIssueEvent(room, actor, issue.Number, action, strconv.FormatInt(issue.ClosedAt, 10), issue.Title, "", stopUnconfirmed)
 }
 
 func (h *Handler) finishScionRoomIssue(ctx context.Context, c scionClient, room apitypes.Room, actor string, task taskcore.Task) error {

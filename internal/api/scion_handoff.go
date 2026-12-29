@@ -30,27 +30,10 @@ func (h *Handler) notifyScionReassignment(ctx context.Context, room apitypes.Roo
 	if note := strings.TrimSpace(in.Content); note != "" {
 		start += "\n" + note
 	}
-	send := func(target, body, key string, passive bool) error {
-		request := im.CreateMessageRequest{
-			RoomID: room.ID, SenderID: actor, MentionID: target, Content: body,
-			ClientMessageID: scionKey(room.ID, key+"/"+in.SourceID+"/"+target, issue.Number),
-			RelatesTo:       &im.MessageRelation{RelType: im.RelationTypeThread, EventID: topic},
-		}
-		if passive {
-			request.Metadata = map[string]any{im.ScionStopNoticeKey: true}
-		}
-		message, created, err := h.im.CreateMessageOnce(request)
-		if created {
-			// For a same-worker restart the queue would merge both events
-			// under the stop message. Route only the new handoff in that case.
-			sameWorkerStop := passive && h.participantBridgeTargetForRoomMember(target).matches(member)
-			h.publishMessageCreatedEvent(room.ID, message.SenderID, message, sameWorkerStop)
-			h.publishThreadUpdated(room.ID, message)
-		}
-		return err
-	}
 	if link.RestartSourceID == in.SourceID && link.RetiredOwner != "" {
-		if err := send(link.RetiredOwner, stop, "stop", true); err != nil {
+		// A same-worker restart must route only the new handoff event.
+		sameWorker := h.participantBridgeTargetForRoomMember(link.RetiredOwner).matches(member)
+		if err := h.sendScionTaskNotice(room, actor, link.RetiredOwner, topic, in.SourceID, issue.Number, stop, true, sameWorker); err != nil {
 			return fmt.Errorf("assignment saved but the previous worker's notice failed: %w", err)
 		}
 	}
@@ -59,10 +42,29 @@ func (h *Handler) notifyScionReassignment(ctx context.Context, room apitypes.Roo
 	if err := h.prepareScionHandoff(ctx, args, actor); err != nil {
 		return fmt.Errorf("assignment saved but the issue is not ready for handoff: %w", err)
 	}
-	if err := send(member, platformText(args, "content"), "handoff", false); err != nil {
+	if err := h.sendScionTaskNotice(room, actor, member, topic, in.SourceID, issue.Number, platformText(args, "content"), false, false); err != nil {
 		return fmt.Errorf("assignment saved but the new worker's notice failed: %w", err)
 	}
 	return nil
+}
+
+func (h *Handler) sendScionTaskNotice(room apitypes.Room, actor, target, topic, source string, number int, body string, stop, skipRouting bool) error {
+	kind := "handoff"
+	request := im.CreateMessageRequest{RoomID: room.ID, SenderID: actor, MentionID: target, Content: body}
+	if topic != "" {
+		request.RelatesTo = &im.MessageRelation{RelType: im.RelationTypeThread, EventID: topic}
+	}
+	if stop {
+		kind = "stop"
+		request.Metadata = map[string]any{im.ScionStopNoticeKey: true}
+	}
+	request.ClientMessageID = scionKey(room.ID, kind+"/"+source+"/"+target, number)
+	message, created, err := h.im.CreateMessageOnce(request)
+	if created {
+		h.publishMessageCreatedEvent(room.ID, message.SenderID, message, skipRouting)
+		h.publishThreadUpdated(room.ID, message)
+	}
+	return err
 }
 
 // A handoff is a normal, Agent-authored thread message. An issue notice that
@@ -131,6 +133,9 @@ func (h *Handler) prepareScionHandoff(ctx context.Context, args map[string]any, 
 			}
 		}
 		if revision == "" || next > 0 {
+			if room.ScionIssueLinks[issue.Number].StopSourceID != "" {
+				return fmt.Errorf("the user stopped #%d. Wait for a fresh assignment before handing off", issue.Number)
+			}
 			if issue.Kind == "epic" || issue.Lane != "ready" || issue.State != "open" || issue.Claim != nil || issue.Submission != nil || issue.BlockedTriage || issue.EffectiveLane == "blocked" || linkedScionCheckpoint(issue, room.ScionIssueLinks[issue.Number]).Commit != "" {
 				return fmt.Errorf("issue #%d is not ready for assignment", issue.Number)
 			}

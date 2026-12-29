@@ -36,10 +36,19 @@ func (h *Handler) repositoryScionWork(ctx context.Context, c scionClient, room a
 		return nil, fmt.Errorf("issue #%d was cancelled. Stop work and do not hand it off", issue.Number)
 	}
 	coordinator := h.participantBridgeTargetForRoomMember(actor).matches(room.CoordinatorID)
+	link := room.ScionIssueLinks[issue.Number]
 	if room.ScionRemoteTasks[issue.Number].Active() && in.Operation == "assign" {
 		return nil, errors.New("cancel the remote task before reassignment")
 	}
-	if link := room.ScionIssueLinks[issue.Number]; !coordinator && link.RetiredThrough != 0 {
+	if link.StopSourceID != "" && (in.Operation == "assign" || in.Operation == "claim" || in.Operation == "resume") {
+		message, ok := h.im.MessageBody(room.ID, in.SourceID)
+		user, human := h.im.User(message.SenderID)
+		if !ok || !human || message.RoomSequence <= link.RetiredThrough || message.Event != nil ||
+			(user.Role != "admin" && user.Role != "user" && user.Role != "human") {
+			return nil, errors.New("the user stopped this work. Wait for a new human request before restarting it")
+		}
+	}
+	if !coordinator && link.RetiredThrough != 0 {
 		message, ok := h.im.MessageBody(room.ID, in.SourceID)
 		if !ok || message.RoomSequence <= link.RetiredThrough {
 			return nil, errors.New("this execution was superseded. Use the new handoff to claim the issue")
@@ -58,7 +67,6 @@ func (h *Handler) repositoryScionWork(ctx context.Context, c scionClient, room a
 		return h.closeScionEpic(ctx, c, room, actor, issue.Number)
 	}
 
-	link := room.ScionIssueLinks[issue.Number]
 	checkpoint := linkedScionCheckpoint(issue, link)
 	if in.Operation == "deliver" && in.Outcome != "" && in.Outcome != "branch_only" {
 		return nil, errors.New("omit outcome for review or use branch_only for an explicitly unreviewed delivery")
@@ -354,6 +362,9 @@ func (h *Handler) assignRepositoryScionIssue(ctx context.Context, c scionClient,
 	if handoff {
 		return issue, h.notifyScionReassignment(ctx, room, actor, member, issue, in)
 	}
+	if link.StopSourceID != "" {
+		h.scionIssueEvent(room, actor, issue.Number, "assigned", in.SourceID, issue.Title, member)
+	}
 	return issue, nil
 }
 
@@ -363,6 +374,12 @@ func (h *Handler) restartScionWork(ctx context.Context, c scionClient, room apit
 	if link.RestartSourceID == source && issue.Claim != nil {
 		return issue, errors.New("this restart was already requested. Check the current claim before continuing")
 	}
+	return h.stopAndReleaseScionWork(ctx, c, room, issue, source, nil)
+}
+
+// The original claimant must release its own fenced lease. An empty restart
+// source means a user stop, for which the old messages are already retired.
+func (h *Handler) stopAndReleaseScionWork(ctx context.Context, c scionClient, room apitypes.Room, issue scionIssue, restartSource string, targets []int) (scionIssue, error) {
 	key := scionKey(room.ID, "issue", issue.Number)
 	value, _ := h.scionRooms.leases.Load(key)
 	held, ok := value.(*conversationLease)
@@ -370,15 +387,17 @@ func (h *Handler) restartScionWork(ctx context.Context, c scionClient, room apit
 		return issue, nil
 	}
 	if !ok || held.lease.finished || held.sourceID == "" || issue.Claim != nil && issue.Claim.Agent != h.scionRoomAgentID(held.owner) {
-		return issue, errors.New("the active claim cannot be matched to this room. Verify its owner before restarting")
+		return issue, errors.New("the active claim cannot be matched to this room. Verify its owner before releasing it")
 	}
 	// A claim may have expired while the local turn is still writing.
-	if held.stopUnconfirmed || !h.stopScionTurn(ctx, room, held) {
+	if held.stopUnconfirmed || !h.stopScionTurn(ctx, room, held, targets) {
 		held.stopUnconfirmed = true
-		return issue, errors.New("the previous turn has not confirmed its stop. Verify its execution before handing off")
+		return issue, errors.New("the previous turn has not confirmed its stop. Verify its execution before releasing its claim")
 	}
-	if err := h.im.RetireScionExecution(room.ID, issue.Number, held.owner, source); err != nil {
-		return issue, err
+	if restartSource != "" {
+		if err := h.im.RetireScionExecution(room.ID, issue.Number, held.owner, restartSource); err != nil {
+			return issue, err
+		}
 	}
 	// Release with the original claimant's credentials and exact lease. A
 	// lost reply is reconciled by reading the issue, never by releasing again.
@@ -392,14 +411,16 @@ func (h *Handler) restartScionWork(ctx context.Context, c scionClient, room apit
 		releaseErr = worker.Call(ctx, "issue_claim_release", held.lease.args(), nil)
 	}
 	updated, err := scionGet(ctx, c, issue.Number)
-	if err != nil || updated.Claim != nil || updated.State != "open" || updated.Lane != "ready" {
+	if err != nil || updated.Claim != nil || updated.State != "open" || restartSource != "" && updated.Lane != "ready" {
 		if releaseErr != nil {
 			return issue, releaseErr
 		}
-		return issue, errors.New("could not confirm the issue is ready after release. Check its current state")
+		return issue, errors.New("could not confirm the issue state after release. Check its current state")
 	}
 	h.scionRooms.leases.Delete(key)
-	h.scionIssueEvent(room, held.owner, issue.Number, "released", held.lease.Run, issue.Title, "")
+	if restartSource != "" {
+		h.scionIssueEvent(room, held.owner, issue.Number, "released", held.lease.Run, issue.Title, "")
+	}
 	return updated, nil
 }
 

@@ -116,24 +116,33 @@ func (s *Service) LinkScionIssue(roomID string, number int, source string, revie
 	return s.updateScionLink(roomID, number, source, review, nil, nil)
 }
 
-// Retire queued instructions for the old worker across reconnects. Only a
-// restart supplies a source for deduplicating its replacement handoff.
+// RetireScionExecution prevents old instructions from waking a previous
+// worker. A human stop applies to all recipients, including queued workers.
 func (s *Service) RetireScionExecution(roomID string, number int, owner, restartSource string) error {
+	return s.retireScionExecution(roomID, number, owner, restartSource, "")
+}
+
+func (s *Service) RecordScionStop(roomID string, number int, source string) error {
+	return s.retireScionExecution(roomID, number, "", "", source)
+}
+
+func (s *Service) retireScionExecution(roomID string, number int, owner, restartSource, stopSource string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	room := s.rooms[roomID]
-	if room == nil || !room.IsScion() || room.Flow != nil || number <= 0 || owner == "" {
+	if room == nil || !room.IsScion() || room.Flow != nil || number <= 0 || owner == "" && stopSource == "" {
 		return fmt.Errorf("invalid Scion execution")
 	}
 	previous := room.ScionIssueLinks
 	link := previous[number]
-	if restartSource != "" && link.RestartSourceID == restartSource {
+	if restartSource != "" && link.RestartSourceID == restartSource || stopSource != "" && link.StopSourceID == stopSource {
 		return nil
 	}
 	sequenceAutonomousMessages(room)
 	if restartSource != "" {
 		link.RestartSourceID = restartSource
 	}
+	link.StopSourceID = stopSource
 	link.RetiredOwner = canonicalIMParticipantID(owner)
 	link.RetiredThrough = room.AutonomousState.Sequence
 	room.ScionIssueLinks = maps.Clone(previous)
@@ -148,8 +157,7 @@ func (s *Service) RetireScionExecution(roomID string, number int, owner, restart
 	return nil
 }
 
-// A generic topic message is attributable only when the topic has one issue.
-// In a shared topic, retire only notices explicitly addressed to the issue.
+// A shared topic can be retired only when all its issues were stopped.
 func retiredScionMessage(room *Room, actor string, message Message) bool {
 	if !room.IsScion() || message.RoomSequence == 0 {
 		return false
@@ -162,7 +170,10 @@ func retiredScionMessage(room *Room, actor string, message Message) bool {
 		}
 		for n, link := range room.ScionIssueLinks {
 			if link.ThreadRootID == thread {
-				if number != 0 {
+				if number != 0 && (link.StopSourceID == "" || room.ScionIssueLinks[number].StopSourceID != link.StopSourceID) {
+					return false
+				}
+				if link.StopSourceID != "" && message.RoomSequence > link.RetiredThrough {
 					return false
 				}
 				number = n
@@ -170,7 +181,7 @@ func retiredScionMessage(room *Room, actor string, message Message) bool {
 		}
 	}
 	link := room.ScionIssueLinks[number]
-	return link.RetiredOwner == canonicalIMParticipantID(actor) && message.RoomSequence <= link.RetiredThrough
+	return (link.StopSourceID != "" || link.RetiredOwner == canonicalIMParticipantID(actor)) && message.RoomSequence <= link.RetiredThrough
 }
 
 // RecordScionReceipt replaces the receipt for one delivery. Clearing it
@@ -242,6 +253,16 @@ func (s *Service) updateScionLink(roomID string, number int, source string, revi
 	}
 	if link.ThreadRootID == "" && source != "" {
 		link.ThreadRootID = scionWorkTopic(room, source)
+	}
+	// Only a fresh human request can resume work after a manual stop. Keep
+	// the watermark so the previous instructions stay ineligible for tools.
+	if link.StopSourceID != "" && review == 0 && source != "" {
+		if i := messageIndexByID(room.Messages, source); i >= 0 {
+			m := room.Messages[i]
+			if m.RoomSequence > link.RetiredThrough && humanRole(s.users[m.SenderID].Role) && publicAutonomousMessage(m) {
+				link.StopSourceID = ""
+			}
+		}
 	}
 	if receipt != nil {
 		link.Receipt, link.LandedHead = receipt.Receipt, receipt.LandedHead

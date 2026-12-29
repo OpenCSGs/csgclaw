@@ -11,64 +11,7 @@ import (
 
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/im"
-	"csgclaw/internal/roomtask"
 )
-
-func TestScionCancellationMessageReportsWithoutModel(t *testing.T) {
-	h, room, remote := repositoryTestRoom(t)
-	remote.issues[27] = scionIssue{Number: 27, Kind: "epic", State: "open"}
-	remote.issues[28] = scionIssue{Number: 28, Parent: 27, State: "open", Lane: "ready"}
-	remote.issues[29] = scionIssue{Number: 29, Parent: 27, State: "open", Lane: "blocked"}
-	remote.issues[30] = scionIssue{Number: 30, State: "open", Lane: "ready"}
-	root, err := h.im.CreateMessage(im.CreateMessageRequest{RoomID: room.ID, SenderID: "admin", Content: "Build #28", MentionID: "dev"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = h.scionConversation(t.Context(), room.ID, "dev", scionWorkInput{Operation: "claim", Number: 28, SourceID: root.ID}, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	queued, err := h.im.CreateMessage(im.CreateMessageRequest{
-		RoomID: room.ID, SenderID: "admin", Content: "Continue #28", MentionID: "dev",
-		RelatesTo: &im.MessageRelation{RelType: im.RelationTypeThread, EventID: root.ID},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	control := &roomStopControl{leases: []apitypes.ParticipantWorkUpdate{
-		{RoomID: room.ID, ParticipantID: "pt-dev", RequestID: root.ID, LeaseID: "running"},
-	}, confirm: func() {}}
-	h.participantWork = control
-	send := func(body string) string {
-		t.Helper()
-		msg, err := h.im.CreateMessage(im.CreateMessageRequest{RoomID: room.ID, SenderID: "admin", Content: body, MentionID: "manager"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		req := roomtask.TurnContextRequest{RoomID: room.ID, ParticipantID: "pt-manager", SourceID: msg.ID}
-		for range 2 {
-			turn, err := h.roomExecutionContext(req)
-			if err != nil || !turn.Skip {
-				t.Fatal("cancellation entered the model", err)
-			}
-		}
-		report, ok := h.im.MessageBody(room.ID, scionKey(room.ID, "cancellation/"+msg.ID, 0))
-		if !ok {
-			t.Fatal("missing cancellation report")
-		}
-		return report.Content
-	}
-	if report := send("取消 #27"); !strings.Contains(report, "#27 未取消") || !strings.Contains(report, "#28, #29") || remote.closed != 0 || len(control.stops) != 0 {
-		t.Fatal(report)
-	}
-	if report := send("取消 #27、#28、#29"); !strings.Contains(report, "已取消 #28, #29, #27") || remote.closed != 3 || remote.issues[30].State != "open" || len(control.stops) != 1 {
-		t.Fatal(report)
-	}
-	turn, err := h.roomExecutionContext(roomtask.TurnContextRequest{RoomID: room.ID, ParticipantID: "pt-dev", SourceID: queued.ID})
-	if err != nil || !turn.Skip {
-		t.Fatal("queued message woke a cancelled worker", err)
-	}
-}
 
 func TestScionCancellationScope(t *testing.T) {
 	for _, tc := range []struct {
@@ -124,7 +67,7 @@ func TestScionCancellationRequiresBoundHumanAndCurrentCoordinator(t *testing.T) 
 	deny("manager", in)
 	in.SourceID = send("admin", "看看 #18")
 	deny("manager", in)
-	old := send("admin", "取消 #18")
+	old := send("admin", "关闭 #18")
 	in.SourceID = old
 	deny("dev", in)
 	in.Number = 19
@@ -136,13 +79,13 @@ func TestScionCancellationRequiresBoundHumanAndCurrentCoordinator(t *testing.T) 
 	if err := h.scopeAppPlatformRoomConversation("agent-manager", "room_scion_work", "csgclaw-im:manager:room:"+room.ID, "event", args); err != nil || args["source_message_id"] != "event" {
 		t.Fatal("spoofed source", args, err)
 	}
-	notice, err := h.im.DeliverEvent(im.DeliverEventRequest{RoomID: room.ID, SenderID: "dev", Content: "取消 #18", Metadata: map[string]any{im.ScionIssueNoticeKey: "18"}, Event: &im.EventPayload{Key: im.ScionIssueMentionEventKey, TargetIDs: []string{h.im.ResolveUserID("manager")}}})
+	notice, err := h.im.DeliverEvent(im.DeliverEventRequest{RoomID: room.ID, SenderID: "dev", Content: "关闭 #18", Metadata: map[string]any{im.ScionIssueNoticeKey: "18"}, Event: &im.EventPayload{Key: im.ScionIssueMentionEventKey, TargetIDs: []string{h.im.ResolveUserID("manager")}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	in.SourceID = notice.ID
 	deny("manager", in)
-	in.SourceID = send("admin", "取消 #18")
+	in.SourceID = send("admin", "关闭 #18")
 	for _, reason := range []string{"", "completed", "forced"} {
 		other := in
 		other.CloseReason = reason
@@ -216,7 +159,7 @@ func TestScionCancellationLeavesOtherWorkInSameTurnRunning(t *testing.T) {
 		{RoomID: room.ID, ParticipantID: h.participantBridgeTargetForRoomMember("dev").bridgeID, RequestID: "shared", LeaseID: "shared-lease"},
 	}, confirm: func() { t.Fatal("the same turn still owns #19") }}
 	h.participantWork = tracker
-	msg, err := h.im.CreateMessage(im.CreateMessageRequest{RoomID: room.ID, SenderID: "admin", Content: "取消 #18"})
+	msg, err := h.im.CreateMessage(im.CreateMessageRequest{RoomID: room.ID, SenderID: "admin", Content: "关闭 #18"})
 	if err != nil {
 		t.Fatal(err)
 	}

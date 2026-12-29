@@ -13,6 +13,56 @@ import (
 
 var ErrUnfinishedFlowStageOwner = errors.New("cannot remove an owner of an unfinished collaboration stage")
 
+// ScionTurnIssue describes the last activity recorded in this room. Scion
+// remains authoritative for the live issue state and claim.
+type ScionTurnIssue struct {
+	Number          int    `json:"number"`
+	Title           string `json:"title,omitempty"`
+	ThreadRootID    string `json:"thread_root_id,omitempty"`
+	LastAction      string `json:"last_action,omitempty"`
+	StoppedByUser   bool   `json:"stopped_by_user,omitempty"`
+	StopUnconfirmed bool   `json:"stop_unconfirmed,omitempty"`
+}
+
+// Passive activity is shared context, not an unread notification. Include
+// the current topic and recent work so a new conversation can resolve a
+// reference to an earlier task without replaying the room transcript.
+func (s *Service) ScionIssueContext(roomID, sourceID string) []ScionTurnIssue {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	room := s.rooms[roomID]
+	if room == nil || !room.IsScion() {
+		return nil
+	}
+	topic := scionTopicForSource(room, sourceID)
+	seen := make(map[int]bool)
+	var issues []ScionTurnIssue
+	for i := len(room.Messages) - 1; i >= 0; i-- {
+		m := room.Messages[i]
+		if m.Event == nil || m.Event.Key != "scion_issue_changed" {
+			continue
+		}
+		n, err := strconv.Atoi(strings.TrimPrefix(m.Event.Title, "#"))
+		if err != nil || n <= 0 || seen[n] {
+			continue
+		}
+		seen[n] = true
+		link := room.ScionIssueLinks[n]
+		root := link.ThreadRootID
+		if len(issues) >= 12 && (topic == "" || topic != root) {
+			continue
+		}
+		title, _ := m.Metadata["issue_title"].(string)
+		action, _ := m.Metadata["scion_action"].(string)
+		unconfirmed, _ := m.Metadata["stop_unconfirmed"].(bool)
+		issues = append(issues, ScionTurnIssue{
+			Number: n, Title: outlineExcerpt(title, 120), ThreadRootID: root,
+			LastAction: action, StoppedByUser: link.StopSourceID != "", StopUnconfirmed: unconfirmed,
+		})
+	}
+	return issues
+}
+
 // A repository can be shared by several rooms. A review can also be reached
 // through a different issue pointing at the same delivery.
 func (s *Service) ScionFlowApprovalPending(repo string, issue int, commit string) bool {

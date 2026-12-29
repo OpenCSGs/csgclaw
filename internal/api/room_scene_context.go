@@ -37,12 +37,6 @@ func (h *Handler) roomSceneContext(room im.Room, request roomtask.TurnContextReq
 		if !admitted {
 			return roomtask.PrivateTurnContext{Skip: true}, nil
 		}
-		if usesRepositoryScionIssues(room) && actor.matches(room.CoordinatorID) && notice.Count == 1 {
-			handled, err := h.handleScionCancellationMessage(request, room, notice)
-			if handled || err != nil {
-				return roomtask.PrivateTurnContext{Skip: true}, err
-			}
-		}
 		notification = &notice
 	}
 	role := roomtask.TurnRoleMember
@@ -99,6 +93,11 @@ func (h *Handler) roomSceneContext(room im.Room, request roomtask.TurnContextReq
 		}
 	}
 	snapshot := map[string]any{}
+	if room.IsScion() {
+		if issues := h.im.ScionIssueContext(room.ID, request.SourceID); len(issues) > 0 {
+			snapshot["scion_issues"] = issues
+		}
+	}
 	if stages := h.flowSnapshot(room); stages != nil {
 		snapshot["flow"] = stages
 	}
