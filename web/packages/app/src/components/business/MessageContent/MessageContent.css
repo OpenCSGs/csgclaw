@@ -269,57 +269,6 @@
   isolation: isolate;
 }
 
-.long-message-collapse {
-  position: relative;
-  width: 100%;
-  min-inline-size: 96px;
-  padding-bottom: 44px;
-  overflow-anchor: none;
-}
-
-.long-message-content {
-  display: block;
-  width: 100%;
-  position: relative;
-  z-index: 1;
-  overflow: hidden;
-  overflow-anchor: none;
-  transition:
-    max-height 120ms ease-out,
-    padding-bottom 120ms ease-out;
-  will-change: max-height;
-}
-
-.message-bubble:has(.long-message-collapse.is-collapsed)::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.94));
-  pointer-events: none;
-  z-index: 2;
-}
-
-.long-message-actions {
-  position: absolute;
-  left: 50%;
-  bottom: 8px;
-  display: flex;
-  justify-content: center;
-  margin-top: 0;
-  transform: translateX(-50%);
-  z-index: 3;
-}
-
-.long-message-toggle-icon {
-  width: 24px;
-  height: 24px;
-  flex: 0 0 24px;
-}
-
-:root[data-theme="dark"] .message-bubble:has(.long-message-collapse.is-collapsed)::after {
-  background: linear-gradient(180deg, rgba(15, 23, 42, 0), rgba(15, 23, 42, 0.96));
-}
-
 .message-content p,
 .message-content ul,
 .message-content ol,

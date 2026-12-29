@@ -1,5 +1,6 @@
 import { startTransition, useEffect, useRef, useState } from "react";
 import { agentMatchesUser, userDisplayName } from "@/models/conversations";
+import { scionAgentIDForUser } from "@/models/scion";
 import { WorkspacePaneTypes } from "@/models/routing";
 import type { IMUser } from "@/models/conversations";
 import type { ProfilePreviewAnchorRect, ProfilePreviewController, UseProfilePreviewControllerArgs } from "./types";
@@ -8,11 +9,13 @@ type ProfilePreviewState = {
   anchorEl: HTMLElement;
   anchorRect: ProfilePreviewAnchorRect;
   id: string;
-  type: "user" | typeof WorkspacePaneTypes.agent;
+  type: "user" | typeof WorkspacePaneTypes.agent | "scion";
+  repository?: string;
 };
 
 export function useProfilePreviewController({
   agentItems,
+  scionRepository,
   cloudAgentOnline,
   cloudAgentUserID,
   closeConversationTools,
@@ -26,7 +29,7 @@ export function useProfilePreviewController({
 
   useEffect(() => {
     const activePreview = profilePreview;
-    if (!activePreview) {
+    if (!activePreview || activePreview.type === "scion") {
       return undefined;
     }
     const activeAnchor = activePreview.anchorEl;
@@ -69,19 +72,18 @@ export function useProfilePreviewController({
   }, [profilePreview]);
 
   const previewUser =
-    profilePreview?.type === "user"
-      ? (usersById.get(profilePreview.id) ?? null)
-      : profilePreview?.type === WorkspacePaneTypes.agent
-        ? (usersById.get(profilePreview.id) ?? null)
-        : null;
-  const previewAgent = profilePreview
-    ? (agentItems.find((item) => item.id === profilePreview.id || agentMatchesUser(item, previewUser)) ?? null)
-    : null;
+    profilePreview && profilePreview.type !== "scion" ? (usersById.get(profilePreview.id) ?? null) : null;
+  const previewAgent =
+    profilePreview && profilePreview.type !== "scion"
+      ? (agentItems.find((item) => item.id === profilePreview.id || agentMatchesUser(item, previewUser)) ?? null)
+      : null;
 
   function profileTargetForUser(user: IMUser | null | undefined) {
     if (!user?.id) {
       return null;
     }
+    const agentID = scionAgentIDForUser(user);
+    if (agentID) return { type: "scion" as const, id: agentID, repository: scionRepository };
     const agent = agentItems.find((item) => agentMatchesUser(item, user));
     const id = String(agent?.id || user.id).trim();
     if (!id) {
@@ -104,8 +106,7 @@ export function useProfilePreviewController({
         return null;
       }
       return {
-        type: target.type,
-        id: target.id,
+        ...target,
         anchorRect: {
           top: rect.top,
           right: rect.right,
@@ -129,8 +130,18 @@ export function useProfilePreviewController({
   return {
     closeProfilePreview,
     openParticipantPreview,
+    scionProfileProps:
+      profilePreview?.type === "scion"
+        ? {
+            agentID: profilePreview.id,
+            repository: profilePreview.repository,
+            trigger: profilePreview.anchorEl,
+            onClose: closeProfilePreview,
+            t,
+          }
+        : null,
     profilePreviewProps:
-      profilePreview && (previewAgent || previewUser)
+      profilePreview && profilePreview.type !== "scion" && (previewAgent || previewUser)
         ? {
             previewRef: profilePreviewRef,
             agent: previewAgent,

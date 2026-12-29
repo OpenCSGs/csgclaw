@@ -398,16 +398,6 @@
   color: var(--text);
 }
 
-:root
-  :global(.message-row:not(.own))
-  :global(.message-bubble):has(.formatted :global(.long-message-collapse.is-collapsed))::after {
-  background: linear-gradient(180deg, transparent, var(--chat-transcript-bg, var(--bg)) 94%);
-}
-
-.formatted :global(.long-message-collapse) {
-  min-width: 0;
-}
-
 .formatted {
   container-type: inline-size;
   font-variant-numeric: tabular-nums;
@@ -464,20 +454,9 @@
   color: var(--text);
 }
 
-:root :global(.thread-message-bubble):has([data-agent-formatting] :global(.long-message-collapse.is-collapsed))::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  pointer-events: none;
-  background: linear-gradient(180deg, transparent, var(--chat-transcript-bg, var(--bg)) 94%);
-}
-
 .chatBody,
-.chatBody :global(.long-message-collapse),
 .chatBody .markdown,
 .formatted,
-.formatted :global(.long-message-collapse),
 .formatted .markdown {
   min-width: 0;
   max-width: 100%;

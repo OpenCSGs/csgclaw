@@ -366,10 +366,8 @@ export function useWorkspaceController(): WorkspaceController {
   );
   const scionGroup =
     currentRoom?.type === "scion" && !currentRoom.flow && !currentRoom.archived && !!currentRoom.scion_repository;
-  const remote = useScionAgents(
-    scionTarget ? cloudTarget?.repository : currentRoom?.scion_repository,
-    roomPaneVisible && (scionTarget || scionGroup),
-  );
+  const scionRepository = scionTarget ? cloudTarget?.repository : currentRoom?.scion_repository;
+  const remote = useScionAgents(scionRepository, roomPaneVisible && (scionTarget || scionGroup));
   const cloudAvatarMetadata = useCloudAgentAvatarMetadata(auth.status);
   const conversation = useConversationController({
     activeConversationId,
@@ -512,6 +510,7 @@ export function useWorkspaceController(): WorkspaceController {
   );
   const profilePreview = useProfilePreviewController({
     agentItems: agent.agentItems,
+    scionRepository,
     cloudAgentOnline: conversation.cloudAgentOnline,
     cloudAgentUserID: conversation.selectedConversation?.cloud_agent?.user_id,
     closeConversationTools: () => {
@@ -1216,6 +1215,7 @@ export function useWorkspaceController(): WorkspaceController {
       onOpenAgentDetail: openConversationAgentDetailFromAvatar,
     },
     profilePreviewProps: profilePreview.profilePreviewProps,
+    scionProfileProps: profilePreview.scionProfileProps,
     createTeamModalProps: agent.createTeamModalProps,
     upgradeModalProps: upgrade.upgradeModalProps,
     configModalProps: configSettings.configModalProps,

@@ -1,6 +1,7 @@
 import type { AgentLike } from "@/models/agents";
 import { emptyCompletedProgress, parseTurnProgress } from "@/models/turnProgress";
 import { parseAgentActivity } from "@/models/agentActivity";
+import { scionAgentIDForUser } from "@/models/scion";
 import {
   timelineExcerpt,
   isEventMessage,
@@ -30,6 +31,7 @@ export function resolveMessageAgent(agents: readonly AgentLike[], user: IMUser, 
 export function isAgentAuthoredMessage(agent: AgentLike | null | undefined, user: IMUser | null | undefined) {
   return Boolean(
     agent ||
+    (user && scionAgentIDForUser(user)) ||
     ["agent", "manager", "worker"].includes(user?.role || "") ||
     user?.participants?.some((participant) => participant.type === "agent" || participant.agent_id),
   );

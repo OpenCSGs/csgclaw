@@ -156,16 +156,19 @@
   cursor: not-allowed;
 }
 
-.scionOption[role="option"] {
+.composer-editor-wrap:not([hidden]):has(.scionPlaceholder) {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
-  overflow-wrap: anywhere;
-  color: var(--text);
 }
 
-.scionSearchHint {
-  padding: 7px 10px;
-  color: var(--muted);
-  font-size: 12px;
+.composer-editor-wrap .scionPlaceholder {
+  position: static;
+  grid-area: 1 / 1;
+  min-width: 0;
+  padding: 12px 14px 6px;
+  white-space: normal;
+}
+
+.scionPlaceholder + .composer-editor {
+  grid-area: 1 / 1;
+  min-width: 0;
 }

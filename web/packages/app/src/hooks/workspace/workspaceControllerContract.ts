@@ -92,6 +92,7 @@ export type WorkspaceControllerReady = WorkspaceControllerBase & {
     onOpenChange: (open: boolean) => void;
   };
   profilePreviewProps: ReturnType<typeof useProfilePreviewController>["profilePreviewProps"];
+  scionProfileProps: ReturnType<typeof useProfilePreviewController>["scionProfileProps"];
   createTeamModalProps: AgentController["createTeamModalProps"];
   upgradeModalProps: ReturnType<typeof useUpgradeController>["upgradeModalProps"];
   configModalProps: ConfigController["configModalProps"];

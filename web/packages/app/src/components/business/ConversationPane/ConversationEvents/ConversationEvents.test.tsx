@@ -309,9 +309,7 @@ it("applies shared chat typography to thread root and replies without enabling r
     expect(row.querySelector("[data-chat-typography]")).toBeInTheDocument();
     expect(row.querySelector("[data-agent-formatting]")).toBeInTheDocument();
     expect(row.querySelector("[data-agent-report]")).toBeNull();
-    // Thread messages in a collaboration transcript opt into the shared
-    // long-message collapse path; jsdom has no layout metrics to collapse it.
-    expect(row.querySelector(".long-message-content")).toBeInTheDocument();
+    expect(row.querySelector(".message-content")).toBeInTheDocument();
   }
   const own = document.querySelector<HTMLElement>('[data-message-id="own"]')!;
   expect(own).toHaveClass("own");

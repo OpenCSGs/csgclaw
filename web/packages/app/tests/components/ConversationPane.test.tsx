@@ -523,6 +523,25 @@ describe("ConversationPane", () => {
     expect(messages.map((message) => message.getAttribute("data-message-id"))).toEqual(["claim", "thread-result"]);
   });
 
+  it("opens the remote profile from a thread even with a same-name local agent", () => {
+    const remote = { id: "user-scion-dev", name: "dev-1", display_name: "dev-1 · Scion", role: "cloud" };
+    const onOpenAgentDetail = vi.fn();
+    const onPreviewUser = vi.fn();
+    renderThreadPane({
+      isDirect: false,
+      conversationType: "scion",
+      agents: [{ id: "local-dev", name: remote.name }],
+      usersByIdOverride: new Map([...usersById, [remote.id, remote]]),
+      replies: [{ id: "reply", sender_id: remote.id, content: "Done" }],
+      onOpenAgentDetail,
+      onPreviewUser,
+    });
+    const avatar = screen.getByRole("button", { name: /scionRemoteProfile dev-1/ });
+    fireEvent.click(avatar);
+    expect(onPreviewUser).toHaveBeenCalledWith(remote, avatar);
+    expect(onOpenAgentDetail).not.toHaveBeenCalled();
+  });
+
   it("shows a Scion member working without a local lease until its matching reply arrives", () => {
     const request = { id: "job", sender_id: "u-admin", content: "Hello", metadata: { scion_chat_target: "dev" } };
     const { rerenderMessages } = renderThreadPane({

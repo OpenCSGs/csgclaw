@@ -19,6 +19,7 @@ import type { ChatFileScope } from "@/components/business/ChatSidePanel/types";
 import { useFileMentions } from "./FileMentionPicker";
 import type { SkillContinuation } from "@/models/slashCommands";
 import { scionFailure } from "@/models/scionProgress";
+import { scionAgentIDForUser } from "@/models/scion";
 import { emptyCompletedProgress } from "@/models/turnProgress";
 import { collaborationTranscript } from "@/models/collaborationTranscript";
 import { CollaborationStatus } from "./CollaborationStatus";
@@ -32,7 +33,7 @@ import { avatarFallbackText } from "@/shared/avatar";
 import { AgentAvatarContent } from "@/components/business/AgentAvatar";
 import { ImageGenerationStatus } from "./ImageGenerationStatus";
 import { MessageContent, MessagePreviewText } from "@/components/business/MessageContent";
-import { isAgentAuthoredMessage } from "./MessageTimeline";
+import { isAgentAuthoredMessage, resolveMessageAgent } from "./MessageTimeline";
 import type { CitationSelectHandler, ProgressControlSlots } from "@/components/business/MessageContent/types";
 import type { DocumentPreviewRequest } from "@/components/business/DocumentPreviewPanel";
 import { IconButton, InlineError, Button, Tooltip } from "@/components/ui";
@@ -66,7 +67,6 @@ import {
   indexVideoMessagesByTurn,
   isToolCallMessage,
   localIdentitiesMatch,
-  resolveAgentForUser,
   resolveUserByLocalIdentity,
   type IMConversation,
   type IMMessage,
@@ -779,7 +779,8 @@ function ThreadMessage({
 }: ThreadMessageProps) {
   const user = resolveUserByLocalIdentity(message.sender_id, usersById);
   const relay = relayIdentity(message, t);
-  const messageAgent = user && !relay ? resolveThreadMessageAgent(agents, user, message.sender_id) : null;
+  const messageAgent = user && !relay ? resolveMessageAgent(agents, user, message.sender_id) : null;
+  const scionAgent = user && !relay && scionAgentIDForUser(user);
   const fallbackName = message.sender_id || "";
   const fallbackAvatar = fallbackName.slice(0, 1).toUpperCase();
   const avatar = user?.avatar || messageAgent?.avatar || fallbackAvatar;
@@ -808,7 +809,7 @@ function ThreadMessage({
         <button
           type="button"
           className={`thread-message-avatar ${avatarLayoutStyles["thread-message-avatar"]}`}
-          aria-label={`${t(messageAgent ? "agentDetailPanel" : "profilePreview")} ${name}`}
+          aria-label={`${t(scionAgent ? "scionRemoteProfile" : messageAgent ? "agentDetailPanel" : "profilePreview")} ${name}`}
           onClick={(event) => {
             if (messageAgent && onOpenAgentDetail) {
               onOpenAgentDetail(messageAgent, event.currentTarget);
@@ -854,7 +855,6 @@ function ThreadMessage({
                 agentFormatting={agentFormatting}
                 chatTypography
                 showTurnProgress={showTurnProgress}
-                enableLongMessageCollapse={!showTurnProgress}
                 progressControls={progressControls}
                 videoMessages={turnVideos}
                 onCitationSelect={onCitationSelect}
@@ -871,13 +871,16 @@ function ThreadMessage({
                 {t("scionRetryDraft")}
               </Button>
             )}
-            {messageAgent && onOpenAgentDetail && (
+            {(scionAgent || (messageAgent && onOpenAgentDetail)) && (
               <Button
                 size="sm"
                 variant="tertiaryColor"
-                onClick={(event) => onOpenAgentDetail(messageAgent, event.currentTarget)}
+                onClick={(event) => {
+                  if (messageAgent && onOpenAgentDetail) onOpenAgentDetail(messageAgent, event.currentTarget);
+                  else if (user) onPreviewUser(user, event.currentTarget);
+                }}
               >
-                {t("agentDetailPanel")}
+                {t(scionAgent ? "scionRemoteProfile" : "agentDetailPanel")}
               </Button>
             )}
           </div>
@@ -919,15 +922,4 @@ function ThreadMessage({
       </div>
     </div>
   );
-}
-
-function resolveThreadMessageAgent(
-  agents: readonly AgentLike[],
-  user: IMUser,
-  senderID: string | null | undefined,
-): AgentLike | null {
-  const senderIdentity = String(senderID || "").trim();
-  const alternateUser =
-    senderIdentity && senderIdentity !== user.id ? { ...user, id: senderIdentity, user_id: user.id } : null;
-  return resolveAgentForUser(agents, user, alternateUser ? [alternateUser] : []);
 }

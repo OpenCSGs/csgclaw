@@ -68,10 +68,7 @@ export type MessageContentProps = {
   actionBusy?: string;
   actionFeedback?: MessageActionFeedback | null;
   content?: string | null;
-  enableLongMessageCollapse?: boolean;
-  longMessageExpanded?: boolean;
   message?: MessageLike | null;
-  onLongMessageExpandedChange?: (expanded: boolean) => void;
   onQuestionSelect?: (activityID: string, questionID?: string, optionIndex?: number) => void;
   onCitationSelect?: CitationSelectHandler;
   onAction?: (action: MessageAction, message?: MessageLike | null) => void;

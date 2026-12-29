@@ -9,6 +9,7 @@ import {
 import { resourceMessageText } from "./conversationResources";
 import type { TaskConfiguration } from "@/models/taskConfiguration";
 import type { CollaborationFlow } from "@/models/scionFlow";
+import { scionAgentIDForUser } from "./scion";
 import { newerProgressMessage } from "@/models/turnProgress";
 import { normalizeContextUsage, latestContextUsage, type ContextUsage } from "@/models/modelMetadata";
 import { flattenMentionText } from "@/components/business/MessageContent/mentions";
@@ -868,6 +869,10 @@ export function resolveConversationUser(
   return resolveUserByLocalIdentity(otherID, usersById);
 }
 
+type AgentMatchUser = Partial<Pick<IMUser, "name" | "participants" | "user_id" | "agent_state" | "role" | "scion">> & {
+  id?: string | null;
+};
+
 export function agentMatchesUser(
   agent: {
     id?: string | null;
@@ -875,18 +880,9 @@ export function agentMatchesUser(
     participants?: IMParticipantLike[] | null;
     user_id?: string | null;
   } | null,
-  user:
-    | {
-        id?: string | null;
-        name?: string | null;
-        participants?: IMParticipantLike[] | null;
-        user_id?: string | null;
-        agent_state?: string;
-      }
-    | null
-    | undefined,
+  user: AgentMatchUser | null | undefined,
 ): boolean {
-  if (!agent || !user || user.agent_state === "deleted") {
+  if (!agent || !user || user.agent_state === "deleted" || scionAgentIDForUser(user)) {
     return false;
   }
   if (agentIdentityMatchesUser(agent, user)) {
@@ -906,12 +902,9 @@ export function agentIdentityMatchesUser(
     participants?: IMParticipantLike[] | null;
     user_id?: string | null;
   } | null,
-  user:
-    | { id?: string | null; participants?: IMParticipantLike[] | null; user_id?: string | null; agent_state?: string }
-    | null
-    | undefined,
+  user: AgentMatchUser | null | undefined,
 ): boolean {
-  if (!agent || !user || user.agent_state === "deleted") {
+  if (!agent || !user || user.agent_state === "deleted" || scionAgentIDForUser(user)) {
     return false;
   }
   const agentAliases = localEntityAliasSet([
@@ -936,16 +929,8 @@ export function resolveAgentForUser<
   },
 >(
   agents: readonly T[],
-  user:
-    | { id?: string | null; name?: string | null; participants?: IMParticipantLike[] | null; user_id?: string | null }
-    | null
-    | undefined,
-  alternateUsers: readonly {
-    id?: string | null;
-    name?: string | null;
-    participants?: IMParticipantLike[] | null;
-    user_id?: string | null;
-  }[] = [],
+  user: AgentMatchUser | null | undefined,
+  alternateUsers: readonly AgentMatchUser[] = [],
 ): T | null {
   const users = [user, ...alternateUsers].filter((item): item is NonNullable<typeof user> => item != null);
   return (

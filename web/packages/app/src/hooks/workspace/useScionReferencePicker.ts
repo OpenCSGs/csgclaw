@@ -28,7 +28,7 @@ export function useScionReferencePicker({
   const [chosenRepository, setChosenRepository] = useState("");
   const [index, setIndex] = useState(0);
   const [references, setReferences] = useState<ScionReference[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [completedSearch, setCompletedSearch] = useState<{ repository: string; query: string } | null>(null);
   const [error, setError] = useState("");
   const open = Boolean(roomID && query !== null && !dismissed);
 
@@ -47,6 +47,8 @@ export function useScionReferencePicker({
   });
   const repos = repositories.data?.repos ?? [];
   const repository = roomRepository || chosenRepository || (repos.length === 1 ? repos[0] : "");
+  const searching =
+    open && Boolean(repository) && (completedSearch?.repository !== repository || completedSearch.query !== query);
   const choices =
     open && !repository ? scionRepositoryChoices(repos, undefined, [], "", true).map(({ repo }) => repo) : [];
 
@@ -54,9 +56,8 @@ export function useScionReferencePicker({
     setReferences([]);
     setIndex(0);
     setError("");
-    const searching = open && query !== null && Boolean(repository);
-    setLoading(searching);
-    if (!searching) return;
+    setCompletedSearch(null);
+    if (!open || query === null || !repository) return;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
@@ -65,7 +66,7 @@ export function useScionReferencePicker({
       } catch (err) {
         if (!controller.signal.aborted) setError(localizeAPIError(err, t, t("scionReferenceUnavailable")));
       } finally {
-        if (!controller.signal.aborted) setLoading(false);
+        if (!controller.signal.aborted) setCompletedSearch({ repository, query });
       }
     }, 140);
     return () => {
@@ -127,12 +128,12 @@ export function useScionReferencePicker({
       scionReferenceOpen: open,
       scionReferences: references,
       scionReferenceRepositories: choices,
-      scionReferenceRepository: roomRepository ? "" : chosenRepository,
+      scionReferenceRepository: repository,
       scionReferenceIndex: index,
-      scionReferenceLoading: repository ? loading : repositories.isFetching,
+      scionReferenceLoading: repository ? searching : repositories.isFetching,
       scionReferenceError: repository ? error : repositoryError,
       onSelectScionReferenceRepository: setChosenRepository,
-      onSwitchScionReferenceRepository: () => setChosenRepository(""),
+      onSwitchScionReferenceRepository: chosenRepository ? () => setChosenRepository("") : undefined,
       onApplyScionReference: apply,
     },
   };

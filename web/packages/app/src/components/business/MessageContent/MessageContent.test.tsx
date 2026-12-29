@@ -58,10 +58,10 @@ function streamingFrame(reasoning: string, content = "\u200b", status = "running
 }
 
 describe("chat Markdown", () => {
-  it.each([false, true])("preserves heading levels and rich content with enableLongMessageCollapse=%s", (collapse) => {
+  it("preserves heading levels and rich content", () => {
     const title = "CSGClaw Skill 修复意见：Team Task → Team Room Task，补齐 GUI 可见性与过程进展";
     const content = [`# ${title}`, "---", "## 适用对象", "- 使用 `csgclaw` 的智能体", "> 保留任务进展"].join("\n\n");
-    render(<MessageContent t={translate} content={content} enableLongMessageCollapse={collapse} />);
+    render(<MessageContent t={translate} content={content} />);
 
     expect(screen.getByRole("heading", { level: 1, name: title })).toBeVisible();
     expect(screen.getByRole("heading", { level: 2, name: "适用对象" })).toBeVisible();

@@ -87,6 +87,7 @@ import { parseTaskTarget, squadMembers, taskTargetKey, withoutRemoteMembers } fr
 import { teamMemberIDs, type WorkspaceTeam } from "@/models/tasks";
 import {
   MentionPicker,
+  ScionReferencePicker,
   SlashPicker,
   handleSlashPickerNavigation,
   type MentionPickerUser,
@@ -1234,7 +1235,7 @@ function StartTaskForm({
                         : null
                     }
                     mentionRanges={promptMentions.mentionRanges}
-                    aria-label={t(peerRoom ? "inputPlaceholder" : "taskEntryPrompt")}
+                    aria-label={t(peerRoom ? "scionInputPlaceholder" : "taskEntryPrompt")}
                     aria-describedby={composerHelpId}
                     placeholder={
                       resources.length || attachments.length || draft.length
@@ -1242,8 +1243,8 @@ function StartTaskForm({
                         : t(
                             selectedCloud
                               ? "cloudChatPlaceholder"
-                              : peerRoom
-                                ? "inputPlaceholder"
+                              : scion
+                                ? "scionInputPlaceholder"
                                 : selectedTeam || recipient.kind === "squad"
                                   ? "iaStartPlaceholderTeam"
                                   : "iaStartComposerPlaceholder",
@@ -1352,43 +1353,16 @@ function StartTaskForm({
                       }}
                     >
                       {promptMentions.scionOpen ? (
-                        <div
-                          className={`${styles.mentions} ${styles.scionReferenceList}`}
-                          role="listbox"
-                          aria-label={t("scionReferencePickerLabel")}
-                        >
-                          {promptMentions.scionLoading ? (
-                            <div className={styles.mentionStatus} role="status">
-                              {t("loading")}
-                            </div>
-                          ) : null}
-                          {promptMentions.scionError ? (
-                            <div className={styles.mentionStatus} role="alert">
-                              {t("scionReferenceUnavailable")}
-                            </div>
-                          ) : null}
-                          {!promptMentions.scionLoading &&
-                          !promptMentions.scionError &&
-                          !promptMentions.scionCandidates.length ? (
-                            <div className={styles.mentionStatus} role="status">
-                              {t("scionReferenceEmpty")}
-                            </div>
-                          ) : null}
-                          {promptMentions.scionCandidates.map((reference, index) => (
-                            <button
-                              key={`${reference.repository}:${reference.object_type}:${reference.object_id}:${reference.revision ?? ""}`}
-                              type="button"
-                              role="option"
-                              aria-selected={index === promptMentions.scionIndex}
-                              className={`${styles.scionReferenceOption} ${index === promptMentions.scionIndex ? styles.scionReferenceOptionActive : ""}`}
-                              onMouseDown={(event) => event.preventDefault()}
-                              onClick={() => promptMentions.chooseScion(reference)}
-                            >
-                              <span className={styles.scionReferenceTitle}>{reference.label}</span>
-                              <span className={styles.scionReferenceRepository}>{reference.repository}</span>
-                            </button>
-                          ))}
-                        </div>
+                        <ScionReferencePicker
+                          className={styles.mentions}
+                          t={t}
+                          repository={scionRepo}
+                          references={promptMentions.scionCandidates}
+                          activeIndex={promptMentions.scionIndex}
+                          loading={promptMentions.scionLoading}
+                          error={promptMentions.scionError ? t("scionReferenceUnavailable") : undefined}
+                          onSelect={promptMentions.chooseScion}
+                        />
                       ) : promptMentions.candidates.length || promptMentions.directoryStatus ? (
                         <>
                           {promptMentions.candidates.length ? (

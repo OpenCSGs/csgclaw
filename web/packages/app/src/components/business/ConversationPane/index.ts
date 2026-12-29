@@ -10,6 +10,7 @@ export * from "./useQuestionAnswerMode";
 export * from "./ConversationThreadPanel";
 export * from "./ConversationDialogs";
 export * from "./MentionPicker";
+export * from "./ScionReferencePicker";
 export * from "./SlashPicker";
 export * from "./slashPickerNavigation";
 export * from "./MessageTime";

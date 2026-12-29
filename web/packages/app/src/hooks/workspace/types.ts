@@ -200,6 +200,7 @@ export type ProfilePreviewControllerProps = {
 
 export type UseProfilePreviewControllerArgs = {
   agentItems: AgentLike[];
+  scionRepository?: string;
   cloudAgentOnline?: boolean | null;
   cloudAgentUserID?: string;
   closeConversationTools: () => void;
@@ -213,6 +214,13 @@ export type ProfilePreviewController = {
   closeProfilePreview: () => void;
   openParticipantPreview: (user: IMUser | null | undefined, anchor: HTMLElement | null | undefined) => void;
   profilePreviewProps: ProfilePreviewControllerProps | null;
+  scionProfileProps: {
+    agentID: string;
+    repository?: string;
+    trigger: HTMLElement;
+    onClose: () => void;
+    t: TranslateFn;
+  } | null;
 };
 
 export type UseConversationControllerArgs = {

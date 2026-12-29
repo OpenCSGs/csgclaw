@@ -32,14 +32,7 @@ function Harness({
     <section ref={listRef} data-testid="list">
       <div data-message-id="m1" data-message-author="Manager" data-message-time="22:02">
         {longMessage || report ? (
-          <MessageContent
-            agentReport={Boolean(report)}
-            content={report ?? "alpha beta\n\ndelta epsilon"}
-            enableLongMessageCollapse
-            longMessageExpanded
-            onLongMessageExpandedChange={() => undefined}
-            t={t}
-          />
+          <MessageContent agentReport={Boolean(report)} content={report ?? "alpha beta\n\ndelta epsilon"} t={t} />
         ) : (
           <div className="message-content">
             <p>alpha beta</p>
@@ -133,23 +126,17 @@ describe("MessageSelectionMenu", () => {
     expect(menu.style.position).toBe("");
   });
 
-  it("preserves the selected text when opening the menu on an expanded long message", () => {
-    const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(480);
-    try {
-      render(<Harness longMessage onQuote={() => true} />);
-      expect(screen.getByRole("button", { expanded: true })).toBeTruthy();
-      const paragraph = screen.getByText("alpha beta");
-      fireEvent.pointerDown(paragraph);
-      selectText(paragraph);
-      fireEvent.pointerUp(paragraph);
-      fireEvent(document, new Event("selectionchange"));
+  it("preserves the selected text when opening the menu on a long message", () => {
+    render(<Harness longMessage onQuote={() => true} />);
+    const paragraph = screen.getByText("alpha beta");
+    fireEvent.pointerDown(paragraph);
+    selectText(paragraph);
+    fireEvent.pointerUp(paragraph);
+    fireEvent(document, new Event("selectionchange"));
 
-      expect(window.getSelection()?.toString()).toBe("alpha beta");
-      expect(screen.getByRole("button", { name: /^quote$/i })).toBeTruthy();
-      expect(screen.getByRole("button", { name: /^copy$/i })).toBeTruthy();
-    } finally {
-      height.mockRestore();
-    }
+    expect(window.getSelection()?.toString()).toBe("alpha beta");
+    expect(screen.getByRole("button", { name: /^quote$/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^copy$/i })).toBeTruthy();
   });
 
   it("keeps the menu in place while the list scrolls", () => {

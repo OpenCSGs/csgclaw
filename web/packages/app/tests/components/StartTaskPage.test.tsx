@@ -784,7 +784,8 @@ describe("StartTaskPage task preparation", () => {
       expect(screen.getByRole("button", { name: "scionTeamEntry" })).toBeVisible();
       await chooseRepo();
     }
-    fireEvent.change(screen.getByRole("textbox", { name: direct ? "taskEntryPrompt" : "inputPlaceholder" }), {
+    expect(screen.getByPlaceholderText("scionInputPlaceholder")).toBeVisible();
+    fireEvent.change(screen.getByRole("textbox", { name: direct ? "taskEntryPrompt" : "scionInputPlaceholder" }), {
       target: { value: "hello" },
     });
     fireEvent.click(screen.getByRole("button", { name: direct ? "taskEntryStart" : "send" }));
@@ -911,7 +912,7 @@ describe("StartTaskPage task preparation", () => {
     await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
     await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
     await user.click(await screen.findByRole("option", { name: "acme/demo" }));
-    await user.type(screen.getByRole("textbox", { name: "inputPlaceholder" }), prompt);
+    await user.type(screen.getByRole("textbox", { name: "scionInputPlaceholder" }), prompt);
     await user.click(screen.getByRole("button", { name: "send" }));
     expect(requireAuth).toHaveBeenCalledOnce();
     expect(create).not.toHaveBeenCalled();
@@ -1030,10 +1031,10 @@ describe("StartTaskPage task preparation", () => {
         },
       },
     });
-    await user.type(screen.getByRole("textbox", { name: "inputPlaceholder" }), "Keep the draft");
+    await user.type(screen.getByRole("textbox", { name: "scionInputPlaceholder" }), "Keep the draft");
     await user.click(screen.getByRole("combobox", { name: "scionRepo" }));
     await user.click(await screen.findByRole("option", { name: "other/project" }));
-    expect(screen.getByRole("textbox", { name: "inputPlaceholder" })).toHaveValue("Keep the draft");
+    expect(screen.getByRole("textbox", { name: "scionInputPlaceholder" })).toHaveValue("Keep the draft");
     await user.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({

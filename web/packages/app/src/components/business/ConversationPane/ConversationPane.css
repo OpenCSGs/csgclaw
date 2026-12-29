@@ -1212,30 +1212,6 @@ button.composer-working-item:active {
   color: var(--white);
 }
 
-/* The collapse fade must end in the bubble's own color, including the light
-   user bubble and the other human sender; white is only correct for agents
-   and for the plain surface used before these chat styles existed. */
-.message-row:not(.own)
-  .message-bubble:not(:has([data-agent-formatting])):has(.long-message-collapse.is-collapsed)::after {
-  border-radius: inherit;
-  background: linear-gradient(180deg, transparent, color-mix(in oklab, var(--gray-100) 72%, var(--gray-200)) 94%);
-}
-
-.message-row.own .message-bubble:has(.long-message-collapse.is-collapsed)::after {
-  border-radius: inherit;
-  background: linear-gradient(180deg, transparent, color-mix(in oklab, var(--brand-50) 62%, var(--white)) 94%);
-}
-
-:root[data-theme="dark"]
-  .message-row:not(.own)
-  .message-bubble:not(:has([data-agent-formatting])):has(.long-message-collapse.is-collapsed)::after {
-  background: linear-gradient(180deg, transparent, var(--panel-strong) 94%);
-}
-
-:root[data-theme="dark"] .message-row.own .message-bubble:has(.long-message-collapse.is-collapsed)::after {
-  background: linear-gradient(180deg, transparent, var(--brand-600) 94%);
-}
-
 .message-row .message-bubble:has(> :is(.agent-activity-card, [data-question-card])),
 :root[data-theme="dark"] .message-row .message-bubble:has(> :is(.agent-activity-card, [data-question-card])) {
   overflow: visible;

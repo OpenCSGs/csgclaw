@@ -1,4 +1,4 @@
-import mentionPickerStyles from "./MentionPicker.module.css";
+import { ScionReferencePicker } from "./ScionReferencePicker";
 import composerTokenStyles from "./ComposerTokens.module.css";
 import { useComposerCompact } from "@/shared/layout/useComposerCompact";
 import conversationSendButtonStyles from "./ConversationSendButton.module.css";
@@ -17,7 +17,7 @@ import type { ChatFileScope } from "@/components/business/ChatSidePanel/types";
 import { useFileMentions } from "./FileMentionPicker";
 import type { SkillContinuation } from "@/models/slashCommands";
 import { WorkingTurnStatus } from "./WorkingTurnStatus";
-import { memo, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject, ReactNode } from "react";
 import { ArrowUp, Eraser, Navigation, RotateCcw, Square, Undo2 } from "lucide-react";
 import { CLIProxyAuthControl } from "@/components/business/ProfileControls";
@@ -217,10 +217,6 @@ export const ConversationComposer = memo(function ConversationComposer({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const composerBoxRef = useRef<HTMLDivElement>(null);
   const composerRowRef = useRef<HTMLDivElement>(null);
-  const activeScionOption = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    activeScionOption.current?.scrollIntoView({ block: "nearest" });
-  }, [scionReferenceOpen, scionReferenceIndex, scionReferences.length, scionReferenceRepositories.length]);
   useComposerCompact(composerBoxRef, composerRowRef);
   const composerHelpId = useId();
   const isSending = sendStatus === "sending";
@@ -263,7 +259,8 @@ export const ConversationComposer = memo(function ConversationComposer({
     : stopTarget?.stopSending
       ? t("conversationWorkingStopSending")
       : sendLabel;
-  const placeholder = t(textOnly ? "cloudChatPlaceholder" : "inputPlaceholder");
+  const scionInput = !textOnly && Boolean(fileScope?.scionRepository);
+  const placeholder = t(textOnly ? "cloudChatPlaceholder" : scionInput ? "scionInputPlaceholder" : "inputPlaceholder");
   const actionSuggestions = useMemo(
     () => composerActionSuggestions(draftText, managerDirect),
     [draftText, managerDirect],
@@ -291,57 +288,18 @@ export const ConversationComposer = memo(function ConversationComposer({
         />
       ) : null}
       {resourcePicker.active ? null : scionReferenceOpen ? (
-        <div className={`mention-picker ${mentionPickerStyles["mention-picker"]}`} role="listbox" aria-label={t("scionReferencePickerLabel")}>
-          <div aria-hidden="true" className={conversationComposerStyles.scionSearchHint}>{t("scionReferenceSearchHint")}</div>
-          {scionReferenceLoading ? <div role="status">{t("loading")}</div> : null}
-          {scionReferenceError ? <div role="status">{scionReferenceError}</div> : null}
-          {!scionReferenceLoading && !scionReferenceError && scionReferenceRepository ? (
-            <button
-              type="button"
-              className={mentionPickerStyles["mention-option"]}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={onSwitchScionReferenceRepository}
-            >
-              <span>{scionReferenceRepository} · {t("scionReferenceSwitchRepository")}</span>
-            </button>
-          ) : null}
-          {!scionReferenceLoading && !scionReferenceError && scionReferenceRepositories.length > 0 ? (
-            scionReferenceRepositories.map((repository, index) => (
-              <button
-                key={repository}
-                ref={index === scionReferenceIndex ? activeScionOption : undefined}
-                type="button"
-                role="option"
-                aria-selected={index === scionReferenceIndex}
-                className={`${mentionPickerStyles["mention-option"]}${index === scionReferenceIndex ? " active" : ""}`}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => onSelectScionReferenceRepository?.(repository)}
-              >
-                <span>{repository}</span>
-              </button>
-            ))
-          ) : null}
-          {!scionReferenceLoading && !scionReferenceError && scionReferenceRepositories.length === 0 && scionReferences.length === 0 ? (
-            <div>{t("scionReferenceEmpty")}</div>
-          ) : null}
-          {scionReferences.map((reference, index) => (
-            <button
-              key={`${reference.repository}:${reference.object_type}:${reference.object_id}:${reference.revision ?? ""}`}
-              ref={index === scionReferenceIndex ? activeScionOption : undefined}
-              type="button"
-              role="option"
-              aria-selected={index === scionReferenceIndex}
-              className={`${mentionPickerStyles["mention-option"]} ${conversationComposerStyles.scionOption}${index === scionReferenceIndex ? " active" : ""}`}
-              onMouseDown={(event) => {
-                event.preventDefault();
-                onApplyScionReference?.(reference);
-              }}
-            >
-              <span>{reference.label}</span>
-              <span className="conversation-preview">{reference.repository}</span>
-            </button>
-          ))}
-        </div>
+        <ScionReferencePicker
+          t={t}
+          repository={scionReferenceRepository || fileScope?.scionRepository}
+          repositories={scionReferenceRepositories}
+          references={scionReferences}
+          activeIndex={scionReferenceIndex}
+          loading={scionReferenceLoading}
+          error={scionReferenceError}
+          onSelect={onApplyScionReference}
+          onSelectRepository={onSelectScionReferenceRepository}
+          onSwitchRepository={onSwitchScionReferenceRepository}
+        />
       ) : fileScope ? (
         fileMentions.picker
       ) : mentionCandidates.length > 0 ? (
@@ -417,7 +375,10 @@ export const ConversationComposer = memo(function ConversationComposer({
         ) : null}
         <div className={conversationComposerStyles["composer-editor-wrap"]} hidden={resourcePicker.active}>
           {draftSegments.length === 0 ? (
-            <div className="composer-placeholder" aria-hidden="true">
+            <div
+              className={`composer-placeholder ${scionInput ? conversationComposerStyles.scionPlaceholder : ""}`}
+              aria-hidden="true"
+            >
               {composerDisabled ? composerDisabledReason || t("profileIncomplete") : placeholder}
             </div>
           ) : null}
@@ -438,7 +399,11 @@ export const ConversationComposer = memo(function ConversationComposer({
               sync();
             }}
             onKeyDown={(event) => {
-              if (event.target instanceof Element && event.target.closest("[data-composer-resource-remove], [data-composer-scion-reference-remove]")) return;
+              if (
+                event.target instanceof Element &&
+                event.target.closest("[data-composer-resource-remove], [data-composer-scion-reference-remove]")
+              )
+                return;
               if (!fileMentions.handleKeyDown(event)) onComposerKeyDown(event, speechActive);
             }}
             onCompositionStart={onComposerCompositionStart}

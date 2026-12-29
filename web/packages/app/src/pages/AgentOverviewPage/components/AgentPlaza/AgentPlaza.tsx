@@ -34,6 +34,7 @@ import type { TranslateFn } from "@/models/conversations";
 import { AgentOverviewDrawer } from "../AgentOverviewDrawer";
 import gridStyles from "../AgentDiscoveryGrid.module.css";
 import styles from "./AgentPlaza.module.css";
+import profileStyles from "@/components/business/ScionProfile/ScionProfile.module.css";
 
 export function AgentPlazaLayout({ t, children }: { t: TranslateFn; children: ReactNode }) {
   return (
@@ -246,7 +247,7 @@ export function AgentPlaza({ agents, addedIDs, t, onAdd, onOpen, probeAvailabili
               <section key={section.key} className={styles.section} aria-label={t(section.titleKey)}>
                 <h2>
                   {t(section.titleKey)}
-                  <StatusBadge kind="tag" className={styles.badge}>
+                  <StatusBadge kind="tag" className={profileStyles.badge}>
                     {section.agents.length}
                   </StatusBadge>
                 </h2>
@@ -275,17 +276,17 @@ export function AgentPlaza({ agents, addedIDs, t, onAdd, onOpen, probeAvailabili
                           </div>
                           <StatusBadge
                             tone={agent.status === "online" ? "positive" : "neutral"}
-                            className={styles.badge}
+                            className={profileStyles.badge}
                           >
                             {t(agent.status === "online" ? "agentPlazaOnline" : "agentPlazaOffline")}
                           </StatusBadge>
                         </header>
                         <div className={styles.tags}>
-                          <StatusBadge kind="tag" tone="primary" className={styles.badge}>
+                          <StatusBadge kind="tag" tone="primary" className={profileStyles.badge}>
                             <Cloud size={12} aria-hidden="true" />
                             {t("agentPlazaCloud")}
                           </StatusBadge>
-                          <StatusBadge kind="tag" className={styles.badge}>
+                          <StatusBadge kind="tag" className={profileStyles.badge}>
                             {t(
                               agent.visibility === "public"
                                 ? "agentPlazaVisibilityPublic"
@@ -293,7 +294,7 @@ export function AgentPlaza({ agents, addedIDs, t, onAdd, onOpen, probeAvailabili
                             )}
                           </StatusBadge>
                           {added ? (
-                            <StatusBadge kind="tag" tone="positive" className={styles.badge}>
+                            <StatusBadge kind="tag" tone="positive" className={profileStyles.badge}>
                               <Check size={12} aria-hidden="true" />
                               {t("agentPlazaAdded")}
                             </StatusBadge>
@@ -367,7 +368,7 @@ export function AgentPlaza({ agents, addedIDs, t, onAdd, onOpen, probeAvailabili
         closeLabel={t("close")}
         triggerRef={previewTrigger}
         fallbackFocusRef={plazaSearchRef}
-        bodyClassName={styles.previewBody}
+        bodyClassName={profileStyles.previewBody}
       >
         {preview ? (
           <CloudAgentDetail
@@ -474,14 +475,14 @@ export function CloudAgentDetail({
           }
           title={
             <>
-              <h1 className={styles.profileTitle} title={agent.name}>
+              <h1 className={profileStyles.profileTitle} title={agent.name}>
                 {agent.name}
               </h1>
-              <StatusDot online={online} className={styles.availabilityDot} />
-              <StatusBadge tone={online ? "positive" : "neutral"} className={styles.badge}>
+              <StatusDot online={online} className={profileStyles.availabilityDot} />
+              <StatusBadge tone={online ? "positive" : "neutral"} className={profileStyles.badge}>
                 {t(online ? "agentPlazaOnline" : "agentPlazaOffline")}
               </StatusBadge>
-              <StatusBadge kind="tag" tone="primary" className={styles.badge}>
+              <StatusBadge kind="tag" tone="primary" className={profileStyles.badge}>
                 <Cloud size={14} aria-hidden="true" />
                 {t("agentPlazaCloud")}
               </StatusBadge>
@@ -535,7 +536,7 @@ export function CloudAgentDetail({
           </nav>
         ) : !repoPath ? (
           <div className="agent-profile-section-nav">
-            <h2 className={`agent-profile-section-tab active ${styles.profileLabel}`}>{t("agentProfileTab")}</h2>
+            <h2 className={`agent-profile-section-tab active ${profileStyles.profileLabel}`}>{t("agentProfileTab")}</h2>
           </div>
         ) : null}
       </div>

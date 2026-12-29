@@ -19,7 +19,7 @@ const summary = [
 ].join("\n");
 
 function report(content: string) {
-  const { container } = render(<MessageContent content={content} agentReport t={t} enableLongMessageCollapse />);
+  const { container } = render(<MessageContent content={content} agentReport t={t} />);
   return container.querySelector<HTMLElement>(".message-content")!;
 }
 
@@ -252,7 +252,6 @@ describe("hosted agent reports", () => {
       <MessageContent
         agentReport
         showTurnProgress={false}
-        enableLongMessageCollapse
         content={content}
         t={t}
         message={{
@@ -280,7 +279,7 @@ describe("hosted agent reports", () => {
     range.selectNodeContents(container.querySelector("[data-streaming-text]")!);
     expect(sourceSelection(range)).toBe(updated);
     rerender(frame("succeeded"));
-    expect(container.querySelector(".long-message-content")!.innerHTML).toBe(html);
+    expect(container.querySelector(".message-content")!.innerHTML).toBe(html);
     unmount();
     expect(report(summary).innerHTML).toBe(html);
   });

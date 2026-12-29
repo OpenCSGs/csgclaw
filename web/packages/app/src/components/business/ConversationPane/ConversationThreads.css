@@ -282,47 +282,6 @@ button.thread-message-avatar:focus-visible {
   font-size: var(--text-md-size);
 }
 
-/* Other humans and the local user can collapse long thread messages too. The
-   fade has to match their own panel/blue-grey skin instead of the transcript
-   background used by the agent layout. */
-.thread-message.own .thread-message-bubble:has(.long-message-collapse.is-collapsed),
-.thread-message:not(.own)
-  .thread-message-bubble:not(:has([data-agent-formatting])):has(.long-message-collapse.is-collapsed) {
-  position: relative;
-  isolation: isolate;
-}
-
-.thread-message.own .thread-message-bubble:has(.long-message-collapse.is-collapsed)::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  pointer-events: none;
-  border-radius: inherit;
-  background: linear-gradient(180deg, transparent, color-mix(in oklab, var(--gray-100) 72%, var(--gray-200)) 94%);
-}
-
-:root[data-theme="dark"] .thread-message.own .thread-message-bubble:has(.long-message-collapse.is-collapsed)::after {
-  background: linear-gradient(180deg, transparent, var(--panel-soft) 94%);
-}
-
-.thread-message:not(.own)
-  .thread-message-bubble:not(:has([data-agent-formatting])):has(.long-message-collapse.is-collapsed)::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  pointer-events: none;
-  border-radius: inherit;
-  background: linear-gradient(180deg, transparent, var(--panel) 94%);
-}
-
-:root[data-theme="dark"]
-  .thread-message:not(.own)
-  .thread-message-bubble:not(:has([data-agent-formatting])):has(.long-message-collapse.is-collapsed)::after {
-  background: linear-gradient(180deg, transparent, var(--panel) 94%);
-}
-
 .thread-message .thread-message-bubble:has(> [data-question-card]),
 :root[data-theme="dark"] .thread-message .thread-message-bubble:has(> [data-question-card]) {
   width: 100%;

@@ -226,11 +226,11 @@ export function RoomMembersPanel({
     const hasInstructions = leader && Boolean(coordinator?.instructions);
     return (
       <div key={user.id} className={styles.memberRow}>
-        {onPreviewUser && !user.scion ? (
+        {onPreviewUser ? (
           <button
             type="button"
             className={styles.avatarButton}
-            aria-label={`${t("profilePreview")} ${memberDisplayName(user)}`}
+            aria-label={`${t(user.scion ? "scionRemoteProfile" : "profilePreview")} ${memberDisplayName(user)}`}
             onClick={(event) => onPreviewUser(user, event.currentTarget)}
           >
             <MemberAvatar user={user} />

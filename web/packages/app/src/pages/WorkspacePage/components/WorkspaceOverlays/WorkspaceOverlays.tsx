@@ -7,6 +7,7 @@ import { AuthLoginNotice } from "../AuthLoginNotice";
 import { FloatingChat } from "../FloatingChat";
 import { OutdatedDataNotice } from "../OutdatedDataNotice";
 import { ProfilePreviewPopover } from "../ProfilePreviewPopover";
+import { ScionMemberProfile } from "@/components/business/ScionProfile";
 import { OnboardingGuide } from "./OnboardingGuide";
 import { recoverableDialogPage } from "./recoverableDialogPage";
 import { AgentEditExitDialog } from "../WorkspaceModals/AgentEditExitDialog";
@@ -61,6 +62,7 @@ export function WorkspaceOverlays() {
       ) : null}
       {showFloatingChat && controller.floatingChatProps ? <FloatingChat {...controller.floatingChatProps} /> : null}
       {controller.profilePreviewProps ? <ProfilePreviewPopover {...controller.profilePreviewProps} /> : null}
+      {controller.scionProfileProps ? <ScionMemberProfile {...controller.scionProfileProps} /> : null}
       {controller.createModelProviderModalProps ? (
         <CreateModelProviderModal {...controller.createModelProviderModalProps} />
       ) : null}

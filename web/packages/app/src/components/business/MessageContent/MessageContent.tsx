@@ -8,7 +8,6 @@ import { parseTurnProgress, progressActive } from "@/models/turnProgress";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActionCard } from "./ActionCard";
 import { AgentActivityCard } from "./AgentActivityCard";
-import { LongMessageCollapse } from "./LongMessageCollapse";
 import { CitationSources } from "./CitationSources";
 import { renderMarkdownWithCitations } from "./markdown";
 import { SlashCommandCard } from "./SlashCommandCard";
@@ -87,11 +86,8 @@ function MessageBody({
   message,
   actionBusy,
   actionFeedback,
-  enableLongMessageCollapse = false,
-  longMessageExpanded,
   onAction,
   onCitationSelect,
-  onLongMessageExpandedChange,
   onQuestionSelect,
   streaming = false,
   t,
@@ -120,7 +116,6 @@ function MessageBody({
   // characters that have not appeared yet. Once settled, copy the untouched
   // source again (including syntax that Markdown does not display).
   const sourceContent = streaming ? displayContent : (copyContent ?? content ?? "");
-  const collapseLongMessage = enableLongMessageCollapse && !streaming;
   const formatAgent = agentReport || agentFormatting;
   const applyChatTypography = chatTypography || formatAgent;
   const rendered = useMemo(
@@ -145,10 +140,6 @@ function MessageBody({
   const markdownHTML = useMemo(() => ({ __html: markup }), [markup]);
 
   useEffect(() => {
-    if (collapseLongMessage) {
-      return undefined;
-    }
-
     const container = containerRef.current;
     if (!container) {
       return undefined;
@@ -165,7 +156,7 @@ function MessageBody({
     return () => {
       cancelled = true;
     };
-  }, [collapseLongMessage, markup]);
+  }, [markup]);
 
   if (blankTurnPlaceholder) {
     return (
@@ -222,23 +213,15 @@ function MessageBody({
     return <StructuredMessageCard data={structured} />;
   }
 
-  const body =
-    collapseLongMessage && t ? (
-      <LongMessageCollapse
-        expanded={longMessageExpanded}
-        html={markup}
-        onExpandedChange={onLongMessageExpandedChange}
-        t={t}
-      />
-    ) : (
-      <div
-        ref={rendered.cited.length ? undefined : containerRef}
-        data-diagnostic-response-text={diagnosticText || undefined}
-        data-streaming-text={streaming || undefined}
-        className={`message-content ${messageContentStyles.markdown}`}
-        dangerouslySetInnerHTML={markdownHTML}
-      />
-    );
+  const body = (
+    <div
+      ref={rendered.cited.length ? undefined : containerRef}
+      data-diagnostic-response-text={diagnosticText || undefined}
+      data-streaming-text={streaming || undefined}
+      className={`message-content ${messageContentStyles.markdown}`}
+      dangerouslySetInnerHTML={markdownHTML}
+    />
+  );
 
   const typographyContent = applyChatTypography ? (
     <div data-chat-typography className={messageContentStyles.chatBody}>

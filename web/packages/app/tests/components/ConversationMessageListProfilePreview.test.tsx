@@ -27,9 +27,12 @@ const conversation: IMConversation = {
 
 function renderMessageList({
   agents = [{ id: agentUser.id, name: agentUser.name, role: "worker" }],
+  sender = agentUser,
 }: {
   agents?: AgentLike[];
+  sender?: IMUser;
 } = {}) {
+  const messages = [{ ...conversation.messages[0], sender_id: sender.id }];
   const onOpenAgentDetail = vi.fn<(agent: AgentLike, anchor: HTMLElement) => void>();
   const onPreviewUser = vi.fn<(user: IMUser, anchor: HTMLElement) => void>();
   render(
@@ -42,8 +45,8 @@ function renderMessageList({
       messageListRef={createRef<HTMLElement>()}
       t={t}
       theme="light"
-      usersById={new Map([[agentUser.id, agentUser]])}
-      visibleMessages={conversation.messages}
+      usersById={new Map([[sender.id, sender]])}
+      visibleMessages={messages}
       onMessageAction={vi.fn()}
       onOpenAgentDetail={onOpenAgentDetail}
       onOpenThread={vi.fn()}
@@ -54,6 +57,22 @@ function renderMessageList({
 }
 
 describe("ConversationMessageList profile preview", () => {
+  it.each([true, false])("routes a Scion sender by ID with a same-name local agent present=%s", (local) => {
+    const sender = {
+      id: "user-scion-dev",
+      role: "cloud",
+      name: "Builder",
+      display_name: "Builder · Scion",
+      scion: { agentID: "dev", creator: "alice", owned: local },
+    };
+    const { onOpenAgentDetail, onPreviewUser } = renderMessageList({ sender, agents: local ? undefined : [] });
+    const avatar = screen.getByRole("button", { name: "scionRemoteProfile Builder · Scion" });
+    fireEvent.click(avatar);
+    expect(onPreviewUser).toHaveBeenCalledWith(sender, avatar);
+    expect(onOpenAgentDetail).not.toHaveBeenCalled();
+    expect(avatar.closest(".message-row")).not.toHaveAttribute("data-file-agent-id");
+  });
+
   it("opens the profile drawer for agent avatars", () => {
     const { onOpenAgentDetail, onPreviewUser } = renderMessageList();
     const avatar = screen.getByRole("button", { name: "agentDetailPanel Builder" });

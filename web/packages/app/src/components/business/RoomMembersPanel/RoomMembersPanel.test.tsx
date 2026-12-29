@@ -36,14 +36,20 @@ describe("RoomMembersPanel", () => {
     };
     const candidates = [...Array.from({ length: 6 }, (_, i) => ({ id: "local" + i, name: "Local" + i })), cloud];
     const t = createTranslator("zh");
-    const { rerender } = render(<RoomMembersPanel {...props({ candidates, t })} />);
+    const onPreviewUser = vi.fn();
+    const { rerender } = render(<RoomMembersPanel {...props({ candidates, t, onPreviewUser })} />);
     await user.type(screen.getByRole("searchbox"), "alice scion");
     expect(screen.getByText("1/7")).toBeVisible();
     expect(screen.getByRole("checkbox", { name: "Dev · 云端" })).toBeVisible();
     expect(screen.getByText("我发布的 · CSGScion")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "清空搜索" }));
     expect(screen.getByText("7/7")).toBeVisible();
-    rerender(<RoomMembersPanel {...props({ members: [cloud], candidates: candidates.slice(0, 6), t })} />);
+    rerender(
+      <RoomMembersPanel {...props({ members: [cloud], candidates: candidates.slice(0, 6), t, onPreviewUser })} />,
+    );
+    const avatar = screen.getByRole("button", { name: `${t("scionRemoteProfile")} Dev` });
+    await user.click(avatar);
+    expect(onPreviewUser).toHaveBeenCalledWith(cloud, avatar);
     expect(screen.getByText("云端")).toBeVisible();
     expect(screen.getByText("我发布的 · CSGScion")).toBeVisible();
     expect(screen.queryByRole("checkbox", { name: "Dev · 云端" })).toBeNull();

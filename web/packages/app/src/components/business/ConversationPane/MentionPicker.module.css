@@ -125,3 +125,112 @@
   background: var(--panel-strong);
   color: var(--primary);
 }
+
+.scionPicker {
+  scroll-padding-top: 62px;
+}
+
+.scionHeader {
+  position: sticky;
+  top: -6px;
+  z-index: 1;
+  padding: 6px 10px 9px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+  background: var(--panel);
+}
+
+.scionRepository,
+.scionStatus {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.scionRepository {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.scionRepository svg,
+.scionStatus svg {
+  flex-shrink: 0;
+  color: var(--primary);
+}
+
+.scionRepository span,
+.scionTitle,
+.scionMetadata {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.switchRepository {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--primary);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.switchRepository:hover {
+  text-decoration: underline;
+}
+
+.scionHint,
+.scionMetadata {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.scionHint {
+  margin-top: 3px;
+}
+
+.scionPicker .mention-option {
+  min-height: 44px;
+  padding: 8px 10px;
+  color: var(--text);
+}
+
+.scionPicker .mention-option:hover {
+  background: var(--panel-soft);
+}
+
+.scionPicker .mention-option[aria-selected="true"] {
+  background: var(--primary-soft);
+}
+
+.scionPicker .mention-option[aria-selected="true"] .mention-icon {
+  background: var(--panel);
+}
+
+.scionText {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.scionTitle {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.scionStatus {
+  min-height: 56px;
+  justify-content: center;
+  padding: 10px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}

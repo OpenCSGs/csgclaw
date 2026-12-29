@@ -2,6 +2,7 @@ import { createRef } from "react";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { createTranslator } from "@/shared/i18n";
 import { ConversationComposer } from "./ConversationComposer";
 import { ConversationWorkingActions, type ConversationWorkingParticipant } from "./types";
 
@@ -65,6 +66,19 @@ function renderConversationComposer(overrideProps: Partial<React.ComponentProps<
 }
 
 describe("ConversationComposer working activity", () => {
+  it.each(["zh", "en"])("shows the # shortcut only for Scion workspaces (%s)", (locale) => {
+    const t = createTranslator(locale);
+    const { rerenderComposer } = renderConversationComposer({ t });
+    expect(screen.getByRole("textbox")).toHaveAccessibleName(t("inputPlaceholder"));
+    rerenderComposer({
+      fileScope: { roomID: "room", userID: "admin", agents: [], defaultAgentID: "", scionRepository: "acme/demo" },
+    });
+    expect(screen.getByRole("textbox")).toHaveAccessibleName(t("scionInputPlaceholder"));
+    expect(screen.getByText(t("scionInputPlaceholder"))).toHaveTextContent(/\/.*@.*#/);
+    rerenderComposer({ textOnly: true });
+    expect(screen.getByRole("textbox")).toHaveAccessibleName(t("cloudChatPlaceholder"));
+  });
+
   it("shows a person's name and role in the room picker without exposing the routing ID", () => {
     const person = { id: "user-bgsd5a", name: "bgsd5a", display_name: "产品经理 1.0", role: "worker" };
     renderConversationComposer({
@@ -77,6 +91,20 @@ describe("ConversationComposer working activity", () => {
     expect(option).not.toHaveTextContent(person.id);
   });
 
+  it("shows a search status for the current repository instead of an empty result", () => {
+    const t = createTranslator("zh");
+    renderConversationComposer({
+      t,
+      scionReferenceOpen: true,
+      scionReferenceRepository: "acme/demo",
+      scionReferenceLoading: true,
+    });
+    expect(screen.getByRole("listbox")).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("status")).toHaveTextContent(t("scionReferenceSearching"));
+    expect(screen.queryByText(t("scionReferenceEmpty"))).toBeNull();
+    expect(screen.queryByText(t("loading"))).toBeNull();
+  });
+
   it("shows Scion reference results and applies the selected object", async () => {
     const user = userEvent.setup();
     const onApplyScionReference = vi.fn();
@@ -85,15 +113,17 @@ describe("ConversationComposer working activity", () => {
       object_type: "review" as const,
       object_id: "32",
       revision: "2",
-      label: "review · #32 · v2 → release",
+      state: "landed",
+      label: "review · #32 · 2 · release · landed",
       url: "https://scion.opencsg.com/demo/project/reviews/32?revision=2",
     };
     renderConversationComposer({
       scionReferenceOpen: true,
       scionReferences: [reference],
       onApplyScionReference,
+      t: createTranslator("zh"),
     });
-    await user.click(screen.getByRole("option", { name: /review · #32 · v2/ }));
+    await user.click(screen.getByRole("option", { name: /release 评审 · #32 · v2 · 已合入/ }));
     expect(onApplyScionReference).toHaveBeenCalledWith(reference);
   });
 
@@ -106,7 +136,8 @@ describe("ConversationComposer working activity", () => {
       scionReferences: [],
       onSwitchScionReferenceRepository,
     });
-    await user.click(screen.getByRole("button", { name: /acme\/demo · scionReferenceSwitchRepository/ }));
+    expect(screen.getByText("acme/demo")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "scionReferenceSwitchRepository" }));
     expect(onSwitchScionReferenceRepository).toHaveBeenCalledOnce();
   });
 

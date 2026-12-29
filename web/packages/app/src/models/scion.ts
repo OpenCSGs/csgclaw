@@ -43,6 +43,10 @@ export function scionChatAgentID(userID: string) {
   return userID.startsWith(scionChatPrefix) ? userID.slice(scionChatPrefix.length) : "";
 }
 
+export function scionAgentIDForUser(user: { id?: string | null; role?: string | null; scion?: IMUser["scion"] }) {
+  return user.scion?.agentID || (user.role === "cloud" ? scionChatAgentID(user.id ?? "") : "");
+}
+
 export function scionAgentStatus(agent: ScionRegistryAgent) {
   if (agent.intake.state === "paused") return "scionPaused";
   if (!agent.capacity.online_workers) return "scionOffline";
@@ -164,7 +168,7 @@ export function scionCloseReasonLabel(reason: ScionCloseReason, t: TranslateFn) 
   return t(reason === "not_planned" ? "scionIssueNotPlanned" : "scionIssueCompleted");
 }
 
-export function reviewStatus(review: ScionReviewSummary, t: TranslateFn) {
+export function reviewStatus(review: Pick<ScionReviewSummary, "state" | "draft" | "approved">, t: TranslateFn) {
   if (review.state === "closed") return t("scionFilterClosed");
   if (review.state === "landed") return t("scionReviewLanded");
   if (review.draft) return t("scionReviewDraft");

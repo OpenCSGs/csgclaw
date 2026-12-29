@@ -107,7 +107,7 @@ it.each(["on_demand", "autonomous"] as const)("formats and copies only agent rep
   const { container, rerender } = render(<ConversationMessageList {...props} conversation={conversation} />);
   expect(container.querySelectorAll("[data-agent-report]")).toHaveLength(1);
   const row = container.querySelector<HTMLElement>('[data-message-id="reply"]')!;
-  const body = row.querySelector("[data-agent-report] .long-message-content")!;
+  const body = row.querySelector("[data-agent-report] .message-content")!;
   expect(body.querySelectorAll("[data-report-line]")).toHaveLength(2);
   expect(body.querySelector("strong")?.textContent).toBe("完成");
   const range = document.createRange();
@@ -303,7 +303,7 @@ it("displays repaired Scion text but copies the original source", async () => {
   const user = userEvent.setup();
   const { container } = render(<ConversationMessageList {...props} conversation={conversation} />);
   const row = container.querySelector<HTMLElement>('[data-message-id="reply"]')!;
-  const body = row.querySelector("[data-agent-report] .long-message-content")!;
+  const body = row.querySelector("[data-agent-report] .message-content")!;
   expect(body.textContent).toContain("查看 https://scion.opencsg.com/OpenCSG/agentichub/requirements/issues/545");
   const range = document.createRange();
   range.selectNodeContents(body);
@@ -335,7 +335,7 @@ it("displays the localized interruption but copies the original source", async (
   const user = userEvent.setup();
   const { container } = render(<ConversationMessageList {...props} conversation={conversation} />);
   const row = container.querySelector<HTMLElement>('[data-message-id="reply"]')!;
-  const body = row.querySelector("[data-agent-report] .long-message-content")!;
+  const body = row.querySelector("[data-agent-report] .message-content")!;
   expect(body.textContent).toBe("conversationInterrupted");
   const range = document.createRange();
   range.selectNodeContents(body);

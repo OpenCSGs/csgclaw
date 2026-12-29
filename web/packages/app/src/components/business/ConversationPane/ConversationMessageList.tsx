@@ -2,6 +2,7 @@ import relayStyles from "./RelayIdentity.module.css";
 import { relayIdentity } from "./relayAuthor";
 import { RelayAvatar, RelaySource } from "./RelayIdentity";
 import { scionSummaryText } from "@/models/scionProgress";
+import { scionAgentIDForUser } from "@/models/scion";
 import type { MessageOutlineEntry } from "@/models/conversations";
 import { ArrowDown } from "lucide-react";
 import { buildConversationRows, ConversationEvents } from "./ConversationEvents";
@@ -174,7 +175,6 @@ const MessageListContent = memo(function MessageListContent({
     conversation.id,
   );
   const [memoryEnableState, setMemoryEnableState] = useState<"idle" | "busy" | "error">("idle");
-  const [expandedLongMessages, setExpandedLongMessages] = useState<Record<string, boolean>>({});
   const collaboration = usesCollaborationTranscript(conversation);
   const roundtable = conversation.type === RoomTypes.autonomous && !conversation.scion_repository;
   const reportLayout = collaboration && (isOnDemandConversation(conversation) || roundtable);
@@ -323,13 +323,15 @@ const MessageListContent = memo(function MessageListContent({
             user.display_name ||
             (user.role === "cloud" ? userDisplayName(message.sender_id, usersById) : user.name);
           const own = localIdentitiesMatch(message.sender_id, currentUserID);
-          const collapsible = own || collaboration;
           const isAdmin = !relay && user?.role === "admin";
           const messageAgent = relay ? undefined : resolveMessageAgent(agents, user, message.sender_id);
+          const scionAgent = !relay && scionAgentIDForUser(user);
           const agentFormatting = !own && !relay && isAgentAuthoredMessage(messageAgent, user);
           const agentReport = reportLayout && agentFormatting;
           const messageContent =
-            conversation.scion_repository && messageAgent ? scionSummaryText(message.content) : message.content;
+            conversation.scion_repository && (messageAgent || scionAgent)
+              ? scionSummaryText(message.content)
+              : message.content;
           const copyContent = agentReport && message.content ? message.content : undefined;
           const messageAgentRunning = isAgentAvailable(messageAgent);
           const messageAvatar = user.avatar || messageAgent?.avatar;
@@ -339,7 +341,6 @@ const MessageListContent = memo(function MessageListContent({
           const threadSummary = threadHasReplies(message.thread) ? message.thread : null;
           const latestReply = threadSummary?.latest_reply;
           const latestThreadReply = latestReply && !hideQuestionTranscript(latestReply) ? latestReply : null;
-          const messageStateKey = longMessageStateKey(conversation, message, index);
           const turnVideos = message.id ? videosByTurn.get(message.id) || [] : [];
           const isVideoGeneration = Boolean(message.metadata?.video_generation);
           const memorySource = memory.sourceFor(message);
@@ -366,7 +367,7 @@ const MessageListContent = memo(function MessageListContent({
                   <button
                     type="button"
                     className={`avatar ${avatarLayoutStyles["avatar"]} avatar-button ${avatarLayoutStyles["avatar-button"]}`}
-                    aria-label={`${t(messageAgent ? "agentDetailPanel" : "profilePreview")} ${authorName}`}
+                    aria-label={`${t(scionAgent ? "scionRemoteProfile" : messageAgent ? "agentDetailPanel" : "profilePreview")} ${authorName}`}
                     onClick={(event) => {
                       if (messageAgent && onOpenAgentDetail) {
                         onOpenAgentDetail(messageAgent, event.currentTarget);
@@ -431,18 +432,7 @@ const MessageListContent = memo(function MessageListContent({
                           videoMessages={turnVideos}
                           actionBusy={messageActionBusy}
                           actionFeedback={messageActionFeedback}
-                          enableLongMessageCollapse={collapsible}
-                          longMessageExpanded={collapsible ? expandedLongMessages[messageStateKey] === true : undefined}
                           onAction={onMessageAction}
-                          onLongMessageExpandedChange={
-                            collapsible
-                              ? (expanded) =>
-                                  setExpandedLongMessages((current) => ({
-                                    ...current,
-                                    [messageStateKey]: expanded,
-                                  }))
-                              : undefined
-                          }
                           onCitationSelect={onCitationSelect}
                           t={t}
                         />
@@ -572,10 +562,4 @@ function ThreadReplyCountButton({
       <span>{formatThreadReplyCount(message.thread?.reply_count, t)}</span>
     </button>
   );
-}
-
-function longMessageStateKey(conversation: IMConversation, message: IMMessage, index: number): string {
-  const conversationKey = String(conversation.id || "conversation");
-  const messageKey = String(message.id || `${message.created_at || "message"}:${index}`);
-  return `${conversationKey}:${messageKey}`;
 }

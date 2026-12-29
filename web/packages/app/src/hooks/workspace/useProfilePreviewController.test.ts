@@ -17,6 +17,7 @@ function setup() {
   const result = renderHook(() =>
     useProfilePreviewController({
       agentItems: [agent],
+      scionRepository: "acme/demo",
       closeConversationTools,
       openAgentDirectMessage: vi.fn().mockResolvedValue(undefined),
       selectAgent: vi.fn(),
@@ -44,6 +45,20 @@ describe("useProfilePreviewController", () => {
     act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
     expect(result.current.profilePreviewProps).toBeNull();
     expect(focus).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses the registry ID even if a local agent has the same name", () => {
+    const { result, anchor } = setup();
+    const remote = { id: "user-scion-remote-id", name: agent.name, role: "cloud" };
+    act(() => result.current.openParticipantPreview(remote, anchor));
+    expect(result.current.profilePreviewProps).toBeNull();
+    expect(result.current.scionProfileProps).toMatchObject({
+      agentID: "remote-id",
+      repository: "acme/demo",
+      trigger: anchor,
+    });
+    act(() => result.current.scionProfileProps?.onClose());
+    expect(result.current.scionProfileProps).toBeNull();
   });
 
   it("opens a deleted sender's own profile rather than a same-name replacement", () => {
