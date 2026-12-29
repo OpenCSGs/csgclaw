@@ -30,6 +30,8 @@ export type TargetPickerProps = {
   usersById?: UsersById | null;
   value: TaskTarget;
   locked?: boolean;
+  repository?: string;
+  openSquadRequest?: number;
   t: TranslateFn;
   onChange: (next: TaskTarget, savedTeam?: WorkspaceTeam) => void;
   onCreateWithManager: (kind: "agent" | "team") => boolean;
@@ -45,6 +47,8 @@ export function TargetPicker({
   currentUserID = "",
   value,
   locked = false,
+  repository,
+  openSquadRequest = 0,
   t,
   onChange,
   onCreateWithManager,
@@ -57,6 +61,14 @@ export function TargetPicker({
   const [mode, setMode] = useState<"targets" | "squad" | "name">("targets");
   const searchRef = useRef<HTMLInputElement>(null);
   const focusComposerOnClose = useRef(false);
+  const lastRequest = useRef(openSquadRequest);
+  useLayoutEffect(() => {
+    if (lastRequest.current !== openSquadRequest && !locked) {
+      lastRequest.current = openSquadRequest;
+      setOpen(true);
+      setMode("squad");
+    }
+  }, [openSquadRequest, locked]);
 
   useLayoutEffect(() => {
     if (mode !== "name") searchRef.current?.focus();
@@ -226,7 +238,9 @@ export function TargetPicker({
             manager={manager}
             agents={local}
             visibleAgents={visibleAgents}
-            initialMembers={value.kind === "squad" ? value.members : []}
+            initialMembers={value.kind === "squad" ? value.members : selectedTeam ? selectedTeam.member_agent_ids : []}
+            repository={repository}
+            query={query}
             onBack={() => switchView("targets")}
             naming={mode === "name"}
             onNamingChange={(next) => setMode(next ? "name" : "squad")}

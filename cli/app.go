@@ -29,6 +29,7 @@ import (
 	upgradecmd "csgclaw/cli/upgrade"
 	usercmd "csgclaw/cli/user"
 	workercmd "csgclaw/cli/worker"
+	"csgclaw/internal/scionworker"
 	appversion "csgclaw/internal/version"
 )
 
@@ -115,6 +116,9 @@ func (a *App) ensureDefaultCommands() {
 }
 
 func (a *App) Execute(ctx context.Context, args []string) error {
+	if len(args) == 1 && args[0] == "scion-worker" {
+		return scionworker.Run(ctx, a.stdin, a.stdout)
+	}
 	a.ensureDefaultCommands()
 	globals, rest, err := a.parseGlobalOptions(args)
 	if err != nil {

@@ -30,6 +30,7 @@ func (h *Handler) EnableRelay(ctx context.Context) error {
 	h.relayContext, h.relayCancel = context.WithCancel(ctx)
 	h.relayManager, err = relay.NewManager(h.relayContext, root, apiclient.New(h.internalBaseURL, h.serverAccessToken, nil), relay.WithCommunity(relay.HubCommunity{Credentials: relay.LoadSiteCredentials}, relay.LoadSiteCredentials))
 	if err == nil {
+		h.resumeScionServices()
 		if templateID, derivedID, participantID := startupTemplatePublication(); derivedID != "" {
 			id := derivedID
 			if binding, ok := h.participant.Get(participant.ChannelCSGClaw, participantID); ok &&
@@ -58,6 +59,7 @@ func (h *Handler) CloseRelay() {
 	if h.relayManager != nil {
 		h.relayManager.Close()
 	}
+	h.scionRegistry.wg.Wait()
 	h.cloudTaskWG.Wait()
 }
 func (h *Handler) handleAgentRelay(w http.ResponseWriter, r *http.Request) {

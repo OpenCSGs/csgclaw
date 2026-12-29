@@ -37,6 +37,7 @@ export function TaskConfigurationToolbar({
   configuration = {},
   repository,
   onRepositoryChange,
+  openScionRequest,
   directoryLocked = false,
   directoryMode = "agent",
   onChange,
@@ -50,6 +51,7 @@ export function TaskConfigurationToolbar({
   disabled?: boolean;
   configuration?: TaskConfiguration;
   repository?: string;
+  openScionRequest?: number;
   onRepositoryChange?: (repo: string) => void;
   directoryLocked?: boolean;
   directoryMode?: "agent" | "collaboration";
@@ -154,6 +156,7 @@ export function TaskConfigurationToolbar({
           <TaskDirectoryPicker
             showTeamRepository={directoryMode === "collaboration"}
             repository={repository}
+            openScionRequest={openScionRequest}
             onRepositoryChange={onRepositoryChange}
             value={configuration.workspace_dir || ""}
             savedDriveID={configuration.drive_id}

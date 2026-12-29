@@ -22,6 +22,7 @@ import type { AuthStatus } from "@/models/auth";
 import type { TranslateFn } from "@/models/conversations";
 import { localizeAPIErrorWithDiagnostics } from "@/shared/i18n";
 import { relayLoginKey, saveRelayLogin, type RelayLoginDraft } from "@/shared/storage/relayLogin";
+import { ScionPublication } from "./ScionPublication";
 import agenticHubLogo from "./agentichub.svg";
 import dialogStyles from "./AgenticHubChannel.module.css";
 import styles from "../AgentDetailPane/AgentChannels.module.css";
@@ -238,6 +239,17 @@ export function AgenticHubChannel({
               {t("agenticHubDisconnect")}
             </Button>
           ) : null}
+        </span>
+      </div>
+      <div className={styles["agent-channel-row"]}>
+        <span className={styles["agent-channel-icon"]}>
+          <img src="icons/csgscion.svg" alt="" width={20} height={20} />
+        </span>
+        <span className={styles["agent-channel-main"]}>
+          <span className={styles["agent-channel-name"]}>CSGScion</span>
+        </span>
+        <span className={styles["agent-channel-actions"]}>
+          <ScionPublication agentID={agentID} agentName={agentName} supported={readOnlySupported} t={t} />
         </span>
       </div>
       <DialogRoot open={dialog !== null} onOpenChange={(value) => !value && !busy && close()}>

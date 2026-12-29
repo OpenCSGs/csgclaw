@@ -23,6 +23,7 @@ import {
   SegmentedControl,
   Switch,
 } from "@/components/ui";
+import { ScionRemoteMembers } from "./ScionRemoteMembers";
 import { isActiveScionAgent } from "@/models/scion";
 import { isNotificationBotAgent } from "@/models/agents";
 import type { AgentLike } from "@/models/agents";
@@ -35,6 +36,7 @@ import styles from "./RoomMembersPanel.module.css";
 import { RoomCollaborationGuide } from "./RoomCollaborationGuide";
 
 export type RoomMembersPanelProps = {
+  scionRoom?: import("@/models/conversations").IMConversation;
   agents?: AgentLike[];
   candidates: IMUser[];
   currentUserID: string;
@@ -69,6 +71,7 @@ export function RoomMembersPanel({
   inviteUserIDs,
   inviteBusy = false,
   members,
+  scionRoom,
   memberActionBusyID = "",
   memberActionError = "",
   onRemoveMember,
@@ -341,6 +344,7 @@ export function RoomMembersPanel({
           {coordinator && <p className={styles.hint}>{t("scionLeaderHint")}</p>}
           <div className={styles.memberList}>{regularMembers.map(renderMember)}</div>
         </section>
+        {scionRoom && <ScionRemoteMembers room={scionRoom} t={t} />}
         <section className={styles.section} aria-label={t("addMembers")}>
           <h3>{t("addMembers")}</h3>
           <div className={styles.memberList}>

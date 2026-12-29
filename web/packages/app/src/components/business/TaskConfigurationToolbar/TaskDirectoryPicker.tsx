@@ -71,6 +71,7 @@ export function TaskDirectoryPicker({
   savedDriveID,
   repository,
   onRepositoryChange,
+  openScionRequest = 0,
   showTeamRepository = false,
   defaultDirectory,
   defaultLabel,
@@ -85,6 +86,7 @@ export function TaskDirectoryPicker({
   value: string;
   savedDriveID?: string;
   repository?: string;
+  openScionRequest?: number;
   showTeamRepository?: boolean;
   onRepositoryChange?: (repo: string) => void;
   defaultDirectory: string;
@@ -99,6 +101,13 @@ export function TaskDirectoryPicker({
 }) {
   const [browseRepos, setBrowseRepos] = useState<"team" | "directory" | null>(null);
   const teamTrigger = useRef<HTMLButtonElement>(null);
+  const previousRequest = useRef(openScionRequest);
+  useEffect(() => {
+    if (previousRequest.current !== openScionRequest) {
+      previousRequest.current = openScionRequest;
+      setBrowseRepos("directory");
+    }
+  }, [openScionRequest]);
   const drive = cloudDrive?.account?.authenticated ? cloudDrive.personal.data : undefined;
   const connection = drive && driveConnectionKey(drive);
   const { showHidden } = useDriveVisibility(workspaceAccess(cloudDrive?.account).accountKey);
@@ -253,6 +262,8 @@ export function TaskDirectoryPicker({
   if (onRepositoryChange && (browseRepos || repository))
     return (
       <ScionRepositoryPicker
+        key={openScionRequest}
+        initiallyOpen={Boolean(browseRepos)}
         onEscape={() => (browseRepos === "team" ? teamTrigger : trigger).current?.focus()}
         onCancel={() => setBrowseRepos(null)}
         value={repository || ""}

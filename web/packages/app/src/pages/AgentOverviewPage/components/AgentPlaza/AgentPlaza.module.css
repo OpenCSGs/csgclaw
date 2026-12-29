@@ -308,3 +308,21 @@
   --csgclaw-ui-success-50: var(--success-background);
   --csgclaw-ui-success-700: var(--success-text);
 }
+
+.scionProfile {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.scionProfile h2,
+.scionProfile p {
+  margin: 0;
+}
+.scionProfile > span {
+  color: var(--muted);
+}
+.scionProfile .tags {
+  margin-top: 0;
+}

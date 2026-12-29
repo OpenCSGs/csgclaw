@@ -23,6 +23,7 @@ import (
 // are never sent to the relay.
 type LocalExecutor struct {
 	Client            *apiclient.Client
+	ScionWorkspace    string
 	AgentID           string
 	Scope             string
 	Personal          *PersonalSettings
@@ -81,6 +82,9 @@ func (e *LocalExecutor) Execute(ctx context.Context, frame Frame) Frame {
 			"caller_account": frame.CallerAccount,
 			"caller_name":    frame.CallerName,
 		}
+	}
+	if e.ScionWorkspace != "" {
+		payload["relay_turn"].(map[string]string)["scion_workspace"] = e.ScionWorkspace
 	}
 	if len(frame.ResourceRefs) > 0 {
 		payload["resource_refs"] = frame.ResourceRefs

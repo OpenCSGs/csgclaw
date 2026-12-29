@@ -44,7 +44,7 @@ func TestScionCLIConnectAndProjectSkill(t *testing.T) {
 				<-ctx.Done()
 				return connectorcli.Package{}, ctx.Err()
 			}
-			return connectorcli.Package{Executable: filepath.Join(root, "scn"), Version: "0.1.31"}, nil
+			return connectorcli.Package{Executable: filepath.Join(root, "scn"), Version: "0.1.50"}, nil
 		},
 		Run: func(_ context.Context, client connectorcli.Client, input io.Reader, args ...string) ([]byte, error) {
 			if client.Env["SCION_CREDENTIALS_FILE"] != filepath.Join(client.ConfigDir, "credentials.json") || client.Env["SCION_TOKEN"] != "" {

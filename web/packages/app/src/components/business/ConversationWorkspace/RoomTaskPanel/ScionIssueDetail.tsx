@@ -37,6 +37,7 @@ import {
 } from "@/components/ui";
 import { MessageContent } from "@/components/business/MessageContent";
 import type { IMUser, TranslateFn } from "@/models/conversations";
+import { ScionRemoteTaskPanel } from "./ScionRemoteTaskPanel";
 import { scionActorName, scionCloseReasonLabel } from "@/models/scion";
 import type { CollaborationFlow } from "@/models/scionFlow";
 import { localizeAPIError } from "@/shared/i18n";
@@ -49,6 +50,7 @@ export function ScionIssueDetail({
   trigger,
   issue,
   commentID,
+  remoteMembers,
   flow,
   url,
   agents = [],
@@ -61,6 +63,7 @@ export function ScionIssueDetail({
   trigger: HTMLButtonElement;
   issue: Pick<ScionIssue, "number" | "title"> & Partial<Pick<ScionIssue, "state" | "close_reason">>;
   commentID?: number;
+  remoteMembers?: import("@/api/scionRegistry").ScionRemoteMember[];
   flow?: CollaborationFlow;
   url: string;
   agents?: IMUser[];
@@ -76,6 +79,8 @@ export function ScionIssueDetail({
   const details = useQuery({
     queryKey,
     queryFn: ({ signal }) => scionIssue(room, issue.number, signal),
+    refetchInterval: (query) =>
+      ["working", "dispatching", "delivering"].includes(query.state.data?.remote_task?.state ?? "") ? 5000 : false,
     retry: false,
   });
   const composer = useScionCommentEditor({
@@ -240,6 +245,16 @@ export function ScionIssueDetail({
           {data && (
             <div className={styles.issueDetailGrid}>
               <div className={styles.issueDetails}>
+                {data.kind !== "epic" && (remoteMembers?.length || data.remote_task) && (
+                  <ScionRemoteTaskPanel
+                    room={room}
+                    repository={repository}
+                    issue={data}
+                    members={remoteMembers ?? []}
+                    t={t}
+                    enabled={canTriage}
+                  />
+                )}
                 <div className={styles.descriptionRow}>
                   <span className={styles.commentAvatar} aria-hidden="true">
                     {Array.from(scionActorName(data.actor_display_names, data.author ?? ""))[0]?.toUpperCase() || "·"}

@@ -367,6 +367,8 @@
   margin: 0;
 }
 .emptyRoom {
+  flex-wrap: wrap;
+  gap: var(--space-2);
   display: flex;
   flex-wrap: wrap;
   align-items: center;

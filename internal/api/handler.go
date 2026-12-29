@@ -114,6 +114,7 @@ type Handler struct {
 	scionLoginMu                 sync.Mutex
 	scionLogins                  map[string]scionLoginAttempt
 	scionCredentialMu            sync.Mutex
+	scionRegistry                scionRegistry
 	scionRooms                   scionRooms
 	gitLabConnectorMu            sync.Mutex
 	appPlatformAgents            map[string]string
@@ -1388,6 +1389,10 @@ func (h *Handler) handleAgentByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		id = item.ID
+		if err := h.guardScionAgentDeletion(r.Context(), id); err != nil {
+			writeCodedAPIError(w, 409, "scion_unpublish_required", err.Error())
+			return
+		}
 		if h.relayManager != nil {
 			release, err := h.relayManager.GuardAgentDeletion(id)
 			if err != nil {
@@ -3770,6 +3775,10 @@ func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "only a user may bind a repository", 403)
 		return
 	}
+	if len(req.ScionRemoteMembers) > 0 && (req.Type != apitypes.RoomTypeScion || req.IsDirect || req.Flow != nil) {
+		http.Error(w, "remote members require a Scion collaboration room", 400)
+		return
+	}
 	if err := validateScionRoom(&req); err != nil {
 		writeCodedAPIError(w, http.StatusBadRequest, "scion_room_invalid", err.Error())
 		return
@@ -3846,6 +3855,14 @@ func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 		}
 		h.scionCredentialMu.Lock()
 		defer h.scionCredentialMu.Unlock()
+		if len(req.ScionRemoteMembers) > 0 {
+			remote, err := h.resolveScionRemoteMembers(r.Context(), req.ScionRepository, req.ScionRemoteMembers)
+			if err != nil {
+				scionRegistryError(w, err)
+				return
+			}
+			req.ScionRemoteMembers = remote
+		}
 		if err := h.prepareScionRoomMembers(r.Context(), req.ScionRepository, members); err != nil {
 			scionRoomIdentityError(w, err)
 			return

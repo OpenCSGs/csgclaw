@@ -315,6 +315,9 @@ func scionRoomIdentityError(w http.ResponseWriter, err error) {
 
 func (h *Handler) scionRoomActorNames(ctx context.Context, room apitypes.Room) map[string]string {
 	names := map[string]string{}
+	for _, member := range room.ScionRemoteMembers {
+		names[member.ID] = member.Name
+	}
 	if h.apps == nil || !usesScionAgentIdentity(room) {
 		return names
 	}

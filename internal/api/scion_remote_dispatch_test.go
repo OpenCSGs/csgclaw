@@ -1,0 +1,199 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+
+	"csgclaw/internal/apitypes"
+	"csgclaw/internal/apps"
+)
+
+type scionRegistryFixture struct {
+	*testScion
+	calls   int
+	invoked map[string]any
+	output  string
+}
+
+func (f *scionRegistryFixture) Call(ctx context.Context, name string, args map[string]any, out any) error {
+	var reply any
+	switch name {
+	case "repo_eligible_agents_list":
+		reply = map[string]any{"agents": []any{map[string]any{"agent": map[string]any{"agent_id": "remote-dev", "canonical_name": "acme/dev", "display_name": "Developer", "created_by": "bob", "capacity": map[string]int{"online_workers": 1, "schedulable_slots": 1}, "intake": map[string]string{"state": "accepting"}}}}}
+	case "issue_ready":
+		reply = map[string]any{"issues": []scionIssue{f.issues[2]}}
+	case "agent_registry_invoke":
+		f.calls++
+		f.invoked = args
+		reply = map[string]any{"task_id": "task-1"}
+	case "agent_task_get":
+		reply = map[string]any{"task": map[string]any{"task_id": "task-1", "state": "completed", "output": f.output}}
+	case "agent_task_cancel":
+		if args["task_id"] != "task-1" {
+			return fmt.Errorf("wrong task")
+		}
+		return nil
+	default:
+		return f.testScion.Call(ctx, name, args, out)
+	}
+	return reviewGuardReply(out, reply)
+}
+
+func remoteDispatchFixture(t *testing.T) (*Handler, apitypes.Room, *scionRegistryFixture) {
+	t.Helper()
+	h, room, repo := repositoryTestRoom(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	h.relayContext = ctx
+	t.Cleanup(func() { cancel(); h.scionRegistry.wg.Wait() })
+	resource, err := h.apps.Create(ctx, "", apps.CreateRequest{AppID: "scion", Kind: apps.KindCLI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = h.apps.SaveScionAccountCredential(resource.InstallationID, &apps.ScionAccountCredential{Subject: "alice", Token: "fixture"}); err != nil {
+		t.Fatal(err)
+	}
+	f := &scionRegistryFixture{testScion: repo}
+	h.scionRooms.connect = func(context.Context, apitypes.Room) (scionClient, error) { return f, nil }
+	members, err := h.resolveScionRemoteMembers(ctx, room.ScionRepository, []apitypes.ScionRemoteMember{{AgentID: "remote-dev", Name: "forged"}})
+	if err != nil || members[0].Name != "Developer" {
+		t.Fatalf("member resolution: %+v %v", members, err)
+	}
+	room, err = h.im.SetScionRemoteMembers(room.ID, members)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.issues[1] = scionIssue{Number: 1, Kind: "epic", State: "open"}
+	repo.issues[2] = scionIssue{Number: 2, Parent: 1, Title: "Implement", State: "open", Lane: "ready", Paths: []string{"pkg/demo.go"}}
+	repo.issues[3] = scionIssue{Number: 3, Parent: 1, State: "open", Lane: "ready"}
+	repo.deps[3] = []int{2}
+	f.output = fmt.Sprintf(`{"path":"pkg/demo.go","revision":"%s","content":"package demo","verification":"checked"}`, repo.branches["trunk"])
+	return h, room, f
+}
+
+func TestScionRemoteDispatchAndReview(t *testing.T) {
+	h, room, f := remoteDispatchFixture(t)
+	ctx := t.Context()
+	in := scionRemoteRequest{Operation: "dispatch", Number: 2, Epic: 1, MemberID: room.ScionRemoteMembers[0].ID}
+	if _, err := h.scionRemoteOperation(ctx, room.ID, "qa", in); err == nil {
+		t.Fatal("non-coordinator dispatched")
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := h.scionRemoteOperation(ctx, room.ID, "manager", in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.calls != 1 || f.claims != 1 || f.invoked["agent"] != "remote-dev" || f.invoked["async_mode"] != true || f.invoked["max_action"] != "read" || f.invoked["idempotency_key"] == "" {
+		t.Fatalf("unexpected dispatch %+v", f.invoked)
+	}
+	live, _ := h.im.Room(room.ID)
+	task := live.ScionRemoteTasks[2]
+	if f.issues[2].Claim == nil || f.issues[2].Claim.Agent != task.MemberID {
+		t.Fatalf("wrong claim: %+v", f.issues[2].Claim)
+	}
+	if task.ID != "task-1" || task.State != "working" || task.MemberID == f.invoked["agent"] {
+		t.Fatal("invalid task binding")
+	}
+	if _, err := h.im.SetScionRemoteMembers(room.ID, nil); err == nil {
+		t.Fatal("removed active member")
+	}
+	if !h.pollScionRemoteTask(ctx, room.ID, 2, task) {
+		t.Fatal("task did not finish")
+	}
+	live, _ = h.im.Room(room.ID)
+	result := live.ScionRemoteTasks[2]
+	if result.State != "review" || result.Review == 0 || result.Commit == "" || f.commits != 1 || f.reviews != 1 || f.closed != 0 {
+		t.Fatalf("unverified result: %+v", result)
+	}
+	if issue, err := scionGet(ctx, f, 3); err != nil || issue.Lane != "blocked" {
+		t.Fatal("unreviewed delivery unlocked dependent issue")
+	}
+	raw, _ := json.Marshal(live)
+	if strings.Contains(string(raw), "private-run") || strings.Contains(string(raw), "private-submission") {
+		t.Fatal("room exposed a private lease")
+	}
+}
+
+func TestScionRemoteDispatchGuards(t *testing.T) {
+	for _, kind := range []string{"assigned", "blocked", "cancelled", "wrong revision", "wrong path", "stale target"} {
+		t.Run(kind, func(t *testing.T) {
+			h, room, f := remoteDispatchFixture(t)
+			issue := f.issues[2]
+			switch kind {
+			case "assigned":
+				issue.Assignees = []string{"human"}
+			case "blocked":
+				f.deps[2] = []int{1}
+			}
+			f.issues[2] = issue
+			in := scionRemoteRequest{Operation: "dispatch", Number: 2, Epic: 1, MemberID: room.ScionRemoteMembers[0].ID}
+			_, err := h.scionRemoteOperation(t.Context(), room.ID, "manager", in)
+			if kind == "assigned" || kind == "blocked" {
+				if err == nil || f.claims != 0 || f.calls != 0 {
+					t.Fatal("dispatched reserved or blocked issue")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			live, _ := h.im.Room(room.ID)
+			task := live.ScionRemoteTasks[2]
+			switch kind {
+			case "cancelled":
+				if _, err := h.scionRemoteOperation(t.Context(), room.ID, "manager", scionRemoteRequest{Operation: "cancel", Number: 2}); err != nil {
+					t.Fatal(err)
+				}
+			case "wrong revision":
+				f.output = strings.Replace(f.output, task.Revision, "other", 1)
+			case "wrong path":
+				f.output = strings.Replace(f.output, task.Path, "other.go", 1)
+			case "stale target":
+				f.branches["trunk"] = strings.Repeat("e", 66)
+			}
+			h.pollScionRemoteTask(t.Context(), room.ID, 2, task)
+			if f.commits != 0 || f.reviews != 0 || f.issues[2].Claim != nil {
+				t.Fatal("invalid remote result reached delivery")
+			}
+		})
+	}
+}
+
+func TestScionRegistryScope(t *testing.T) {
+	for _, in := range []publicationRequest{{Namespace: "user/bob", Scope: "no_repo"}, {Namespace: "acme", Scope: "selected_repos"}, {Namespace: "acme", Scope: "selected_repos", Repos: []string{"acme/demo", "acme/demo"}}, {Namespace: "acme", Scope: "namespace_all", Repos: []string{"acme/demo"}}} {
+		if in.validate("alice") == nil {
+			t.Fatalf("accepted %+v", in)
+		}
+	}
+	p := apps.ScionPublication{Name: "acme/dev", Scope: "selected_repos", Repos: []string{"acme/demo"}}
+	if !scionWorkerAllowed(p, "acme/demo") || scionWorkerAllowed(p, "acme/other") || scionWorkerAllowed(p, "") {
+		t.Fatal("worker accepted a repository outside publication scope")
+	}
+}
+
+func TestScionRemoteRecoveryUsesExistingTask(t *testing.T) {
+	h, room, f := remoteDispatchFixture(t)
+	request := scionRemoteRequest{Operation: "dispatch", Number: 2, Epic: 1, MemberID: room.ScionRemoteMembers[0].ID}
+	if _, err := h.scionRemoteOperation(t.Context(), room.ID, "manager", request); err != nil {
+		t.Fatal(err)
+	}
+	live, _ := h.im.Room(room.ID)
+	task := live.ScionRemoteTasks[2]
+	h.scionRooms.leases.Delete(scionKey(room.ID, "issue", 2))
+	if h.pollScionRemoteTask(t.Context(), room.ID, 2, task) || f.commits != 0 {
+		t.Fatal("published without the live lease")
+	}
+	issue := f.issues[2]
+	issue.Lane = "ready"
+	issue.Claim = nil
+	f.issues[2] = issue
+	if !h.pollScionRemoteTask(t.Context(), room.ID, 2, task) {
+		t.Fatal("could not resume after the previous lease expired")
+	}
+	live, _ = h.im.Room(room.ID)
+	if live.ScionRemoteTasks[2].State != "review" || f.calls != 1 || f.reviews != 1 || f.commits != 1 {
+		t.Fatalf("duplicate or missing delivery: %+v", live.ScionRemoteTasks[2])
+	}
+}

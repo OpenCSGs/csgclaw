@@ -440,3 +440,9 @@
     padding-block: 4px;
   }
 }
+
+.remoteHeading {
+  color: var(--muted);
+  font: var(--text-xs-medium);
+  padding: var(--space-2) var(--space-3);
+}

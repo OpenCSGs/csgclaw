@@ -328,6 +328,7 @@ export function ScionIssueBrowser({
           repository={room.scion_repository ?? ""}
           trigger={selection.trigger}
           issue={selection.issue}
+          remoteMembers={room.scion_remote_members}
           flow={flow.data}
           url={url}
           agents={mentionableAgents}

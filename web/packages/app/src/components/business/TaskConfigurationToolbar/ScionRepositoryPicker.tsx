@@ -14,6 +14,7 @@ const noConnectorChanges = async () => {};
 export function ScionRepositoryPicker({
   onEscape,
   value,
+  initiallyOpen,
   onChange,
   onBack,
   onCancel,
@@ -22,6 +23,7 @@ export function ScionRepositoryPicker({
 }: {
   onEscape: () => void;
   value: string;
+  initiallyOpen?: boolean;
   onCancel: () => void;
   onBack: () => void;
   onChange: (value: string) => void;
@@ -29,7 +31,7 @@ export function ScionRepositoryPicker({
   t: TranslateFn;
 }) {
   const restoreEntryFocus = useRef(false);
-  const [open, setOpen] = useState(!value);
+  const [open, setOpen] = useState(initiallyOpen || !value);
   const [prefix, setPrefix] = useState("");
   const [filter, setFilter] = useState("");
   const repos = useScionRepositories({ enabled: open, filter });
@@ -70,7 +72,7 @@ export function ScionRepositoryPicker({
         open={open}
         onOpenChange={(next) => {
           setOpen(next);
-          if (!next && !value) onCancel();
+          if (!next) onCancel();
         }}
         disabled={disabled}
         size="sm"

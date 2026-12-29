@@ -1,3 +1,6 @@
+import { ScionPlaza } from "./ScionPlaza";
+import { useScionAgents } from "@/hooks/useScionAgents";
+import { matchesScionAgent } from "@/models/scion";
 import { CloudRuntimeProfile, cloudRuntimeProfileSections, type CloudProfileSection } from "./CloudRuntimeProfile";
 import { RecommendationBadge } from "@/components/business/RecommendationBadge";
 import { EntityAvatar, EntityPane } from "@/components/business/EntityDetail";
@@ -64,7 +67,7 @@ type Props = {
 };
 const plazaBatchSize = 12;
 
-function AgentCardDescription({ description, name, t }: { description: string; name: string; t: TranslateFn }) {
+export function AgentCardDescription({ description, name, t }: { description: string; name: string; t: TranslateFn }) {
   const previewRef = useRef<HTMLParagraphElement>(null);
   const [truncated, setTruncated] = useState(false);
   const content = description.trim();
@@ -121,10 +124,16 @@ export function AgentPlaza({ agents, addedIDs, t, onAdd, onOpen, probeAvailabili
     setPreviewID(id);
   }
 
+  const scion = useScionAgents();
+  const remote = scion.data?.agents ?? [];
+  const mine = (a: (typeof remote)[number]) => a.created_by === scion.data?.owner;
+  const filtered = remote.filter(
+    (a) => (scope === "all" || mine(a) === (scope === "mine")) && matchesScionAgent(a, query),
+  );
   const counts: Record<PlazaScope, number> = {
-    all: agents.length,
-    public: agents.filter((agent) => !agent.ownedByCurrentUser).length,
-    mine: agents.filter((agent) => agent.ownedByCurrentUser).length,
+    all: agents.length + remote.length,
+    public: agents.filter((agent) => !agent.ownedByCurrentUser).length + remote.filter((a) => !mine(a)).length,
+    mine: agents.filter((agent) => agent.ownedByCurrentUser).length + remote.filter(mine).length,
   };
   const scopedAgents = agents.filter((agent) => {
     if (scope === "mine") return agent.ownedByCurrentUser;
@@ -229,6 +238,7 @@ export function AgentPlaza({ agents, addedIDs, t, onAdd, onOpen, probeAvailabili
           }))}
         />
       </div>
+      <ScionPlaza agents={filtered} t={t} error={scion.error} retry={() => void scion.refetch()} />
       {shown.length ? (
         <div className={styles.sections}>
           {sections.map((section) =>
@@ -329,7 +339,7 @@ export function AgentPlaza({ agents, addedIDs, t, onAdd, onOpen, probeAvailabili
           </Button>
         </div>
       ) : null}
-      {!shown.length ? (
+      {!shown.length && !filtered.length && !scion.isPending ? (
         <EmptyState
           title={t("workspaceSearchNoResults")}
           description={t(scope === "mine" && !query ? "agentPlazaMineEmpty" : "agentPlazaSearchHint")}

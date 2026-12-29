@@ -36,6 +36,9 @@ func (h *Handler) repositoryScionWork(ctx context.Context, c scionClient, room a
 		return nil, fmt.Errorf("issue #%d was cancelled. Stop work and do not hand it off", issue.Number)
 	}
 	coordinator := h.participantBridgeTargetForRoomMember(actor).matches(room.CoordinatorID)
+	if room.ScionRemoteTasks[issue.Number].Active() && in.Operation == "assign" {
+		return nil, errors.New("cancel the remote task before reassignment")
+	}
 	if in.Operation == "assign" {
 		if !coordinator {
 			return nil, errors.New("only the room coordinator can assign a repository issue")
@@ -321,7 +324,10 @@ func (h *Handler) claimRepositoryScionIssue(ctx context.Context, c scionClient, 
 	if issue.State != "open" || issue.Lane != "ready" {
 		return issue, errors.New("issue is not ready for a claim")
 	}
-	agentID := h.scionRoomAgentID(actor)
+	agentID := actor
+	if remoteMember(room, actor).ID == "" {
+		agentID = h.scionRoomAgentID(actor)
+	}
 	subject := agentID
 	if session, ok := c.(scionAgentSession); ok {
 		subject = session.identity.Subject

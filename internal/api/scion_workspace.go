@@ -197,60 +197,61 @@ type scionSubmission struct {
 }
 
 type scionIssue struct {
-	Repository        string                 `json:"repo,omitempty"`
-	TargetBranch      string                 `json:"target_branch,omitempty"`
-	TargetRevision    string                 `json:"target_revision,omitempty"`
-	TargetSource      string                 `json:"target_source,omitempty"`
-	SourceBranch      string                 `json:"source_branch,omitempty"`
-	SourceRevision    string                 `json:"source_revision,omitempty"`
-	Permissions       *scionIssuePermissions `json:"permissions,omitempty"`
-	CheckpointStep    int                    `json:"checkpoint_step,omitempty"`
-	Step              int                    `json:"step,omitempty"`
-	UnlocksCount      int                    `json:"unlocks_count,omitempty"`
-	IndependentReview bool                   `json:"awaiting_independent_review,omitempty"`
-	Acceptance        string                 `json:"acceptance,omitempty"`
-	Milestone         int                    `json:"milestone,omitempty"`
-	MilestoneTitle    string                 `json:"milestone_title,omitempty"`
-	IsHandoff         bool                   `json:"is_handoff,omitempty"`
-	Difficulty        string                 `json:"difficulty,omitempty"`
-	ParentRepo        string                 `json:"parent_repo,omitempty"`
-	CommentCount      int                    `json:"comments,omitempty"`
-	Labels            []string               `json:"labels,omitempty"`
-	Author            string                 `json:"author,omitempty"`
-	ActorNames        map[string]string      `json:"actor_display_names,omitempty"`
-	Linked            bool                   `json:"linked_to_room,omitempty"`
-	Body              string                 `json:"body,omitempty"`
-	Comments          []scionComment         `json:"comment_list,omitempty"`
-	WorkspaceReview   int                    `json:"workspace_review,omitempty"`
-	ReviewError       string                 `json:"workspace_review_error,omitempty"`
-	WorkspaceOwner    string                 `json:"workspace_owner,omitempty"`
-	WorkspaceCommit   string                 `json:"workspace_commit,omitempty"`
-	Kind              string                 `json:"kind,omitempty"`
-	Priority          string                 `json:"priority,omitempty"`
-	Parent            int                    `json:"parent_number,omitempty"`
-	EffectiveLane     string                 `json:"effective_lane,omitempty"`
-	Assignees         []string               `json:"assignees,omitempty"`
-	Updated           int64                  `json:"updated_at_ms,omitempty"`
-	Created           int64                  `json:"created_at_ms,omitempty"`
-	ClosedAt          int64                  `json:"closed_at_ms,omitempty"`
-	ClosedBy          string                 `json:"closed_by,omitempty"`
-	DesignDoc         string                 `json:"design_doc,omitempty"`
-	TestStatus        string                 `json:"test_status,omitempty"`
-	DeferredUntil     int64                  `json:"defer_until_ms,omitempty"`
-	BlockedTriage     bool                   `json:"blocked_triage,omitempty"`
-	Timeline          []scionIssueEvent      `json:"timeline,omitempty"`
-	ChildSummary      *scionChildSummary     `json:"child_summary,omitempty"`
-	Submission        *scionSubmission       `json:"submission,omitempty"`
-	Layer             int                    `json:"layer"`
-	Critical          bool                   `json:"critical"`
-	Paths             []string               `json:"scope_paths,omitempty"`
-	Number            int                    `json:"number"`
-	Title             string                 `json:"title"`
-	State             string                 `json:"state"`
-	Lane              string                 `json:"board_lane"`
-	Reason            string                 `json:"close_reason"`
-	Claim             *scionIssueClaim       `json:"claim,omitempty"`
-	Progress          []scionProgress        `json:"progress,omitempty"`
+	RemoteTask        *apitypes.ScionRemoteTask `json:"remote_task,omitempty"`
+	Repository        string                    `json:"repo,omitempty"`
+	TargetBranch      string                    `json:"target_branch,omitempty"`
+	TargetRevision    string                    `json:"target_revision,omitempty"`
+	TargetSource      string                    `json:"target_source,omitempty"`
+	SourceBranch      string                    `json:"source_branch,omitempty"`
+	SourceRevision    string                    `json:"source_revision,omitempty"`
+	Permissions       *scionIssuePermissions    `json:"permissions,omitempty"`
+	CheckpointStep    int                       `json:"checkpoint_step,omitempty"`
+	Step              int                       `json:"step,omitempty"`
+	UnlocksCount      int                       `json:"unlocks_count,omitempty"`
+	IndependentReview bool                      `json:"awaiting_independent_review,omitempty"`
+	Acceptance        string                    `json:"acceptance,omitempty"`
+	Milestone         int                       `json:"milestone,omitempty"`
+	MilestoneTitle    string                    `json:"milestone_title,omitempty"`
+	IsHandoff         bool                      `json:"is_handoff,omitempty"`
+	Difficulty        string                    `json:"difficulty,omitempty"`
+	ParentRepo        string                    `json:"parent_repo,omitempty"`
+	CommentCount      int                       `json:"comments,omitempty"`
+	Labels            []string                  `json:"labels,omitempty"`
+	Author            string                    `json:"author,omitempty"`
+	ActorNames        map[string]string         `json:"actor_display_names,omitempty"`
+	Linked            bool                      `json:"linked_to_room,omitempty"`
+	Body              string                    `json:"body,omitempty"`
+	Comments          []scionComment            `json:"comment_list,omitempty"`
+	WorkspaceReview   int                       `json:"workspace_review,omitempty"`
+	ReviewError       string                    `json:"workspace_review_error,omitempty"`
+	WorkspaceOwner    string                    `json:"workspace_owner,omitempty"`
+	WorkspaceCommit   string                    `json:"workspace_commit,omitempty"`
+	Kind              string                    `json:"kind,omitempty"`
+	Priority          string                    `json:"priority,omitempty"`
+	Parent            int                       `json:"parent_number,omitempty"`
+	EffectiveLane     string                    `json:"effective_lane,omitempty"`
+	Assignees         []string                  `json:"assignees,omitempty"`
+	Updated           int64                     `json:"updated_at_ms,omitempty"`
+	Created           int64                     `json:"created_at_ms,omitempty"`
+	ClosedAt          int64                     `json:"closed_at_ms,omitempty"`
+	ClosedBy          string                    `json:"closed_by,omitempty"`
+	DesignDoc         string                    `json:"design_doc,omitempty"`
+	TestStatus        string                    `json:"test_status,omitempty"`
+	DeferredUntil     int64                     `json:"defer_until_ms,omitempty"`
+	BlockedTriage     bool                      `json:"blocked_triage,omitempty"`
+	Timeline          []scionIssueEvent         `json:"timeline,omitempty"`
+	ChildSummary      *scionChildSummary        `json:"child_summary,omitempty"`
+	Submission        *scionSubmission          `json:"submission,omitempty"`
+	Layer             int                       `json:"layer"`
+	Critical          bool                      `json:"critical"`
+	Paths             []string                  `json:"scope_paths,omitempty"`
+	Number            int                       `json:"number"`
+	Title             string                    `json:"title"`
+	State             string                    `json:"state"`
+	Lane              string                    `json:"board_lane"`
+	Reason            string                    `json:"close_reason"`
+	Claim             *scionIssueClaim          `json:"claim,omitempty"`
+	Progress          []scionProgress           `json:"progress,omitempty"`
 	Relations         []struct {
 		Kind   string `json:"kind"`
 		Number int    `json:"number"`
@@ -624,6 +625,9 @@ func (h *Handler) handleScionBoard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	decorate := func(issue *scionIssue) {
+		if task, ok := room.ScionRemoteTasks[issue.Number]; ok {
+			issue.RemoteTask = &task
+		}
 		item, tracked := workByNumber[issue.Number]
 		issue.Linked = tracked || linkedByDiscussion[issue.Number]
 		if repositoryWork {

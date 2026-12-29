@@ -17,6 +17,16 @@ func (h *Handler) scionIssueEvent(room apitypes.Room, actor string, issue int, a
 	if !room.IsScion() {
 		return
 	}
+	if member := remoteMember(room, actor); member.ID != "" {
+		actor = room.CoordinatorID
+		assignee = member.Name
+		if action == "claimed" {
+			action = "remote_claimed"
+		}
+		if action == "delivered" {
+			action = "remote_delivered"
+		}
+	}
 	actor = h.resolveCSGClawParticipantUserID(actor)
 	label := fmt.Sprintf("#%d", issue)
 	if issue == 0 {

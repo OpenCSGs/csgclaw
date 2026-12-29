@@ -1,3 +1,5 @@
+import { useScionAgents } from "@/hooks/useScionAgents";
+import { scionAgentStatus, scionAgentName, matchesScionAgent } from "@/models/scion";
 import { useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, Check } from "lucide-react";
 import { AgentAvatarContent } from "@/components/business/AgentAvatar";
@@ -14,6 +16,8 @@ type Props = Pick<TargetPickerProps, "onCreateTeam" | "onChange" | "teamActionBu
   agents: LocalAgent[];
   visibleAgents: LocalAgent[];
   initialMembers: string[];
+  repository?: string;
+  query: string;
   onBack: () => void;
   naming: boolean;
   onNamingChange: (next: boolean) => void;
@@ -25,6 +29,8 @@ export function SquadPicker({
   agents,
   visibleAgents,
   initialMembers,
+  repository,
+  query,
   onBack,
   naming,
   onNamingChange,
@@ -41,7 +47,10 @@ export function SquadPicker({
   const formRef = useRef<HTMLFormElement>(null);
   const candidates = visibleAgents.filter((item) => !isManagerAgent(item.agent));
   const selected = agents.filter((item) => !isManagerAgent(item.agent) && draft.includes(item.id));
-  const members = selected.map((item) => item.id);
+  const remote = useScionAgents(repository, Boolean(repository));
+  const candidatesRemote = (remote.data?.agents ?? []).filter((a) => !a.local_id && matchesScionAgent(a, query));
+  const remoteIDs = draft.filter((id) => id.startsWith("scion_remote:"));
+  const members = [...selected.map((item) => item.id), ...remoteIDs];
   const canSave = Boolean(members.length && name.trim() && !saving && !teamActionBusy);
 
   async function save() {
@@ -89,7 +98,7 @@ export function SquadPicker({
             <span className={styles.rowName} title={manager.name}>
               {manager.name}
             </span>
-            <span className={styles.rowBadge}>{t("iaSquadHost")}</span>
+            <span className={styles.rowBadge}>{t(repository ? "scionLeader" : "iaSquadHost")}</span>
           </li>
           {candidates.map(({ id, name, avatar }) => (
             <li key={id}>
@@ -110,8 +119,40 @@ export function SquadPicker({
               </label>
             </li>
           ))}
+          {repository && candidatesRemote.length > 0 && <li className={styles.remoteHeading}>{t("scionRemote")}</li>}
+          {repository &&
+            candidatesRemote.map((agent) => {
+              const id = "scion_remote:" + agent.agent_id;
+              return (
+                <li key={id}>
+                  <label className={classNames(styles.row, styles.squadRow)} title={agent.canonical_name}>
+                    <Checkbox
+                      checked={draft.includes(id)}
+                      disabled={saving}
+                      aria-label={scionAgentName(agent)}
+                      onCheckedChange={(checked) =>
+                        setDraft((current) => (checked ? [...current, id] : current.filter((item) => item !== id)))
+                      }
+                    />
+                    <span className={styles.rowName}>
+                      {scionAgentName(agent)} · {agent.created_by}
+                    </span>
+                    <span className={styles.rowBadge}>{t(scionAgentStatus(agent))}</span>
+                  </label>
+                </li>
+              );
+            })}
         </ul>
-        {!candidates.length ? (
+        {!repository ? (
+          <p className={styles.empty}>{t("scionChooseFirst")}</p>
+        ) : remote.isError ? (
+          <InlineError>{t("scionRegistryFailed")}</InlineError>
+        ) : remote.isPending ? (
+          <p role="status">{t("loading")}</p>
+        ) : !candidatesRemote.length ? (
+          <p className={styles.empty}>{t("scionRegistryEmpty")}</p>
+        ) : null}
+        {!candidates.length && !candidatesRemote.length ? (
           <p className={styles.empty}>{t(agents.length > 1 ? "iaTargetEmpty" : "teamNoMembersHint")}</p>
         ) : null}
       </div>
@@ -168,7 +209,7 @@ export function SquadPicker({
       ) : (
         <div className={styles.squadFooter}>
           <div className={styles.squadSummary} role="status">
-            {selected.length ? t("iaSquadSelected", { count: selected.length }) : t("iaSquadEmpty")}
+            {members.length ? t("iaSquadSelected", { count: members.length }) : t("iaSquadEmpty")}
             <span className={styles.squadAvatars}>
               {selected.slice(0, 6).map(({ id, name, avatar }) => (
                 <Tooltip key={id} content={name}>
@@ -184,7 +225,7 @@ export function SquadPicker({
             <Button
               variant="secondaryGray"
               size="sm"
-              disabled={!members.length || teamActionBusy}
+              disabled={!members.length || teamActionBusy || remoteIDs.length > 0}
               onClick={() => {
                 setError(undefined);
                 onNamingChange(true);
@@ -195,7 +236,10 @@ export function SquadPicker({
             <Button
               variant="primary"
               size="sm"
-              disabled={!members.length}
+              disabled={
+                !members.length ||
+                remoteIDs.some((id) => !remote.data?.agents.some((agent) => "scion_remote:" + agent.agent_id === id))
+              }
               onClick={() => onChange({ kind: "squad", members })}
             >
               {t("iaSquadStart")}

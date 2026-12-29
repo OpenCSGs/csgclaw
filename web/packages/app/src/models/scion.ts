@@ -1,3 +1,27 @@
+import type { ScionRegistryAgent } from "@/api/scionRegistry";
+
+export function scionAgentStatus(agent: ScionRegistryAgent) {
+  if (agent.intake.state === "paused") return "scionPaused";
+  if (!agent.capacity.online_workers) return "scionOffline";
+  if (agent.intake.state !== "accepting" || !agent.capacity.schedulable_slots) return "scionBusy";
+  return "scionAvailable";
+}
+
+export function scionAgentName(agent: ScionRegistryAgent) {
+  return agent.display_name || agent.canonical_name;
+}
+
+export function matchesScionAgent(agent: ScionRegistryAgent, query: string) {
+  const terms = [
+    scionAgentName(agent),
+    agent.canonical_name,
+    agent.created_by,
+    agent.description,
+    ...(agent.version_detail.skills ?? []).map((skill) => skill.name || skill.id),
+  ];
+  return terms.some((term) => term.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+}
+
 import { mentionMarkupPattern } from "@/components/business/MessageContent/mentions";
 import type { ScionCloseReason, ScionReviewSummary } from "@/api/scionRooms";
 import type { IMConversation, IMUser, TranslateFn, UsersById } from "@/models/conversations";
@@ -30,7 +54,7 @@ export function isActiveScionAgent(user: IMUser) {
   const role = user.role?.toLowerCase();
   return Boolean(
     role &&
-    !["admin", "human", "user", "cloud", "notifier"].includes(role) &&
+    !["admin", "human", "user", "cloud", "scion_remote", "notifier"].includes(role) &&
     !user.agent_state &&
     !user.deleted_at &&
     !user.legacy_notifier &&

@@ -24,12 +24,13 @@ import (
 )
 
 type agentSessionRelayTurn struct {
-	TranscriptID  string `json:"transcript_id,omitempty"`
-	CallerName    string `json:"caller_name,omitempty"`
-	CallerAccount string `json:"caller_account,omitempty"`
-	CallerDevice  string `json:"caller_device,omitempty"`
-	ResponseID    string `json:"response_id"`
-	ExecutionMode string `json:"execution_mode"`
+	ScionWorkspace string `json:"scion_workspace,omitempty"`
+	TranscriptID   string `json:"transcript_id,omitempty"`
+	CallerName     string `json:"caller_name,omitempty"`
+	CallerAccount  string `json:"caller_account,omitempty"`
+	CallerDevice   string `json:"caller_device,omitempty"`
+	ResponseID     string `json:"response_id"`
+	ExecutionMode  string `json:"execution_mode"`
 }
 
 func (h *Handler) prepareRelaySession(r *http.Request, selected agentengine.Agent, sessionID string, input *agentSessionInput) error {
@@ -47,6 +48,9 @@ func (h *Handler) prepareRelaySession(r *http.Request, selected agentengine.Agen
 	var configuration *taskconfig.Config
 	if mode == relay.ExecutionReadOnly {
 		configuration = &taskconfig.Config{ExecutionMode: mode}
+		if input.relayTurn.ScionWorkspace != "" {
+			configuration.WorkspaceDir = input.relayTurn.ScionWorkspace
+		}
 	}
 	transcriptID := input.relayTurn.TranscriptID
 	if transcriptID == "" {
@@ -64,9 +68,13 @@ func (h *Handler) prepareRelaySession(r *http.Request, selected agentengine.Agen
 	} else if device := relayIdentityLabel(input.relayTurn.CallerDevice); device != "" {
 		identity = device
 	}
+	origin := "AgenticHub"
+	if input.relayTurn.ScionWorkspace != "" {
+		origin = "CSGScion"
+	}
 	room, err := h.im.CreateRoom(im.CreateRoomRequest{
 		ClientRequestID: transcriptID, CreatorID: im.AdminUserID, MemberIDs: []string{local.UserID},
-		Title: "AgenticHub · " + identity, Description: "AgenticHub",
+		Title: origin + " · " + identity, Description: origin,
 		IsDirect: true, TaskSession: true, Configuration: configuration,
 	})
 	if err != nil {
@@ -83,7 +91,7 @@ func (input agentSessionInput) relayRoomConfiguration() *contract.RoomConfigurat
 	}
 	// Local edits to task settings cannot relax the remote execution policy.
 	return &contract.RoomConfiguration{
-		RoomID: input.relayRoom.ID, Configuration: taskconfig.Config{ExecutionMode: relay.ExecutionReadOnly},
+		RoomID: input.relayRoom.ID, Configuration: taskconfig.Config{ExecutionMode: relay.ExecutionReadOnly, WorkspaceDir: input.relayTurn.ScionWorkspace},
 	}
 }
 

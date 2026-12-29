@@ -291,6 +291,10 @@ func cancelScionIssue(ctx context.Context, c scionClient, n int) (scionIssue, er
 // Retire the claim locally only after Scion confirms closure. A participant
 // can be working in several conversations, so stop only the exact source turn.
 func (h *Handler) stopCancelledScionWork(ctx context.Context, room apitypes.Room, issue scionIssue) bool {
+	if task := room.ScionRemoteTasks[issue.Number]; task.Active() {
+		_, err := h.cancelScionRemoteTask(ctx, room, issue.Number)
+		return err == nil
+	}
 	v, _ := h.scionRooms.leases.LoadAndDelete(scionKey(room.ID, "issue", issue.Number))
 	held, ok := v.(*conversationLease)
 	if !ok || held.sourceID == "" {

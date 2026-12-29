@@ -176,6 +176,8 @@ export type IMConversation = {
   created_by?: string;
   cloud_agent?: { agent_id: string; connection_id: string; user_id: string };
   configuration?: TaskConfiguration;
+  scion_remote_members?: import("@/api/scionRegistry").ScionRemoteMember[];
+  scion_remote_tasks?: Record<number, import("@/api/scionRegistry").ScionRemoteTask>;
   scion_repository?: string;
   scion_branch?: string;
   flow?: CollaborationFlow;
@@ -722,6 +724,13 @@ export function formatEventMessage(
     const action = String(data?.scion_action || "");
     const actions = {
       creation_unconfirmed: "scionCreationUnconfirmed",
+      remote_claimed: "scionRemoteEventClaimed",
+      remote_working: "scionRemoteEventWorking",
+      remote_delivered: "scionRemoteEventDelivered",
+      remote_review: "scionRemoteEventReview",
+      remote_cancelled: "scionRemoteEventCancelled",
+      remote_failed: "scionRemoteEventFailed",
+      remote_needs_attention: "scionRemoteEventAttention",
       created: owner ? "scionEventAssigned" : "scionEventCreated",
       claimed: "scionEventClaimed",
       released: "scionEventReleased",

@@ -374,7 +374,36 @@ type ScionWorkItem struct {
 	// Stage links work to a collaboration flow stage. It is empty in free rooms.
 	Stage string `json:"stage,omitempty"`
 }
+type ScionRemoteMember struct {
+	ID      string `json:"id"`
+	AgentID string `json:"agent_id"`
+	Name    string `json:"name"`
+	Creator string `json:"created_by"`
+}
+
+type ScionRemoteTask struct {
+	StartedAt time.Time `json:"started_at"`
+	Target    string    `json:"target"`
+
+	ID       string `json:"task_id,omitempty"`
+	MemberID string `json:"member_id"`
+	Owner    string `json:"owner"`
+	Path     string `json:"path"`
+	Revision string `json:"revision"`
+	State    string `json:"state"`
+	Attempt  int    `json:"attempt"`
+	Review   int    `json:"review,omitempty"`
+	Commit   string `json:"commit,omitempty"`
+}
+
+func (t ScionRemoteTask) Active() bool {
+	return t.State == "dispatching" || t.State == "working" || t.State == "delivering"
+}
+
 type Room struct {
+	ScionRemoteMembers []ScionRemoteMember     `json:"scion_remote_members,omitempty"`
+	ScionRemoteTasks   map[int]ScionRemoteTask `json:"scion_remote_tasks,omitempty"`
+
 	Flow              *CollaborationFlow               `json:"flow,omitempty"`
 	ScionWork         []ScionWorkItem                  `json:"-"`
 	ScionIssueLinks   map[int]ScionIssueLink           `json:"-"`
@@ -431,6 +460,7 @@ type CreateRoomTaskRequest struct {
 }
 
 type CreateRoomRequest struct {
+	ScionRemoteMembers []ScionRemoteMember  `json:"scion_remote_members,omitempty"`
 	CoordinatorID      string               `json:"-"`
 	Flow               *CollaborationFlow   `json:"flow,omitempty"`
 	AutoTitle          bool                 `json:"auto_title,omitempty"`

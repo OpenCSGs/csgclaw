@@ -46,6 +46,24 @@ vi.mock("@/api/chatFiles", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/chatFiles")>()),
   fetchWorkspaceDirectory: vi.fn().mockResolvedValue({ entries: [] }),
 }));
+vi.mock("@/api/scionRegistry", () => ({
+  listScionAgents: vi.fn().mockResolvedValue({
+    owner: "alice",
+    agents: [
+      {
+        agent_id: "remote-dev",
+        canonical_name: "acme/dev",
+        display_name: "Remote Developer",
+        created_by: "bob",
+        description: "",
+        version_detail: {},
+        intake: { state: "accepting" },
+        capacity: { online_workers: 1, schedulable_slots: 1 },
+        repo_scope_policy: { mode: "selected_repos" },
+      },
+    ],
+  }),
+}));
 vi.mock("@/api/scionRooms", () => ({
   scionRepositories: vi.fn().mockResolvedValue({ repos: ["acme/demo", "other/project"], truncated: false }),
 }));
@@ -853,12 +871,30 @@ describe("StartTaskPage task preparation", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
+  it("keeps the selected repository and sends remote IDs separately from local members", async () => {
+    const { create } = setup();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "taskQuickScion" }));
+    await user.click(await screen.findByRole("option", { name: "acme/demo" }));
+    await user.click(screen.getByRole("button", { name: "taskQuickTeam" }));
+    await user.click(screen.getByRole("checkbox", { name: "Worker" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Remote Developer" }));
+    await user.click(screen.getByRole("button", { name: "iaSquadStart" }));
+    expect(screen.getByRole("combobox", { name: "scionRepo" })).toHaveTextContent("acme/demo");
+    await user.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "scion",
+        coordinator_id: "manager",
+        member_ids: ["manager", "worker"],
+        scion_remote_members: [{ agent_id: "remote-dev" }],
+        scion_repository: "acme/demo",
+      }),
+    );
+  });
   it("keeps local collaboration available after cancelling the Scion picker", async () => {
     vi.mocked(sendMessageRequest).mockResolvedValue({} as never);
     const { create, open } = setup("/new?team=team-1");
-    expect(screen.getByLabelText("iaWorkdirTitle")).toBeInTheDocument();
-    expect(screen.queryByLabelText("iaModelTitle")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("iaReasoningTitle")).not.toBeInTheDocument();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "scionTeamEntry" }));
     await screen.findByRole("option", { name: "acme/demo" });
@@ -875,7 +911,7 @@ describe("StartTaskPage task preparation", () => {
         manager_id: "manager",
         member_ids: ["manager", "worker"],
         source_team_id: "team-1",
-        configuration: { workspace_dir: undefined },
+        configuration: undefined,
       }),
     );
     expect(create.mock.calls[0][0]).not.toHaveProperty("scion_repository");
@@ -1290,7 +1326,10 @@ describe("collaboration directory selection", () => {
       const tooltip = await screen.findByRole("tooltip");
       expect(tooltip).toHaveTextContent(workspace_dir || "collaborationWorkdirAutomaticHint");
       expect(tooltip).not.toHaveTextContent("/manager-private");
-      fireEvent.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "taskEntryPrompt" }), {
+        target: { value: "Check directory" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "taskEntryStart" }));
       await waitFor(() => expect(open).toHaveBeenCalled());
       expect(create).toHaveBeenCalledWith(expect.objectContaining({ configuration: { workspace_dir } }));
     },
@@ -1299,17 +1338,18 @@ describe("collaboration directory selection", () => {
   it("keeps a retry key until the requested shared directory changes", async () => {
     const user = userEvent.setup();
     const { create, open } = setup("/new?team=team-1", "test-model", { managerDirectory: "/manager-private" });
+    await user.type(screen.getByRole("textbox", { name: "taskEntryPrompt" }), "Check directory");
     create.mockRejectedValueOnce(new Error("response lost")).mockRejectedValueOnce(new Error("response lost"));
-    await user.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
+    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
     await screen.findByRole("alert");
-    await user.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
+    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
     await screen.findByRole("alert");
     expect(create.mock.calls[1][0].client_request_id).toBe(create.mock.calls[0][0].client_request_id);
     await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
     await user.click(screen.getByRole("option", { name: "driveEnterPath" }));
     await user.type(screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" }), "/shared-project");
     await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
-    await user.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
+    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
     await waitFor(() => expect(open).toHaveBeenCalled());
     expect(create.mock.calls[2][0].client_request_id).not.toBe(create.mock.calls[0][0].client_request_id);
     expect(create.mock.calls[2][0].configuration).toEqual({ workspace_dir: "/shared-project" });
@@ -1904,6 +1944,8 @@ describe("start task targets", () => {
     const { create } = setup("/new", "test-model", {
       historyState: { draftSelection: { target: 'squad:["u-worker","u-missing"]' } },
     });
+    await user.click(screen.getByRole("button", { name: "taskQuickScion" }));
+    await user.click(await screen.findByRole("option", { name: "acme/demo" }));
     await user.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
     expect(await screen.findByText("iaSquadMembersMissing")).toBeVisible();
     expect(create).not.toHaveBeenCalled();
@@ -1939,6 +1981,8 @@ describe("start task targets", () => {
     });
     expect(await screen.findByRole("button", { name: /iaTargetLabel.*Review/ })).toBeVisible();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "taskQuickScion" }));
+    await user.click(await screen.findByRole("option", { name: "acme/demo" }));
     await user.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({ member_ids: ["manager", "worker"], source_team_id: "team-new" }),
@@ -2305,9 +2349,9 @@ it("uses the current breadcrumb as the working directory and verifies it on conf
   expect(dialog.queryByRole("button", { name: "选择 Reports" })).toBeNull();
   expect(dialog.getByText("任务仍可访问整个云盘。")).toBeVisible();
   await user.click(await dialog.findByRole("button", { name: "Reports" }));
-  const search = dialog.getByRole("searchbox", { name: "搜索当前目录" });
+  const search = dialog.getByRole("searchbox", { name: "搜索云盘文件夹" });
   await user.type(search, "arch");
-  expect(dialog.getByRole("button", { name: "使用当前目录" })).toBeDisabled();
+  expect(dialog.getByRole("button", { name: "使用这个目录" })).toBeDisabled();
   await user.click(await dialog.findByRole("button", { name: "Archive" }));
   expect(search).toHaveValue("");
   const location = dialog.getByRole("navigation");
@@ -2317,8 +2361,8 @@ it("uses the current breadcrumb as the working directory and verifies it on conf
   expect(within(location).getByText("Reports")).toHaveAttribute("aria-current", "page");
   await user.click(await dialog.findByRole("button", { name: "Archive" }));
   vi.mocked(getMissingDriveDirectories).mockResolvedValueOnce(["Reports/Archive"]);
-  await waitFor(() => expect(screen.getByRole("button", { name: "使用当前目录" })).toBeEnabled());
-  await user.click(screen.getByRole("button", { name: "使用当前目录" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "使用这个目录" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "使用这个目录" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Reports/Archive");
   expect(screen.getByRole("dialog")).toBeVisible();
   expect(getMissingDriveDirectories).toHaveBeenCalledWith(
@@ -2326,7 +2370,7 @@ it("uses the current breadcrumb as the working directory and verifies it on conf
     ["Reports/Archive"],
     expect.any(AbortSignal),
   );
-  await user.click(screen.getByRole("button", { name: "使用当前目录" }));
+  await user.click(screen.getByRole("button", { name: "使用这个目录" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(screen.getByRole("combobox", { name: "工作目录" })).toHaveTextContent("Archive");
 });
@@ -2480,7 +2524,7 @@ it("creates a project, then selects its new subfolder for the conversation", asy
   await user.clear(name);
   await user.type(name, "Notes{Enter}");
   expect(createDriveDirectory).toHaveBeenLastCalledWith("personal-alice", "Research/Notes", true);
-  await user.click(await screen.findByRole("button", { name: "使用当前目录" }));
+  await user.click(await screen.findByRole("button", { name: "使用这个目录" }));
   await waitFor(() => expect(menu).toHaveTextContent("Notes"));
   await user.type(screen.getByRole("textbox", { name: t("taskEntryPrompt") }), "Check files");
   await user.click(screen.getByRole("button", { name: t("taskEntryStart") }));

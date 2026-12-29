@@ -30,7 +30,7 @@ func sameCollaborationCreation(room Room, req CreateRoomRequest) bool {
 		return false
 	}
 
-	if !apitypes.SameFlowDefinition(room.Flow, req.Flow) {
+	if !slices.Equal(room.ScionRemoteMembers, req.ScionRemoteMembers) || !apitypes.SameFlowDefinition(room.Flow, req.Flow) {
 		return false
 	}
 	if room.SourceTeamID != req.SourceTeamID || room.ScionRepository != req.ScionRepository || room.ScionBranch != req.ScionBranch {

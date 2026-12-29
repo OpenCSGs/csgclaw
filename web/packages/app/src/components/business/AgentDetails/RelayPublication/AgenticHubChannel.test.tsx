@@ -12,6 +12,8 @@ import { workspaceQueryKeys } from "@/hooks/workspace/workspaceQueries";
 import type { TranslateFn } from "@/models/conversations";
 import { AgenticHubChannel } from "./AgenticHubChannel";
 
+vi.mock("@/api/scionRegistry", () => ({ scionPublication: vi.fn(), changeScionPublication: vi.fn() }));
+vi.mock("@/api/scionRooms", () => ({ scionRepositories: vi.fn() }));
 vi.mock("@/api/relay", () => ({
   updateRelaySettings: vi.fn(),
   fetchRelayPublication: vi.fn(),
@@ -442,4 +444,49 @@ it("recovers in the open dialog when both initial status lookups fail without ca
   expect(publishRelayAgent).not.toHaveBeenCalled();
   expect(unpublishRelayAgent).not.toHaveBeenCalled();
   expect(updateRelaySettings).not.toHaveBeenCalled();
+});
+
+it("keeps Scion registration independent and requires an explicit repository scope", async () => {
+  const { scionPublication, changeScionPublication } = await import("@/api/scionRegistry");
+  const { scionRepositories } = await import("@/api/scionRooms");
+  vi.mocked(scionPublication).mockResolvedValue({ owner: "alice", registered: false, enabled: false, running: false });
+  vi.mocked(scionRepositories).mockResolvedValue({ repos: ["acme/demo"], truncated: false });
+  vi.mocked(changeScionPublication).mockResolvedValue({
+    owner: "alice",
+    registered: true,
+    running: true,
+    enabled: true,
+    agent: {
+      agent_id: "remote",
+      display_name: "Alpha",
+      canonical_name: "user/alice/alpha",
+      namespace: "user/alice",
+      created_by: "alice",
+      description: "",
+      favorite: false,
+      capacity: { online_workers: 1, schedulable_slots: 1 },
+      intake: { state: "accepting" },
+      repo_scope_policy: { mode: "selected_repos" },
+      version_detail: {},
+    },
+  });
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Harness />
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole("button", { name: "scionManage" }));
+  const publish = await screen.findByRole("button", { name: "scionPublish" });
+  expect(publish).toBeDisabled();
+  await user.click(screen.getByRole("combobox", { name: "scionRepo" }));
+  await user.click(await screen.findByRole("option", { name: "acme/demo" }));
+  await user.click(publish);
+  expect(changeScionPublication).toHaveBeenCalledWith("agent-alpha", {
+    namespace: "user/alice",
+    repo_scope_mode: "selected_repos",
+    repos: ["acme/demo"],
+  });
+  expect(await screen.findByText("scionRegistered")).toBeVisible();
+  expect(publishRelayAgent).not.toHaveBeenCalled();
 });

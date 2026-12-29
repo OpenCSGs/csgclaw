@@ -153,6 +153,7 @@ type scionWorkInput struct {
 
 func (h *Handler) registerScionWorkspaceTools(agentID string) {
 	h.registerScionMCPTools(agentID)
+	h.registerScionRemoteTool(agentID)
 	for _, op := range []struct {
 		name, desc  string
 		ops, fields []string
@@ -656,16 +657,21 @@ func (h *Handler) renewConversationLease(room apitypes.Room, key string, held *c
 			return
 		}
 		live, ok := h.im.Room(room.ID)
-		active := ok && live.ScionRepository == room.ScionRepository && !live.Archived && time.Since(held.touched) < 30*time.Minute && (live.AutonomousState == nil || !live.AutonomousState.Paused)
+		active := ok && live.ScionRepository == room.ScionRepository && !live.Archived && (live.AutonomousState == nil || !live.AutonomousState.Paused)
+		ttl := 30 * time.Minute
 		member := false
 		for _, id := range live.Members {
 			if h.participantBridgeTargetForRoomMember(held.owner).matches(id) {
 				member = true
 			}
 		}
-		active = active && member && !held.lease.finished
+		if task := live.ScionRemoteTasks[held.lease.Number]; task.Active() && task.MemberID == held.owner {
+			member = remoteMember(live, held.owner).ID != ""
+			ttl = time.Hour
+		}
+		active = active && member && !held.lease.finished && time.Since(held.touched) < ttl
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		c, err := h.connectScionAsAgent(ctx, room, held.owner)
+		c, err := h.connectScionExecutor(ctx, room, held.owner)
 		if err == nil {
 			if active {
 				err = c.Call(ctx, "issue_claim_heartbeat", held.lease.args(), nil)

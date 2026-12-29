@@ -22,7 +22,9 @@ import {
   isManagerAgent,
   type AgentLike,
 } from "@/models/agents";
-import { AgentPlaza, AgentPlazaLayout, CloudAgentDetail } from "./components/AgentPlaza";
+import { useScionAgents } from "@/hooks/useScionAgents";
+import { matchesScionAgent, scionAgentName, scionAgentStatus } from "@/models/scion";
+import { ScionProfile, AgentPlaza, AgentPlazaLayout, CloudAgentDetail } from "./components/AgentPlaza";
 import { TemplatesMarket, type TemplatesMarketFilter } from "./components/TemplatesMarket";
 import { useCloudAgents } from "@/hooks/workspace/useCloudAgents";
 import { filterCloudAgents, type CloudAgent } from "@/models/cloudAgents";
@@ -138,8 +140,13 @@ export function AgentOverviewPage() {
   const cloudID = searchParams.get("cloud") || "";
   const pins = usePinnedEntities(controller.sidebarProps?.currentUserID ?? "");
   const plaza = useCloudAgents(controller.sidebarProps?.authStatus, true, undefined, plazaTab);
-  const selectedCloudAgent = plaza.agents.find((agent) => agent.id === cloudID);
   const templatesTab = requestedTab === "templates" || requestedTab === "market";
+  const remote = useScionAgents("", !templatesTab && !plazaTab);
+  const favorites = (remote.data?.agents ?? []).filter((item) => item.favorite);
+  const scionID = searchParams.get("scion");
+  const selectedScion = favorites.find((item) => item.agent_id === scionID);
+  const selectedCloudAgent = plaza.agents.find((agent) => agent.id === cloudID);
+
   const requestedTemplateID = templatesTab ? searchParams.get("template") || "" : "";
   const activeID = controller.ready ? controller.activePane.id : "";
   const marketFilterParam = searchParams.get("filter") || "";
@@ -210,7 +217,7 @@ export function AgentOverviewPage() {
   const templateUsername = authed ? props.authStatus?.user_id : "";
   const filterCounts: Record<string, number> = {
     all: props.workerAgentItems.length + props.teams.length + plaza.agents.length,
-    cloud: plaza.agents.length,
+    cloud: plaza.agents.length + favorites.length,
     agents: props.workerAgentItems.length,
     teams: props.teams.length,
   };
@@ -254,6 +261,7 @@ export function AgentOverviewPage() {
     if (value === "mine") params.delete("tab");
     else params.set("tab", value === "plaza" ? "plaza" : "templates");
     params.delete("cloud");
+    params.delete("scion");
     navigate(
       {
         pathname: value === "plaza" ? pathForPane({ type: WorkspacePaneTypes.agent }) : location.pathname,
@@ -351,6 +359,46 @@ export function AgentOverviewPage() {
                   ),
                 }),
               )
+            : []),
+          ...(filter === "all" || filter === "cloud"
+            ? favorites
+                .filter((item) => matchesScionAgent(item, query))
+                .map(
+                  (item): Row => ({
+                    kind: "cloud",
+                    id: "scion_remote:" + item.agent_id,
+                    name: scionAgentName(item),
+                    content: (
+                      <button
+                        type="button"
+                        aria-current={selectedScion === item}
+                        className={styles.row}
+                        onClick={() => {
+                          closeList();
+                          navigate({
+                            pathname: location.pathname,
+                            search: "?" + new URLSearchParams({ scion: item.agent_id }),
+                          });
+                        }}
+                      >
+                        <span className={styles.avatar}>
+                          <AgentAvatarContent fallback={scionAgentName(item).slice(0, 1)} />
+                        </span>
+                        <span className={styles.identity}>
+                          <span className={styles.rowName}>
+                            <strong>{scionAgentName(item)}</strong>
+                            <StatusBadge kind="tag" tone="primary">
+                              Scion
+                            </StatusBadge>
+                          </span>
+                          <small>
+                            {t(scionAgentStatus(item))} · {item.created_by}
+                          </small>
+                        </span>
+                      </button>
+                    ),
+                  }),
+                )
             : []),
           ...(filter === "all" || filter === "teams"
             ? teams.map(
@@ -599,7 +647,15 @@ export function AgentOverviewPage() {
             <div className={styles.listEntries}>{renderPinned(agentRows)}</div>
           </aside>
           <div className={styles.detail}>
-            {selectedCloudAgent ? (
+            {selectedScion ? (
+              <ScionProfile
+                agent={selectedScion}
+                t={t}
+                onRemove={() => navigate({ pathname: location.pathname, search: "" })}
+              />
+            ) : scionID && remote.isPending ? (
+              <EmptyState title={t("loading")} />
+            ) : selectedCloudAgent ? (
               <CloudAgentDetail
                 key={`${selectedCloudAgent.connectionID}:${selectedCloudAgent.id}`}
                 agent={selectedCloudAgent}

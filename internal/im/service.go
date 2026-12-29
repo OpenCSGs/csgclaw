@@ -275,7 +275,9 @@ type persistedBootstrap struct {
 }
 
 type persistedRoom struct {
-	CoordinatorInstructions string `json:"coordinator_instructions,omitempty"`
+	ScionRemoteMembers      []apitypes.ScionRemoteMember     `json:"scion_remote_members,omitempty"`
+	ScionRemoteTasks        map[int]apitypes.ScionRemoteTask `json:"scion_remote_tasks,omitempty"`
+	CoordinatorInstructions string                           `json:"coordinator_instructions,omitempty"`
 
 	Flow                 *apitypes.CollaborationFlow      `json:"flow,omitempty"`
 	ScionWork            []apitypes.ScionWorkItem         `json:"scion_work,omitempty"`
@@ -720,6 +722,8 @@ func loadPersistedRooms(statePath string, rooms []persistedRoom) ([]Room, error)
 			ScionBranch:          room.ScionBranch,
 			ScionWork:            slices.Clone(room.ScionWork),
 			ScionIssueLinks:      maps.Clone(room.ScionIssueLinks),
+			ScionRemoteMembers:   slices.Clone(room.ScionRemoteMembers),
+			ScionRemoteTasks:     maps.Clone(room.ScionRemoteTasks),
 			Flow:                 apitypes.CloneFlow(room.Flow),
 			SourceTeamID:         room.SourceTeamID,
 			CollaborationGuide:   room.CollaborationGuide,
@@ -943,6 +947,8 @@ func persistedRoomFromRoom(room Room) persistedRoom {
 		ScionBranch:          room.ScionBranch,
 		ScionWork:            slices.Clone(room.ScionWork),
 		ScionIssueLinks:      maps.Clone(room.ScionIssueLinks),
+		ScionRemoteMembers:   slices.Clone(room.ScionRemoteMembers),
+		ScionRemoteTasks:     maps.Clone(room.ScionRemoteTasks),
 		Flow:                 apitypes.CloneFlow(room.Flow),
 		SourceTeamID:         room.SourceTeamID,
 		CollaborationGuide:   room.CollaborationGuide,
@@ -3379,6 +3385,7 @@ func (s *Service) CreateRoom(req CreateRoomRequest) (Room, error) {
 		CloudAgent:         cloneCloudAgent(req.CloudAgent),
 		Configuration:      taskconfig.Clone(req.Configuration),
 		ScionRepository:    req.ScionRepository,
+		ScionRemoteMembers: slices.Clone(req.ScionRemoteMembers),
 		ScionBranch:        req.ScionBranch,
 		Flow:               apitypes.CloneFlow(req.Flow),
 		SourceTeamID:       req.SourceTeamID,
@@ -3406,6 +3413,9 @@ func (s *Service) CreateRoom(req CreateRoomRequest) (Room, error) {
 
 	if room.IsScion() && room.Flow == nil {
 		room.CoordinatorID = s.defaultScionCoordinatorLocked(room, req.CoordinatorID)
+	}
+	if len(room.ScionRemoteMembers) > 0 && (!room.IsScion() || room.Flow != nil || room.CoordinatorID == "") {
+		return Room{}, fmt.Errorf("remote members require a local Scion coordinator")
 	}
 	if room.IsScion() {
 		room.CollaborationGuide = newScionCollaborationGuide(room)
@@ -3958,6 +3968,8 @@ func cloneCloudAgent(ref *apitypes.CloudAgentReference) *apitypes.CloudAgentRefe
 func cloneRoom(room Room) Room {
 	room.ScionWork = slices.Clone(room.ScionWork)
 	room.ScionIssueLinks = maps.Clone(room.ScionIssueLinks)
+	room.ScionRemoteMembers = slices.Clone(room.ScionRemoteMembers)
+	room.ScionRemoteTasks = maps.Clone(room.ScionRemoteTasks)
 	room.Flow = apitypes.CloneFlow(room.Flow)
 	room.CloudAgent = cloneCloudAgent(room.CloudAgent)
 	room.AutonomousState = cloneAutonomousState(room.AutonomousState)

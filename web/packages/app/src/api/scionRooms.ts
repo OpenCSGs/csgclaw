@@ -89,6 +89,7 @@ export function postScionReviewComment(
 }
 
 export type ScionIssue = {
+  remote_task?: import("@/api/scionRegistry").ScionRemoteTask;
   repo?: string;
   title: string;
   acceptance?: string;

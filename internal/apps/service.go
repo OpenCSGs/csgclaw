@@ -22,6 +22,7 @@ const installationsSection = "app_installations"
 
 type record struct {
 	Installation
+	ScionRegistry       ScionRegistryState           `json:"scion_registry,omitzero"`
 	ScionAccount        *ScionAccountCredential      `json:"scion_account,omitempty"`
 	ScionRoomIdentities map[string]ScionRoomIdentity `json:"scion_room_identities,omitempty"`
 	ScionRevocations    map[string][]string          `json:"scion_revocations,omitempty"`

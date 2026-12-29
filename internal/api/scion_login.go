@@ -476,6 +476,11 @@ func (h *Handler) retireScionAuthorization(ctx context.Context, conn grpc.Client
 		}
 		return h.apps.InvalidateScionAccountBindings()
 	}
+	if previous.Token != "" {
+		if err := h.stopScionPublications(ctx, resourceID, previous); err != nil {
+			return err
+		}
+	}
 	if err := h.disconnectScionCredentials(ctx, conn, resourceID, previous); err != nil {
 		return err
 	}
@@ -756,7 +761,10 @@ func (h *Handler) handleScionLogout(w http.ResponseWriter, r *http.Request) {
 		conn, err := newScionClient()
 		if err == nil {
 			defer conn.Close()
-			err = h.disconnectScionCredentials(ctx, conn, id, current)
+			err = h.stopScionPublications(ctx, id, current)
+			if err == nil {
+				err = h.disconnectScionCredentials(ctx, conn, id, current)
+			}
 		}
 		if err == nil {
 			err = h.apps.SaveScionAccountCredential(id, nil)
