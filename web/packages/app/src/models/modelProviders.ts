@@ -198,7 +198,7 @@ export function chatModelOption(t: TranslateFn, provider: ModelPickerProvider & 
   };
 }
 
-const openCSGRecommendedModels = ["qwen3.8-flash", "deepseek-v4.1-flash-1017", "glm-5.3-flash"];
+const openCSGRecommendedModels = ["qwen3.8-flash", "deepseek-v4.1-flash-1214", "glm-5.3-flash"];
 const openCSGQARecommendedModels = [...openCSGRecommendedModels, "glm-5.2", "deepseek-v4.1-flash", "deepseek-v4-pro"];
 type ModelPickerProvider = Pick<ModelProvider, "id" | "base_url" | "openCSGGateway">;
 

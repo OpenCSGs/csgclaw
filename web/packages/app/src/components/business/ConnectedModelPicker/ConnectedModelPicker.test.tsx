@@ -160,6 +160,7 @@ it("puts the three recommended Auto tiers ahead of the other recommended models"
       "auto:economy",
       "qwen3.8-flash",
       "deepseek-v4.1-flash-1017",
+      "deepseek-v4.1-flash-1214",
     ],
   };
   const onChoose = vi.fn();
@@ -176,15 +177,16 @@ it("puts the three recommended Auto tiers ahead of the other recommended models"
   expect(trigger).toHaveTextContent("legacy-model");
   await user.click(trigger);
   const options = screen.getAllByRole("option");
-  expect(options).toHaveLength(7);
+  expect(options).toHaveLength(8);
   expect(options[0]).toHaveTextContent(/Auto · Economy\s*\(Recommended\)/);
   expect(options[1]).toHaveTextContent(/Auto · Balanced\s*\(Recommended\)/);
   expect(options[2]).toHaveTextContent(/Auto · Quality\s*\(Recommended\)/);
   expect(options[1]).not.toHaveTextContent("Balances cost and capability.");
   expect(options[1]).toHaveAccessibleDescription("Balances cost and capability.");
   expect(options[3]).toHaveTextContent(/qwen3\.8-flash\s*\(Recommended\)/);
-  expect(options[4]).toHaveTextContent(/deepseek-v4\.1-flash-1017\s*\(Recommended\)/);
+  expect(options[4]).toHaveTextContent(/deepseek-v4\.1-flash-1214\s*\(Recommended\)/);
   expect(options[5]).toHaveTextContent(/glm-5\.3-flash\s*\(Recommended\)/);
+  expect(screen.getByRole("option", { name: /deepseek-v4\.1-flash-1017/ })).not.toHaveTextContent("Recommended");
   expect(screen.getByRole("option", { name: /legacy-model/ })).toBeVisible();
   await user.click(options[1]);
   expect(onChoose).toHaveBeenCalledWith("opencsg", "auto:balanced");
