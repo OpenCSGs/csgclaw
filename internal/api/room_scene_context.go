@@ -37,6 +37,12 @@ func (h *Handler) roomSceneContext(room im.Room, request roomtask.TurnContextReq
 		if !admitted {
 			return roomtask.PrivateTurnContext{Skip: true}, nil
 		}
+		if usesRepositoryScionIssues(room) && actor.matches(room.CoordinatorID) && notice.Count == 1 {
+			handled, err := h.handleScionCancellationMessage(request, room, notice)
+			if handled || err != nil {
+				return roomtask.PrivateTurnContext{Skip: true}, err
+			}
+		}
 		notification = &notice
 	}
 	role := roomtask.TurnRoleMember

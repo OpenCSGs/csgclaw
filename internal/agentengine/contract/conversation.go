@@ -393,6 +393,9 @@ type TurnResult struct {
 	// progress store could not persist the last outstanding operation.
 	WorkerRecoveryRequired bool `json:"-"`
 
+	// Cancellation reached the adapter, but the native turn may still be running.
+	StopUnconfirmed bool `json:"-"`
+
 	// RuntimeFiles transfers immutable snapshots from the Adapter to Engine.
 	RuntimeFiles []*OutputFile `json:"-"`
 

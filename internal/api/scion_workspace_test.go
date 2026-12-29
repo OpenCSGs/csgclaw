@@ -992,11 +992,13 @@ func TestScionRepositoryIssueLifecycleInNewRoom(t *testing.T) {
 	}
 	work("qa", claim15)
 	assign15.OwnerID = "dev"
-	if got := work("manager", assign15); got.Claim == nil || got.Claim.Agent != h.scionRoomAgentID("qa") {
-		t.Fatalf("reassignment replaced a live claim: %+v", got)
+	deny("manager", assign15, "current coordinator turn")
+	if got := remote.issues[15]; got.Claim == nil || got.Claim.Agent != h.scionRoomAgentID("qa") || !slices.Equal(got.Assignees, []string{h.scionRoomAgentID("qa")}) {
+		t.Fatalf("unverified reassignment changed a live issue: %+v", got)
 	}
 	deny("dev", claim15, "active claim")
 	work("qa", scionWorkInput{Operation: "release", Number: 15})
+	work("manager", assign15)
 	if got := work("dev", claim15); got.Claim == nil || got.Claim.Agent != h.scionRoomAgentID("dev") {
 		t.Fatalf("replacement assignee could not claim the released issue: %+v", got)
 	}

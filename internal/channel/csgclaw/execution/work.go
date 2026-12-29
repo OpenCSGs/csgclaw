@@ -182,7 +182,7 @@ func (a *Adapter) startWork(ctx context.Context, turn channel.TurnContext) (
 
 			outcome := apitypes.ParticipantWorkOutcomeReleased
 			if stopping {
-				stopped = result.Status == agentengine.TurnCanceled
+				stopped = result.Status == agentengine.TurnCanceled && !result.StopUnconfirmed
 				if stopped {
 					outcome = apitypes.ParticipantWorkOutcomeStopped
 				} else {

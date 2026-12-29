@@ -111,6 +111,7 @@ type leaseKey struct {
 }
 
 type activeLease struct {
+	done                  chan struct{}
 	participantID         string
 	leaseID               string
 	userID                string
@@ -135,6 +136,7 @@ type activeLease struct {
 type tombstone struct {
 	lastRevision uint64
 	rejectUntil  time.Time
+	outcome      string
 }
 
 type Registry struct {
@@ -228,6 +230,7 @@ func (r *Registry) StartOrRenew(_ context.Context, request ParticipantWorkLease)
 		reason = apitypes.ParticipantWorkReasonRenewed
 	} else {
 		lease = normalized
+		lease.done = make(chan struct{})
 		lease.revision = 1
 		r.addSubjectLocked(lease.roomID, lease.participantID, key.leaseID)
 	}
@@ -423,6 +426,33 @@ func (r *Registry) RequestStop(
 	return response, nil
 }
 
+// StopAndWait is for callers that must hand off a workspace. RequestStop can
+// also reach a remote controller that only acknowledges delivery of the request.
+func (r *Registry) StopAndWait(ctx context.Context, participantID string, request apitypes.ParticipantWorkStopRequest) error {
+	key := leaseKey{participantID: r.canonicalParticipantID(participantID), leaseID: request.LeaseID}
+	r.mu.Lock()
+	lease, ok := r.activeByKey[key]
+	r.mu.Unlock()
+	if !ok || lease.roomID != request.RoomID || lease.requestID != request.RequestID {
+		return ErrLeaseNotFound
+	}
+	if _, err := r.RequestStop(ctx, participantID, request); err != nil {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-lease.done:
+	}
+	r.mu.Lock()
+	outcome := r.tombstones[key].outcome
+	r.mu.Unlock()
+	if outcome != apitypes.ParticipantWorkOutcomeStopped {
+		return ErrTurnControlFailed
+	}
+	return nil
+}
+
 func (r *Registry) Stop(ctx context.Context, participantID, leaseID string) error {
 	return r.Finish(ctx, participantID, leaseID, apitypes.ParticipantWorkOutcomeReleased)
 }
@@ -455,7 +485,8 @@ func (r *Registry) Finish(_ context.Context, participantID, leaseID, outcome str
 		delete(r.activeByKey, key)
 		r.removeSubjectLocked(lease.roomID, lease.participantID, key.leaseID)
 		lease.revision++
-		r.tombstones[key] = tombstone{lastRevision: lease.revision, rejectUntil: now.Add(TombstoneTTL)}
+		r.tombstones[key] = tombstone{lastRevision: lease.revision, rejectUntil: now.Add(TombstoneTTL), outcome: outcome}
+		close(lease.done)
 		reason := apitypes.ParticipantWorkReasonReleased
 		switch outcome {
 		case apitypes.ParticipantWorkOutcomeStopped:
@@ -534,6 +565,7 @@ func (r *Registry) Sweep(now time.Time) {
 		r.removeSubjectLocked(lease.roomID, lease.participantID, key.leaseID)
 		lease.revision++
 		r.tombstones[key] = tombstone{lastRevision: lease.revision, rejectUntil: now.Add(TombstoneTTL)}
+		close(lease.done)
 		events = append(events, r.updateFor(lease, apitypes.ParticipantWorkStateIdle, apitypes.ParticipantWorkReasonExpired))
 	}
 	for key, closed := range r.tombstones {

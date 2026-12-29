@@ -116,6 +116,63 @@ func (s *Service) LinkScionIssue(roomID string, number int, source string, revie
 	return s.updateScionLink(roomID, number, source, review, nil, nil)
 }
 
+// Retire queued instructions for the old worker across reconnects. Only a
+// restart supplies a source for deduplicating its replacement handoff.
+func (s *Service) RetireScionExecution(roomID string, number int, owner, restartSource string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	room := s.rooms[roomID]
+	if room == nil || !room.IsScion() || room.Flow != nil || number <= 0 || owner == "" {
+		return fmt.Errorf("invalid Scion execution")
+	}
+	previous := room.ScionIssueLinks
+	link := previous[number]
+	if restartSource != "" && link.RestartSourceID == restartSource {
+		return nil
+	}
+	sequenceAutonomousMessages(room)
+	if restartSource != "" {
+		link.RestartSourceID = restartSource
+	}
+	link.RetiredOwner = canonicalIMParticipantID(owner)
+	link.RetiredThrough = room.AutonomousState.Sequence
+	room.ScionIssueLinks = maps.Clone(previous)
+	if room.ScionIssueLinks == nil {
+		room.ScionIssueLinks = make(map[int]apitypes.ScionIssueLink)
+	}
+	room.ScionIssueLinks[number] = link
+	if err := s.saveRoomLocked(*room); err != nil {
+		room.ScionIssueLinks = previous
+		return err
+	}
+	return nil
+}
+
+// A generic topic message is attributable only when the topic has one issue.
+// In a shared topic, retire only notices explicitly addressed to the issue.
+func retiredScionMessage(room *Room, actor string, message Message) bool {
+	if !room.IsScion() || message.RoomSequence == 0 {
+		return false
+	}
+	number := ScionIssueNoticeNumber(message)
+	if number == 0 {
+		thread := threadRootID(message)
+		if thread == "" {
+			return false
+		}
+		for n, link := range room.ScionIssueLinks {
+			if link.ThreadRootID == thread {
+				if number != 0 {
+					return false
+				}
+				number = n
+			}
+		}
+	}
+	link := room.ScionIssueLinks[number]
+	return link.RetiredOwner == canonicalIMParticipantID(actor) && message.RoomSequence <= link.RetiredThrough
+}
+
 // RecordScionReceipt replaces the receipt for one delivery. Clearing it
 // preserves the live review reference and the original task topic.
 func (s *Service) RecordScionReceipt(roomID string, number int, review int, receipt string) error {

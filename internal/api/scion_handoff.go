@@ -6,7 +6,64 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"csgclaw/internal/apitypes"
+	"csgclaw/internal/im"
 )
+
+// Publish as the coordinator, in the same topic as the original assignment.
+// The old worker receives context only. The new worker gets the usual handoff.
+func (h *Handler) notifyScionReassignment(ctx context.Context, room apitypes.Room, actor, member string, issue scionIssue, in scionWorkInput) error {
+	topic := h.im.ScionIssueTopic(room.ID, issue.Number)
+	if topic == "" {
+		return errors.New("assignment saved but the original task topic is unavailable")
+	}
+	current, _ := h.im.Room(room.ID)
+	link := current.ScionIssueLinks[issue.Number]
+	source, _ := h.im.MessageBody(room.ID, in.SourceID)
+	stop := fmt.Sprintf("Your previous work on #%d has stopped. Do not continue that assignment.", issue.Number)
+	start := fmt.Sprintf("Claim #%d and verify the existing workspace files before editing.", issue.Number)
+	if strings.HasPrefix(room.Locale, "zh") || strings.ContainsAny(source.Content, "指派交给改派重新转给") {
+		stop = fmt.Sprintf("#%d 的上一次执行已停止，请勿继续旧任务。", issue.Number)
+		start = fmt.Sprintf("请重新认领 #%d，先核对工作区已有文件，再继续执行。", issue.Number)
+	}
+	if note := strings.TrimSpace(in.Content); note != "" {
+		start += "\n" + note
+	}
+	send := func(target, body, key string, passive bool) error {
+		request := im.CreateMessageRequest{
+			RoomID: room.ID, SenderID: actor, MentionID: target, Content: body,
+			ClientMessageID: scionKey(room.ID, key+"/"+in.SourceID+"/"+target, issue.Number),
+			RelatesTo:       &im.MessageRelation{RelType: im.RelationTypeThread, EventID: topic},
+		}
+		if passive {
+			request.Metadata = map[string]any{im.ScionStopNoticeKey: true}
+		}
+		message, created, err := h.im.CreateMessageOnce(request)
+		if created {
+			// For a same-worker restart the queue would merge both events
+			// under the stop message. Route only the new handoff in that case.
+			sameWorkerStop := passive && h.participantBridgeTargetForRoomMember(target).matches(member)
+			h.publishMessageCreatedEvent(room.ID, message.SenderID, message, sameWorkerStop)
+			h.publishThreadUpdated(room.ID, message)
+		}
+		return err
+	}
+	if link.RestartSourceID == in.SourceID && link.RetiredOwner != "" {
+		if err := send(link.RetiredOwner, stop, "stop", true); err != nil {
+			return fmt.Errorf("assignment saved but the previous worker's notice failed: %w", err)
+		}
+	}
+	h.scionIssueEvent(room, actor, issue.Number, "assigned", in.SourceID, issue.Title, member)
+	args := map[string]any{"room_id": room.ID, "handoff_issue": issue.Number, "mention_id": member, "content": start}
+	if err := h.prepareScionHandoff(ctx, args, actor); err != nil {
+		return fmt.Errorf("assignment saved but the issue is not ready for handoff: %w", err)
+	}
+	if err := send(member, platformText(args, "content"), "handoff", false); err != nil {
+		return fmt.Errorf("assignment saved but the new worker's notice failed: %w", err)
+	}
+	return nil
+}
 
 // A handoff is a normal, Agent-authored thread message. An issue notice that
 // triggered this turn must not redirect this explicit send back to Scion.
@@ -144,6 +201,10 @@ func (h *Handler) prepareScionHandoff(ctx context.Context, args map[string]any, 
 		key := "handoff\x00" + actor + "\x00" + target + "\x00" + body
 		if usesRepositoryScionIssues(room) {
 			key += "\x00" + dest.ThreadRootID
+			// Identical instructions after a restart need a fresh message.
+			if source := room.ScionIssueLinks[number].RestartSourceID; source != "" {
+				key += "\x00" + source
+			}
 		}
 		args["client_message_id"] = scionKey(room.ID, key, number)
 	}

@@ -288,13 +288,13 @@ func (a *Adapter) Run(ctx context.Context, binding channel.Binding, event channe
 	var current roomtask.PrivateTurnContext
 	if a.roomContext != nil {
 		request := roomtask.TurnContextRequest{
+			Context:        ctx,
 			ConversationID: string(turn.ConversationKey), RoomID: event.RoomID,
 			ParticipantID: binding.ParticipantID, SourceID: event.MessageID, TaskID: event.TaskID, TaskAttempt: event.TaskAttempt,
 		}
 		if event.VideoRetry != nil && event.ContinuationOf != "" {
 			request.SourceID = event.ContinuationOf
 			request.VideoFeedback = true
-			request.Context = ctx
 		}
 		current, err = a.roomContext(request)
 		if err != nil {

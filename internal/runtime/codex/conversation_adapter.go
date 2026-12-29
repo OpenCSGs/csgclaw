@@ -124,7 +124,7 @@ func (a *ConversationAdapter) Run(ctx context.Context, request contract.TurnRequ
 	stopPrompt := func(result contract.TurnResult) contract.TurnResult {
 		cancel()
 		if !promptReturned {
-			<-promptDone
+			result.StopUnconfirmed = errors.Is(<-promptDone, errStopUnconfirmed)
 			promptReturned = true
 		}
 		result.Dispatched = dispatchedState.Load()
@@ -159,6 +159,7 @@ func (a *ConversationAdapter) Run(ctx context.Context, request contract.TurnRequ
 					err = restoreErr
 				}
 				result := resultFromContext(runCtx, err)
+				result.StopUnconfirmed = errors.Is(err, errStopUnconfirmed)
 				result.WorkerRecoveryRequired = uncertain
 				result.Dispatched = dispatched
 				return result

@@ -173,7 +173,7 @@ func (c *conversation) Run(ctx context.Context, request contract.TurnRequest, si
 			if cancellationCleanupErr != nil {
 				message = fmt.Sprintf("%s; stop unresponsive DSH process: %v", message, cancellationCleanupErr)
 			}
-			return contract.TurnResult{Status: contract.TurnCanceled, Output: output, Dispatched: dispatched, Error: &contract.TurnError{Code: contract.ErrorCanceled, Message: message}}
+			return contract.TurnResult{Status: contract.TurnCanceled, Output: output, Dispatched: dispatched, StopUnconfirmed: cancellationCleanupErr != nil, Error: &contract.TurnError{Code: contract.ErrorCanceled, Message: message}}
 		}
 		result := failed(err)
 		if request.Worker != nil && dispatched && contextErr == nil {

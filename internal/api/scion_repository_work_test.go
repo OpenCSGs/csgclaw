@@ -3,11 +3,13 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/im"
+	"csgclaw/internal/roomtask"
 	"csgclaw/internal/taskcore"
 )
 
@@ -27,6 +29,193 @@ func repositoryTestRoom(t *testing.T) (*Handler, apitypes.Room, *testScion) {
 	}
 	h.scionRooms.connect = func(context.Context, apitypes.Room) (scionClient, error) { return remote, nil }
 	return h, room, remote
+}
+
+func TestScionRestartActiveAssignment(t *testing.T) {
+	for _, owner := range []string{"dev", "qa"} {
+		t.Run(owner, func(t *testing.T) {
+			h, room, remote := repositoryTestRoom(t)
+			remote.issues[26] = scionIssue{Number: 26, State: "open", Lane: "ready", Assignees: []string{h.scionRoomAgentID("dev")}}
+			post := func(target, text, topic string) string {
+				req := im.CreateMessageRequest{RoomID: room.ID, SenderID: "admin", MentionID: target, Content: text}
+				if topic != "" {
+					req.RelatesTo = &im.MessageRelation{RelType: im.RelationTypeThread, EventID: topic}
+				}
+				msg, err := h.im.CreateMessage(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return msg.ID
+			}
+			work := func(actor string, in scionWorkInput) error {
+				_, err := h.scionConversation(t.Context(), room.ID, actor, in, false)
+				return err
+			}
+			root := post("manager", "Build", "")
+			if err := h.im.LinkScionIssue(room.ID, 26, root, 0); err != nil {
+				t.Fatal(err)
+			}
+			handoffID := func() any {
+				t.Helper()
+				args := map[string]any{"room_id": room.ID, "handoff_issue": 26, "mention_id": "dev", "content": "Build"}
+				if err := h.prepareScionHandoff(t.Context(), args, "manager"); err != nil {
+					t.Fatal(err)
+				}
+				return args["client_message_id"]
+			}
+			initialID := handoffID()
+			first := post("dev", "Start", root)
+			claim := scionWorkInput{Operation: "claim", Number: 26, SourceID: first}
+			if err := work("dev", claim); err != nil {
+				t.Fatal(err)
+			}
+			supplement := post("dev", "Continue", root)
+			queued := post("dev", "Old test", root)
+			other := post("dev", "Independent task", "")
+			restart := scionWorkInput{Operation: "assign", Number: 26, OwnerID: owner, Restart: owner == "dev", SourceID: post("manager", "Restart #26", root), Content: "Check the new requirement"}
+			h.imBus = im.NewBus()
+			events, closeBus := h.imBus.Subscribe()
+			defer closeBus()
+			oldEvents, closeOld := h.participantBridge.Subscribe("pt-dev")
+			defer closeOld()
+			newEvents := oldEvents
+			if owner != "dev" {
+				var closeNew func()
+				newEvents, closeNew = h.participantBridge.Subscribe("pt-qa")
+				defer closeNew()
+			}
+			tracker := &roomStopControl{leases: []apitypes.ParticipantWorkUpdate{
+				{RoomID: room.ID, ParticipantID: "pt-dev", RequestID: supplement, ThreadRootID: root, LeaseID: "supplement"},
+				{RoomID: room.ID, ParticipantID: "pt-dev", RequestID: other, LeaseID: "unrelated"},
+			}, confirm: func() {
+				if remote.issues[26].Claim == nil || remote.issues[26].Assignees[0] != h.scionRoomAgentID("dev") {
+					t.Fatal("released or assigned before confirmation")
+				}
+			}}
+			h.participantWork = tracker
+			if err := work("manager", restart); err != nil {
+				t.Fatal(err)
+			}
+			if len(tracker.stops) != 1 || tracker.stops[0].LeaseID != "supplement" || remote.issues[26].Claim != nil {
+				t.Fatal("incorrect handoff", tracker.stops)
+			}
+			if err := work("manager", restart); err != nil {
+				t.Fatal("reassignment retry", err)
+			}
+			for len(events) > 0 {
+				h.PublishParticipantEvent(<-events)
+			}
+			unread, err := h.im.PrepareUnread(room.ID, "pt-dev", root, 10, true)
+			if err != nil || len(unread.Messages) == 0 || unread.Messages[0].Metadata[im.ScionStopNoticeKey] != true {
+				t.Fatal("stop notice missing from inbox", err)
+			}
+			stop := unread.Messages[0]
+			if owner != "dev" {
+				if len(oldEvents) != 1 {
+					t.Fatal("expected a single stop event")
+				}
+				event := <-oldEvents
+				if event.MessageID != stop.ID || !event.NotificationOnly || event.ThreadRootID != root {
+					t.Fatal("unexpected stop event", event)
+				}
+				if _, pending := h.im.PendingAutonomousNotification(room.ID, "pt-dev", root, 0); pending {
+					t.Fatal("stop notice left pending work")
+				}
+			}
+			stopped, err := h.roomExecutionContext(roomtask.TurnContextRequest{RoomID: room.ID, ParticipantID: "pt-dev", SourceID: stop.ID})
+			if err != nil || !stopped.Skip {
+				t.Fatal("stop notice started a turn", err)
+			}
+			if len(newEvents) != 1 {
+				t.Fatal("expected a single handoff event")
+			}
+			next := <-newEvents
+			if !next.NotificationOnly || next.ThreadRootID != root {
+				t.Fatal("unexpected handoff event", next)
+			}
+			page, err := h.im.PrepareUnread(room.ID, "pt-"+owner, root, 10, true)
+			if err != nil || !slices.ContainsFunc(page.Messages, func(m apitypes.UnreadMessage) bool {
+				return m.ID == next.MessageID && strings.Contains(m.Content, restart.Content)
+			}) {
+				t.Fatal("handoff missing from inbox", err)
+			}
+			ready, err := h.roomExecutionContext(roomtask.TurnContextRequest{RoomID: room.ID, ParticipantID: "pt-" + owner, SourceID: next.MessageID})
+			if err != nil || ready.Skip || remote.claims != 1 {
+				t.Fatal("handoff should notify the recipient without taking its claim", err)
+			}
+			if owner == "dev" {
+				newID := handoffID()
+				if newID == initialID || newID != handoffID() {
+					t.Fatal("restart did not produce a fresh, retryable handoff")
+				}
+			}
+			turn, err := h.roomExecutionContext(roomtask.TurnContextRequest{RoomID: room.ID, ParticipantID: "pt-dev", SourceID: queued})
+			if err != nil || !turn.Skip {
+				t.Fatal("old message admitted", err)
+			}
+			turn, err = h.roomExecutionContext(roomtask.TurnContextRequest{RoomID: room.ID, ParticipantID: "pt-dev", SourceID: other})
+			if err != nil || turn.Skip {
+				t.Fatal("unrelated work blocked", err)
+			}
+			claim.SourceID = next.MessageID
+			if err := work(owner, claim); err != nil || remote.claims != 2 {
+				t.Fatal("fresh claim", err)
+			}
+			claim.SourceID = queued
+			if err := work("dev", claim); err == nil {
+				t.Fatal("stale claimant resumed")
+			}
+			if err := work("manager", restart); err == nil || len(tracker.stops) != 1 {
+				t.Fatal("restart replay interrupted the new claim", err)
+			}
+		})
+	}
+}
+
+func TestScionRestartExpiredClaimStillStopsLocalTurn(t *testing.T) {
+	h, room, remote := repositoryTestRoom(t)
+	remote.issues[33] = scionIssue{Number: 33, State: "open", Lane: "ready"}
+	if _, err := h.scionConversation(t.Context(), room.ID, "dev", scionWorkInput{Operation: "claim", Number: 33, SourceID: "old"}, false); err != nil {
+		t.Fatal(err)
+	}
+	issue := remote.issues[33]
+	issue.Claim, issue.Lane = nil, "ready"
+	remote.issues[33] = issue
+	control := &roomStopControl{leases: []apitypes.ParticipantWorkUpdate{
+		{RoomID: room.ID, ParticipantID: "pt-dev", RequestID: "old", LeaseID: "working"},
+	}, confirm: func() {
+		if len(remote.issues[33].Assignees) != 0 {
+			t.Fatal("assigned before the local turn stopped")
+		}
+	}}
+	h.participantWork = control
+	source, err := h.im.CreateMessage(im.CreateMessageRequest{RoomID: room.ID, SenderID: "admin", Content: "Transfer #33 to QA", MentionID: "manager"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := scionWorkInput{Operation: "assign", Number: 33, OwnerID: "qa", SourceID: source.ID}
+	if _, err := h.scionConversation(t.Context(), room.ID, "manager", in, false); err != nil || len(control.stops) != 1 || len(remote.issues[33].Assignees) != 1 {
+		t.Fatal("expired claim handoff", err)
+	}
+}
+
+func TestScionRestartRequiresConfirmedStop(t *testing.T) {
+	h, room, remote := repositoryTestRoom(t)
+	remote.issues[33] = scionIssue{Number: 33, State: "open", Lane: "ready"}
+	if _, err := h.scionConversation(t.Context(), room.ID, "dev", scionWorkInput{Operation: "claim", Number: 33, SourceID: "old"}, false); err != nil {
+		t.Fatal(err)
+	}
+	h.participantWork = &roomStopControl{leases: []apitypes.ParticipantWorkUpdate{
+		{RoomID: room.ID, ParticipantID: "pt-dev", RequestID: "old", LeaseID: "working"},
+	}, confirm: func() {}, pending: true}
+	source, err := h.im.CreateMessage(im.CreateMessageRequest{RoomID: room.ID, SenderID: "admin", Content: "Transfer #33 to QA", MentionID: "manager"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := scionWorkInput{Operation: "assign", Number: 33, OwnerID: "qa", SourceID: source.ID}
+	if _, err := h.scionConversation(t.Context(), room.ID, "manager", in, false); err == nil || remote.issues[33].Claim == nil || len(remote.issues[33].Assignees) != 0 || len(h.participantWork.(*roomStopControl).stops) != 1 {
+		t.Fatal("unconfirmed stop handed off the issue", err)
+	}
 }
 
 func TestScionRepositoryIncompleteDelivery(t *testing.T) {

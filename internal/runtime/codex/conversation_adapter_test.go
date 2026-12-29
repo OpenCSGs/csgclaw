@@ -3,6 +3,7 @@ package codex
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -303,6 +304,41 @@ func (b *backloggedWorkerBackend) PromptTurn(_ context.Context, _ string, req Pr
 		b.sub.deliver(promptFailedEvent("rt", "thread", err))
 	}
 	return err
+}
+
+type interruptFailureBackend struct {
+	ConversationBackend
+	started chan struct{}
+}
+
+func (b interruptFailureBackend) EnsureEngineSession(context.Context, string, string) (string, error) {
+	return "thread", nil
+}
+
+func (b interruptFailureBackend) SubscribeSession(string, string) (<-chan SessionEvent, func()) {
+	return make(chan SessionEvent), func() {}
+}
+
+func (b interruptFailureBackend) PromptTurn(ctx context.Context, _ string, req PromptRequest) error {
+	req.OnAccepted()
+	close(b.started)
+	<-ctx.Done()
+	return errors.Join(ctx.Err(), errStopUnconfirmed)
+}
+
+func TestConversationAdapterPreservesUnconfirmedStop(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	backend := interruptFailureBackend{started: make(chan struct{})}
+	adapter := NewConversationAdapter("rt", backend)
+	go func() {
+		<-backend.started
+		cancel()
+	}()
+	result := adapter.Run(ctx, contract.TurnRequest{ID: "turn", ConversationKey: "room"}, nil)
+	if result.Status != contract.TurnCanceled || !result.StopUnconfirmed {
+		t.Fatalf("lost native stop failure: %+v", result)
+	}
 }
 
 func TestWorkerFailureDrainsReliableQueue(t *testing.T) {

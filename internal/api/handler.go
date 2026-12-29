@@ -3576,6 +3576,7 @@ func (h *Handler) handleCreateMessage(w http.ResponseWriter, r *http.Request) {
 	serviceReq.DiagnosticStart = receivedAt
 	serviceReq = h.resolveCSGClawParticipantMessageRequest(serviceReq)
 	delete(serviceReq.Metadata, im.ScionIssueNoticeKey)
+	delete(serviceReq.Metadata, im.ScionStopNoticeKey)
 	delete(serviceReq.Metadata, im.ScionReviewNoticeKey)
 	delete(serviceReq.Metadata, im.ScionCommentIDKey)
 	if managementSlash(serviceReq.Content) {

@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/im"
+	"csgclaw/internal/roomtask"
 	"csgclaw/internal/worklease"
 )
 
@@ -80,7 +83,104 @@ type scionCancellationResult struct {
 	Cancelled       []int          `json:"cancelled"`
 	AlreadyClosed   []int          `json:"already_closed,omitempty"`
 	Failed          map[int]string `json:"failed,omitempty"`
+	OpenChildren    map[int][]int  `json:"open_children,omitempty"`
 	StopUnconfirmed []int          `json:"stop_unconfirmed,omitempty"`
+}
+
+// Process a standalone human command before starting the coordinator's model.
+// Mixed inbox batches keep the normal turn so unrelated work is not consumed.
+func (h *Handler) handleScionCancellationMessage(request roomtask.TurnContextRequest, room apitypes.Room, notice apitypes.UnreadNotification) (bool, error) {
+	source, ok := h.im.ScionCoordinatorRequest(room.ID, room.CoordinatorID, request.SourceID)
+	if !ok || source.RoomSequence != notice.Through {
+		return false, nil
+	}
+	scope, err := scionCancellationScope(source)
+	if err != nil || len(scope.numbers) == 0 {
+		return false, nil
+	}
+	page, err := h.im.PrepareUnread(room.ID, request.ParticipantID, notice.ThreadRootID, 1, false)
+	if err != nil || len(page.Messages) != 1 || page.Messages[0].ID != source.ID || page.Through != notice.Through {
+		return false, err
+	}
+	ctx := request.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	// The same tool path rechecks the current human message, coordinator,
+	// repository and scope under the room lock before any remote mutation.
+	out, err := h.scionConversation(ctx, room.ID, room.CoordinatorID, scionWorkInput{
+		Operation: "close", CloseReason: "not_planned", SourceID: source.ID, All: true,
+	}, false)
+	zh := strings.HasPrefix(room.Locale, "zh") || strings.ContainsAny(source.Content, "取消关闭停止放弃做")
+	body := "Could not confirm cancellation. Check the issue states before retrying."
+	if zh {
+		body = "无法确认取消结果，请先核对议题状态再重试。"
+	}
+	if err == nil {
+		body = out.(scionCancellationResult).summary(zh, scope.numbers)
+	}
+	_, err = h.im.DeliverMessage(im.DeliverMessageRequest{
+		RoomID: room.ID, SenderID: room.CoordinatorID, MentionID: source.SenderID,
+		MessageID: scionKey(room.ID, "cancellation/"+source.ID, 0), Content: body,
+	})
+	if err != nil {
+		return true, err
+	}
+	return true, h.im.AcknowledgeUnread(apitypes.UnreadAck{
+		RoomID: room.ID, ParticipantID: request.ParticipantID, ThreadRootID: notice.ThreadRootID, Token: page.Token,
+	})
+}
+
+func scionIssueNumbers(numbers []int) string {
+	ids := make([]string, len(numbers))
+	for i, number := range numbers {
+		ids[i] = "#" + strconv.Itoa(number)
+	}
+	return strings.Join(ids, ", ")
+}
+
+func (r scionCancellationResult) summary(zh bool, requested []int) string {
+	var lines []string
+	add := func(numbers []int, english, chinese string) {
+		if len(numbers) != 0 {
+			if zh {
+				english = chinese
+			}
+			lines = append(lines, english+scionIssueNumbers(numbers))
+		}
+	}
+	add(r.Cancelled, "Cancelled ", "已取消 ")
+	add(r.AlreadyClosed, "Already closed ", "此前已关闭 ")
+	add(r.StopUnconfirmed, "Stop unconfirmed for ", "尚未确认停止 ")
+	var failed []int
+	for n := range r.Failed {
+		failed = append(failed, n)
+	}
+	slices.Sort(failed)
+	for _, n := range failed {
+		children := r.OpenChildren[n]
+		if len(children) == 0 {
+			add([]int{n}, "Cancellation failed for ", "取消失败 ")
+			continue
+		}
+		ids := scionIssueNumbers(children)
+		if zh {
+			lines = append(lines, fmt.Sprintf("#%d 未取消，子议题 %s 仍未关闭。", n, ids))
+		} else {
+			lines = append(lines, fmt.Sprintf("#%d remains open because %s are still open.", n, ids))
+		}
+		if len(requested) == 1 {
+			group := scionIssueNumbers(append([]int{n}, children...))
+			if zh {
+				lines = append(lines, "如需取消整组，请回复「取消 "+group+"」。")
+			} else {
+				lines = append(lines, "To cancel the group, reply “Cancel "+group+"”.")
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func scionCancellationGraph(ctx context.Context, c scionClient, repository string) ([]scionIssue, error) {
@@ -100,25 +200,30 @@ func scionCancellationGraph(ctx context.Context, c scionClient, repository strin
 }
 
 // Cancellation does not count as completed work in the epic's Done counter.
-func checkScionEpicCancellation(ctx context.Context, c scionClient, repo string, epic scionIssue) error {
+func checkScionEpicCancellation(ctx context.Context, c scionClient, repo string, epic scionIssue) ([]int, error) {
 	nodes, err := scionCancellationGraph(ctx, c, repo)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	count := 0
+	var open []int
 	for _, child := range nodes {
 		if child.Parent != epic.Number || child.ParentRepo != "" && scionIdentityRepoKey(child.ParentRepo) != scionIdentityRepoKey(repo) {
 			continue
 		}
 		if child.State != "closed" {
-			return fmt.Errorf("child #%d is still open", child.Number)
+			open = append(open, child.Number)
 		}
 		count++
 	}
 	if epic.ChildSummary != nil && count < epic.ChildSummary.Total {
-		return errors.New("could not verify all children of this epic")
+		return nil, errors.New("could not verify all children of this epic")
 	}
-	return nil
+	slices.Sort(open)
+	if len(open) > 0 {
+		return open, fmt.Errorf("open children: %s", scionIssueNumbers(open))
+	}
+	return nil, nil
 }
 
 func (h *Handler) scionRoomCancellationTargets(room apitypes.Room, topic string) []int {
@@ -248,7 +353,14 @@ func (h *Handler) cancelScionIssues(ctx context.Context, room apitypes.Room, act
 			continue
 		}
 		if issue.Kind == "epic" {
-			if err := checkScionEpicCancellation(ctx, c, room.ScionRepository, issue); err != nil {
+			children, err := checkScionEpicCancellation(ctx, c, room.ScionRepository, issue)
+			if err != nil {
+				if len(children) > 0 {
+					if result.OpenChildren == nil {
+						result.OpenChildren = map[int][]int{}
+					}
+					result.OpenChildren[n] = children
+				}
 				result.Failed[n] = err.Error()
 				continue
 			}
@@ -288,46 +400,82 @@ func cancelScionIssue(ctx context.Context, c scionClient, n int) (scionIssue, er
 	return updated, nil
 }
 
-// Retire the claim locally only after Scion confirms closure. A participant
-// can be working in several conversations, so stop only the exact source turn.
+// A closed issue cannot renew its claim. Keep an unconfirmed stop visible on
+// retries even if the local turn has disappeared from the activity list.
 func (h *Handler) stopCancelledScionWork(ctx context.Context, room apitypes.Room, issue scionIssue) bool {
 	if task := room.ScionRemoteTasks[issue.Number]; task.Active() {
 		_, err := h.cancelScionRemoteTask(ctx, room, issue.Number)
 		return err == nil
 	}
-	v, _ := h.scionRooms.leases.LoadAndDelete(scionKey(room.ID, "issue", issue.Number))
+	key := scionKey(room.ID, "issue", issue.Number)
+	v, _ := h.scionRooms.leases.Load(key)
 	held, ok := v.(*conversationLease)
-	if !ok || held.sourceID == "" {
+	if !ok {
 		return issue.Claim == nil
 	}
-	// A single turn may own more than one claim. Do not interrupt it while
-	// another issue from the same request is still active.
+	held.lease.finished = true
+	if usesRepositoryScionIssues(room) {
+		if err := h.im.RetireScionExecution(room.ID, issue.Number, held.owner, ""); err != nil {
+			slog.Warn("could not retire cancelled Scion messages", "room", room.ID, "issue", issue.Number, "error", err)
+		}
+	}
+	if held.stopUnconfirmed || !h.stopScionTurn(ctx, room, held) {
+		held.stopUnconfirmed = true
+		return false
+	}
+	h.scionRooms.leases.Delete(key)
+	return true
+}
+
+// The claim may have started in an earlier turn. Match a supplemental turn
+// only in the same worker's task topic, with no other claim sharing that turn.
+func (h *Handler) stopScionTurn(ctx context.Context, room apitypes.Room, held *conversationLease) bool {
+	reader, readable := h.participantWork.(roomWorkReader)
+	controller, controllable := h.participantWork.(worklease.ParticipantWorkController)
+	if !readable || !controllable || held.sourceID == "" {
+		return false
+	}
+	owner := h.participantBridgeTargetForRoomMember(held.owner)
+	topic := h.im.ScionIssueTopic(room.ID, held.lease.Number)
+	var match *apitypes.ParticipantWorkUpdate
+	for _, work := range reader.ActiveWork(room.ID) {
+		if work.RoomID != room.ID || !owner.matches(work.ParticipantID) {
+			continue
+		}
+		if work.RequestID != held.sourceID && (topic == "" || work.ThreadRootID != topic) {
+			continue
+		}
+		if match != nil {
+			return false
+		}
+		match = &work
+	}
+	if match == nil {
+		return false
+	}
 	shared := false
 	h.scionRooms.leases.Range(func(key, value any) bool {
 		other, ok := value.(*conversationLease)
-		if ok && key == scionKey(room.ID, "issue", other.lease.Number) && other.owner == held.owner && other.sourceID == held.sourceID {
-			shared = true
+		if !ok || other == held || other.lease.finished || key != scionKey(room.ID, "issue", other.lease.Number) || !owner.matches(other.owner) {
+			return true
 		}
+		shared = other.sourceID == match.RequestID || other.sourceID == held.sourceID ||
+			topic != "" && h.im.ScionIssueTopic(room.ID, other.lease.Number) == topic
 		return !shared
 	})
 	if shared {
 		return false
 	}
-	reader, readable := h.participantWork.(roomWorkReader)
-	controller, controllable := h.participantWork.(worklease.ParticipantWorkController)
-	if !readable || !controllable {
-		return false
+	stopCtx, cancel := context.WithTimeout(ctx, participantTurnStopTimeout)
+	defer cancel()
+	request := apitypes.ParticipantWorkStopRequest{RoomID: room.ID, LeaseID: match.LeaseID, RequestID: match.RequestID}
+	if waiter, ok := controller.(interface {
+		StopAndWait(context.Context, string, apitypes.ParticipantWorkStopRequest) error
+	}); ok {
+		return waiter.StopAndWait(stopCtx, match.ParticipantID, request) == nil
 	}
-	for _, work := range reader.ActiveWork(room.ID) {
-		if work.RoomID != room.ID || work.RequestID != held.sourceID || !h.participantBridgeTargetForRoomMember(held.owner).matches(work.ParticipantID) {
-			continue
-		}
-		stopCtx, cancel := context.WithTimeout(ctx, participantTurnStopTimeout)
-		defer cancel()
-		res, err := controller.RequestStop(stopCtx, work.ParticipantID, apitypes.ParticipantWorkStopRequest{RoomID: room.ID, LeaseID: work.LeaseID, RequestID: work.RequestID})
-		return err == nil && res.Accepted
-	}
-	return true
+	res, err := controller.RequestStop(stopCtx, match.ParticipantID, request)
+	return err == nil && res.Accepted && res.State == apitypes.ParticipantWorkStopStateStopped
 }
 
 // Configured flows retain their local work item even after a remote cancellation.

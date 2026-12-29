@@ -343,12 +343,17 @@ type ScionPendingReview struct {
 
 // ScionIssueLink retains references only. Never persist private claim handles.
 type ScionIssueLink struct {
-	ThreadRootID   string             `json:"thread_root_id,omitempty"`
-	Review         int                `json:"review,omitempty"`
-	TargetBranch   string             `json:"target_branch,omitempty"`
-	TargetRevision string             `json:"target_revision,omitempty"`
-	TargetSource   string             `json:"target_source,omitempty"`
-	PendingReview  ScionPendingReview `json:"pending_review,omitzero"`
+	ThreadRootID string `json:"thread_root_id,omitempty"`
+	// Restart and cancellation retire the old worker's messages up to this room sequence.
+	// Only public message references are stored here, never the Scion lease.
+	RestartSourceID string             `json:"restart_source_id,omitempty"`
+	RetiredOwner    string             `json:"retired_owner,omitempty"`
+	RetiredThrough  uint64             `json:"retired_through,omitempty"`
+	Review          int                `json:"review,omitempty"`
+	TargetBranch    string             `json:"target_branch,omitempty"`
+	TargetRevision  string             `json:"target_revision,omitempty"`
+	TargetSource    string             `json:"target_source,omitempty"`
+	PendingReview   ScionPendingReview `json:"pending_review,omitzero"`
 	// Receipt identifies the exact checkpoint acknowledged by Scion. A released
 	// claim and a completed claim can both return to the ready queue.
 	Receipt string `json:"receipt,omitempty"`

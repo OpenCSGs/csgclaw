@@ -467,7 +467,13 @@ func (c *conversations) Cancel(ctx context.Context, key ConversationKey, turnID 
 	turn.cancel()
 	done := turn.done
 	c.engine.mu.Unlock()
-	return waitForCompletion(ctx, done)
+	if err := waitForCompletion(ctx, done); err != nil {
+		return err
+	}
+	if turn.result.StopUnconfirmed {
+		return &TurnError{Code: contract.ErrorRuntimeInterrupted, Message: "runtime did not confirm the turn stopped"}
+	}
+	return nil
 }
 
 func (c *conversations) Reset(ctx context.Context, key ConversationKey) error {

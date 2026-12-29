@@ -39,15 +39,17 @@ func (h *Handler) repositoryScionWork(ctx context.Context, c scionClient, room a
 	if room.ScionRemoteTasks[issue.Number].Active() && in.Operation == "assign" {
 		return nil, errors.New("cancel the remote task before reassignment")
 	}
+	if link := room.ScionIssueLinks[issue.Number]; !coordinator && link.RetiredThrough != 0 {
+		message, ok := h.im.MessageBody(room.ID, in.SourceID)
+		if !ok || message.RoomSequence <= link.RetiredThrough {
+			return nil, errors.New("this execution was superseded. Use the new handoff to claim the issue")
+		}
+	}
 	if in.Operation == "assign" {
 		if !coordinator {
 			return nil, errors.New("only the room coordinator can assign a repository issue")
 		}
-		assigned, err := h.assignRepositoryScionIssue(ctx, c, room, issue, in.OwnerID)
-		if err != nil {
-			return nil, err
-		}
-		return assigned, h.im.LinkScionIssue(room.ID, issue.Number, in.SourceID, 0)
+		return h.assignRepositoryScionIssue(ctx, c, room, actor, issue, in)
 	}
 	if issue.Kind == "epic" {
 		if in.Operation != "close" || !coordinator {
@@ -121,6 +123,9 @@ func (h *Handler) repositoryScionWork(ctx context.Context, c scionClient, room a
 	key := scionKey(room.ID, "issue", issue.Number)
 	value, _ := h.scionRooms.leases.Load(key)
 	held, _ := value.(*conversationLease)
+	if held != nil && held.stopUnconfirmed {
+		return nil, errors.New("the previous execution has not confirmed its stop. Verify it before continuing")
+	}
 	if in.Operation == "claim" || in.Operation == "resume" {
 		if coordinator {
 			return nil, errors.New("the room coordinator delegates execution; mention the Agent who should claim this issue")
@@ -292,28 +297,109 @@ func (h *Handler) repositoryScionAssignee(ctx context.Context, c scionClient, ro
 	return member, identity.Subject, nil
 }
 
-func (h *Handler) assignRepositoryScionIssue(ctx context.Context, c scionClient, room apitypes.Room, issue scionIssue, owner string) (scionIssue, error) {
+func (h *Handler) assignRepositoryScionIssue(ctx context.Context, c scionClient, room apitypes.Room, actor string, issue scionIssue, in scionWorkInput) (scionIssue, error) {
 	if issue.State != "open" || issue.Kind == "epic" {
 		return issue, errors.New("only open execution issues can be assigned")
 	}
-	_, subject, err := h.repositoryScionAssignee(ctx, c, room, owner, issue.Assignees)
+	member, subject, err := h.repositoryScionAssignee(ctx, c, room, in.OwnerID, issue.Assignees)
 	if err != nil {
 		return issue, err
+	}
+	// The assignee may already be the new worker while the old claim still
+	// belongs to someone else. A local turn may also outlive its remote claim.
+	key := scionKey(room.ID, "issue", issue.Number)
+	value, _ := h.scionRooms.leases.Load(key)
+	held, _ := value.(*conversationLease)
+	transfer := issue.Claim != nil && issue.Claim.Agent != h.scionRoomAgentID(member)
+	if held != nil && !held.lease.finished && !h.participantBridgeTargetForRoomMember(held.owner).matches(member) {
+		transfer = true
+	}
+	link := room.ScionIssueLinks[issue.Number]
+	replay := in.SourceID != "" && link.RestartSourceID == in.SourceID
+	handoff := in.Restart || transfer || replay
+	if handoff {
+		if in.SourceID == "" {
+			return issue, errors.New("reassignment requires a current coordinator turn")
+		}
+		if h.im.ScionIssueTopic(room.ID, issue.Number) == "" {
+			if _, err := h.im.ScionWorkTopic(room.ID, in.SourceID); err != nil {
+				return issue, err
+			}
+		}
+		issue, err = h.restartScionWork(ctx, c, room, issue, in.SourceID)
+		if err != nil {
+			return issue, err
+		}
 	}
 	assignees := []string{subject}
-	if slices.Equal(issue.Assignees, assignees) {
+	if !slices.Equal(issue.Assignees, assignees) {
+		if err := c.Call(ctx, "issue_update", map[string]any{"number": issue.Number, "assignees": assignees}, nil); err != nil {
+			return issue, err
+		}
+		updated, err := scionGet(ctx, c, issue.Number)
+		if err != nil {
+			return issue, err
+		}
+		if updated.State != "open" || !slices.Equal(updated.Assignees, assignees) {
+			return issue, fmt.Errorf("Scion did not confirm the requested assignee for issue #%d; inspect the issue before handing it off", issue.Number)
+		}
+		issue = updated
+	}
+	if handoff && issue.Claim != nil {
+		return issue, fmt.Errorf("issue #%d was claimed during reassignment. Check its current owner before handing off", issue.Number)
+	}
+	if err := h.im.LinkScionIssue(room.ID, issue.Number, in.SourceID, 0); err != nil {
+		return issue, err
+	}
+	if handoff {
+		return issue, h.notifyScionReassignment(ctx, room, actor, member, issue, in)
+	}
+	return issue, nil
+}
+
+// A transfer and an explicit same-worker restart share the same stop barrier.
+func (h *Handler) restartScionWork(ctx context.Context, c scionClient, room apitypes.Room, issue scionIssue, source string) (scionIssue, error) {
+	link := room.ScionIssueLinks[issue.Number]
+	if link.RestartSourceID == source && issue.Claim != nil {
+		return issue, errors.New("this restart was already requested. Check the current claim before continuing")
+	}
+	key := scionKey(room.ID, "issue", issue.Number)
+	value, _ := h.scionRooms.leases.Load(key)
+	held, ok := value.(*conversationLease)
+	if !ok && issue.Claim == nil {
 		return issue, nil
 	}
-	if err := c.Call(ctx, "issue_update", map[string]any{"number": issue.Number, "assignees": assignees}, nil); err != nil {
+	if !ok || held.lease.finished || held.sourceID == "" || issue.Claim != nil && issue.Claim.Agent != h.scionRoomAgentID(held.owner) {
+		return issue, errors.New("the active claim cannot be matched to this room. Verify its owner before restarting")
+	}
+	// A claim may have expired while the local turn is still writing.
+	if held.stopUnconfirmed || !h.stopScionTurn(ctx, room, held) {
+		held.stopUnconfirmed = true
+		return issue, errors.New("the previous turn has not confirmed its stop. Verify its execution before handing off")
+	}
+	if err := h.im.RetireScionExecution(room.ID, issue.Number, held.owner, source); err != nil {
 		return issue, err
+	}
+	// Release with the original claimant's credentials and exact lease. A
+	// lost reply is reconciled by reading the issue, never by releasing again.
+	var releaseErr error
+	if issue.Claim != nil {
+		worker, err := h.connectScionAsAgent(ctx, room, held.owner)
+		if err != nil {
+			return issue, err
+		}
+		defer worker.Close()
+		releaseErr = worker.Call(ctx, "issue_claim_release", held.lease.args(), nil)
 	}
 	updated, err := scionGet(ctx, c, issue.Number)
-	if err != nil {
-		return issue, err
+	if err != nil || updated.Claim != nil || updated.State != "open" || updated.Lane != "ready" {
+		if releaseErr != nil {
+			return issue, releaseErr
+		}
+		return issue, errors.New("could not confirm the issue is ready after release. Check its current state")
 	}
-	if updated.State != "open" || !slices.Equal(updated.Assignees, assignees) {
-		return issue, fmt.Errorf("Scion did not confirm the requested assignee for issue #%d; inspect the issue before handing it off", issue.Number)
-	}
+	h.scionRooms.leases.Delete(key)
+	h.scionIssueEvent(room, held.owner, issue.Number, "released", held.lease.Run, issue.Title, "")
 	return updated, nil
 }
 

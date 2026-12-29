@@ -126,15 +126,32 @@ func (s *Service) latestAutonomousHuman(room *Room) string {
 	}
 	return latest
 }
-func (s *Service) autonomousUnread(room *Room, actor, thread string, after uint64) []Message {
+
+// A stop notice is readable in the old worker's topic, but cannot start a
+// fresh turn, including on reconnect or when polling for pending work.
+const ScionStopNoticeKey = "scion_stop_notice"
+
+func isScionStopNotice(message Message) bool {
+	stop, _ := message.Metadata[ScionStopNoticeKey].(bool)
+	return stop
+}
+
+func (s *Service) autonomousUnread(room *Room, actor, thread string, after uint64, forNotification bool) []Message {
 	messages := []Message{}
 	for _, message := range room.Messages {
 		if message.Pending {
 			continue
 		}
+		if room.IsScion() && isScionStopNotice(message) {
+			if !forNotification && message.RoomSequence > after && threadRootID(message) == thread &&
+				canonicalIMUserID(message.ScionRecipientID) == canonicalIMUserID(actor) {
+				messages = append(messages, message)
+			}
+			continue
+		}
 		if message.RoomSequence > after && autonomousInboxEntry(message) && threadRootID(message) == thread &&
 			canonicalIMUserID(message.SenderID) != canonicalIMUserID(actor) &&
-			(!room.IsScion() || shouldNotifyParticipant(*room, s.users[message.SenderID], message, actor)) {
+			(!room.IsScion() || !retiredScionMessage(room, actor, message) && shouldNotifyParticipant(*room, s.users[message.SenderID], message, actor)) {
 			messages = append(messages, message)
 		}
 	}
@@ -169,7 +186,7 @@ func (s *Service) AdmitAutonomousNotification(roomID, sourceID, participantID st
 	if source == nil || !autonomousInboxEntry(*source) || canonicalIMUserID(source.SenderID) == canonicalIMUserID(participantID) {
 		return apitypes.UnreadNotification{}, false, nil
 	}
-	if room.IsScion() && !shouldNotifyParticipant(*room, s.users[source.SenderID], *source, participantID) {
+	if room.IsScion() && (isScionStopNotice(*source) || retiredScionMessage(room, participantID, *source) || !shouldNotifyParticipant(*room, s.users[source.SenderID], *source, participantID)) {
 		return apitypes.UnreadNotification{}, false, nil
 	}
 	state := room.AutonomousState
@@ -202,7 +219,7 @@ func (s *Service) AdmitAutonomousNotification(roomID, sourceID, participantID st
 			}
 		}
 	}
-	unread := s.autonomousUnread(room, participantID, thread, cursor.ReadThrough)
+	unread := s.autonomousUnread(room, participantID, thread, cursor.ReadThrough, true)
 	if len(unread) == 0 || unread[len(unread)-1].RoomSequence <= cursor.NotifiedThrough {
 		if resumed {
 			if err := s.saveRoomLocked(*room); err != nil {
@@ -322,7 +339,7 @@ func (s *Service) PendingAutonomousNotification(roomID, participantID, thread st
 	}
 	// A related task topic can receive messages before its first turn is admitted.
 	cursor := room.AutonomousState.Cursors[autonomousCursorKey(participantID, thread)]
-	unread := s.autonomousUnread(room, participantID, thread, cursor.ReadThrough)
+	unread := s.autonomousUnread(room, participantID, thread, cursor.ReadThrough, true)
 	if len(unread) == 0 {
 		return apitypes.UnreadNotification{}, false
 	}
@@ -356,7 +373,7 @@ func (s *Service) PrepareUnread(roomID, participantID, thread string, limit int,
 	state := room.AutonomousState
 	key := autonomousCursorKey(participantID, thread)
 	cursor := state.Cursors[key]
-	unread := s.autonomousUnread(room, participantID, thread, cursor.ReadThrough)
+	unread := s.autonomousUnread(room, participantID, thread, cursor.ReadThrough, false)
 	page := apitypes.UnreadPage{UnreadNotification: apitypes.UnreadNotification{RoomID: roomID, ParticipantID: canonicalIMParticipantID(participantID), ThreadRootID: thread, Count: len(unread), Through: cursor.ReadThrough}, Messages: []apitypes.UnreadMessage{}}
 	present := func(message Message) apitypes.UnreadMessage {
 		user := s.users[message.SenderID]

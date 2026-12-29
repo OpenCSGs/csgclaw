@@ -2903,6 +2903,8 @@ func (m *appServerManager) waitAppServerTurn(ctx context.Context, live *liveSess
 	}
 }
 
+var errStopUnconfirmed = errors.New("cancel Codex turn unconfirmed; worker preserved")
+
 func (m *appServerManager) stopCanceledAppServerTurn(
 	ctx context.Context,
 	live *liveSession,
@@ -2910,7 +2912,7 @@ func (m *appServerManager) stopCanceledAppServerTurn(
 	reason string,
 ) (PromptResponse, error) {
 	if err := m.stopAppServerTurn(live, waiter, reason); err != nil {
-		return PromptResponse{}, errors.Join(ctx.Err(), fmt.Errorf("cancel Codex turn unconfirmed; worker preserved: %w", err))
+		return PromptResponse{}, errors.Join(ctx.Err(), fmt.Errorf("%w: %w", errStopUnconfirmed, err))
 	}
 	return PromptResponse{StopReason: StopReasonInterrupted}, ctx.Err()
 }

@@ -782,6 +782,7 @@ type roomStopControl struct {
 	leases  []apitypes.ParticipantWorkUpdate
 	stops   []apitypes.ParticipantWorkStopRequest
 	confirm func()
+	pending bool
 }
 
 func (c *roomStopControl) ActiveWork(string) []apitypes.ParticipantWorkUpdate { return c.leases }
@@ -795,7 +796,11 @@ func (*roomStopControl) UpdateStatus(context.Context, string, string, apitypes.P
 func (c *roomStopControl) RequestStop(_ context.Context, _ string, r apitypes.ParticipantWorkStopRequest) (apitypes.ParticipantWorkStopResponse, error) {
 	c.stops = append(c.stops, r)
 	c.confirm()
-	return apitypes.ParticipantWorkStopResponse{Accepted: true}, nil
+	state := apitypes.ParticipantWorkStopStateStopped
+	if c.pending {
+		state = "stop_requested"
+	}
+	return apitypes.ParticipantWorkStopResponse{Accepted: true, State: state}, nil
 }
 
 func TestEndRoomWorkerTurnSubmitsSuccessfulTurnForReview(t *testing.T) {

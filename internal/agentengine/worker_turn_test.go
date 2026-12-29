@@ -27,6 +27,29 @@ func workerExit() TurnResult {
 	return TurnResult{Status: TurnFailed, Dispatched: true, Error: &TurnError{Code: contract.ErrorRuntimeExited, Message: "crash"}}
 }
 
+func TestCancelReportsUnconfirmedRuntimeStop(t *testing.T) {
+	started := make(chan struct{})
+	rt := workerFixture{run: func(ctx context.Context, _ TurnRequest, _ EventSink) TurnResult {
+		close(started)
+		<-ctx.Done()
+		return TurnResult{Status: TurnCanceled, Dispatched: true, StopUnconfirmed: true}
+	}}
+	engine := New(nil)
+	engine.runtimes = directConversationResolver{runtime: rt}
+	conv := engine.Conversations("agent-a")
+	req := testWorkerRequest()
+	req.Worker = nil
+	done := make(chan TurnResult, 1)
+	go func() { done <- conv.Run(t.Context(), req, nil) }()
+	<-started
+	if err := conv.Cancel(t.Context(), req.ConversationKey, req.ID); contract.ErrorCodeOf(err) != contract.ErrorRuntimeInterrupted {
+		t.Fatalf("stop returned %v", err)
+	}
+	if result := <-done; !result.StopUnconfirmed {
+		t.Fatal("lost unconfirmed stop")
+	}
+}
+
 func TestWorkerLongTurnResumeAndReplay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		req := testWorkerRequest()

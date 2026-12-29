@@ -195,6 +195,51 @@ func TestRegistryConstructionUsesNewEpoch(t *testing.T) {
 	}
 }
 
+func TestRegistryStopAndWaitRequiresTerminalReceipt(t *testing.T) {
+	for _, outcome := range []string{apitypes.ParticipantWorkOutcomeStopped, apitypes.ParticipantWorkOutcomeStopTimedOut} {
+		t.Run(outcome, func(t *testing.T) {
+			now := time.Now()
+			registry, _ := newTestRegistry(t, &now)
+			controls, unsubscribe := registry.controlBus.Subscribe("pt-worker")
+			defer unsubscribe()
+			lease := testLease(NewID())
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			if _, err := registry.StartOrRenew(ctx, lease); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := registry.UpdateStatus(ctx, lease.ParticipantID, lease.LeaseID, apitypes.ParticipantWorkStatusPatchRequest{
+				Capabilities: []string{apitypes.ParticipantWorkCapabilityTurnStopV1},
+				Sequence:     1, Phase: apitypes.ParticipantWorkPhaseWorking,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				done <- registry.StopAndWait(ctx, lease.ParticipantID, apitypes.ParticipantWorkStopRequest{
+					RoomID: lease.RoomID, LeaseID: lease.LeaseID, RequestID: lease.RequestID,
+				})
+			}()
+			select {
+			case <-controls:
+			case <-ctx.Done():
+				t.Fatal("no stop request")
+			}
+			select {
+			case err := <-done:
+				t.Fatal("request acceptance treated as completion", err)
+			default:
+			}
+			if err := registry.Finish(ctx, lease.ParticipantID, lease.LeaseID, outcome); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; (err == nil) != (outcome == apitypes.ParticipantWorkOutcomeStopped) {
+				t.Fatalf("outcome %s, error %v", outcome, err)
+			}
+		})
+	}
+}
+
 func TestRegistryStatusAndTurnStopLifecycle(t *testing.T) {
 	now := time.Date(2026, 7, 20, 3, 0, 0, 0, time.UTC)
 	registry, events := newTestRegistry(t, &now)
