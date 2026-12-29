@@ -30,6 +30,90 @@ func (c *scionStopClient) Call(ctx context.Context, name string, args map[string
 	return c.testScion.Call(ctx, name, args, out)
 }
 
+func TestScionStopCorrectionUsesTypedEpicAfterSelectedIssue(t *testing.T) {
+	h, room, remote := repositoryTestRoom(t)
+	remote.issues[35] = scionIssue{Number: 35, Kind: "epic", State: "open"}
+	remote.issues[36] = scionIssue{Number: 36, Parent: 35, State: "open", Lane: "ready", Title: "开发"}
+	remote.issues[37] = scionIssue{Number: 37, Parent: 35, State: "open", Lane: "blocked", Title: "测试"}
+	send := func(text string) string {
+		t.Helper()
+		msg, err := h.im.CreateMessage(im.CreateMessageRequest{RoomID: room.ID, SenderID: "admin", Content: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return msg.ID
+	}
+	root := send("开发并测试登录页面")
+	for _, n := range []int{36, 37} {
+		if err := h.im.LinkScionIssue(room.ID, n, root, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := h.scionConversation(t.Context(), room.ID, "dev", scionWorkInput{Operation: "claim", Number: 36, SourceID: root}, false); err != nil {
+		t.Fatal(err)
+	}
+	control := &roomStopControl{leases: []apitypes.ParticipantWorkUpdate{
+		{RoomID: room.ID, ParticipantID: "pt-dev", RequestID: root, LeaseID: "running"},
+	}, confirm: func() {}}
+	h.participantWork = control
+	stop := func(in scionWorkInput) (scionStopResult, error) {
+		in.Operation = "cancel"
+		out, err := h.scionConversation(t.Context(), room.ID, "manager", in, false)
+		return out.(scionStopResult), err
+	}
+	selected := send(`取消 <scion_ref>{"repository":"acme/demo","type":"issue","id":"37","label":"议题 · #37 · 测试（依赖 #36）","url":"https://scion.opencsg.com/acme/demo/issues/37"}</scion_ref>`)
+	first, err := stop(scionWorkInput{Number: 37, SourceID: selected})
+	if err != nil || !slices.Equal(first.NoActiveExecution, []int{37}) || len(first.Released) != 0 || len(control.stops) != 0 {
+		t.Fatal("the waiting test was reported as running or released", first, err)
+	}
+	correction := send("#35 不对 取消的是这个")
+	if _, err := stop(scionWorkInput{Number: 37, SourceID: selected}); err == nil {
+		t.Fatal("the previous message still authorized a stop")
+	}
+	if _, err := stop(scionWorkInput{Number: 37, SourceID: correction}); err == nil {
+		t.Fatal("the correction authorized the old issue number")
+	}
+	single, err := stop(scionWorkInput{Number: 35, SourceID: correction})
+	if err != nil || !strings.Contains(single.Failed[35], "all=true") || len(control.stops) != 0 {
+		t.Fatal("the coordinator should be able to correct the epic call in the same turn", single, err)
+	}
+	result, err := stop(scionWorkInput{Number: 35, All: true, SourceID: correction})
+	if err != nil || !slices.Equal(result.Stopped, []int{36, 37}) || !slices.Equal(result.AlreadyStopped, []int{37}) ||
+		!slices.Equal(result.Released, []int{36}) || len(result.Failed) != 0 || len(control.stops) != 1 || remote.closed != 0 {
+		t.Fatal("the typed correction should stop only the remaining work", result, err)
+	}
+	latest, _ := h.im.Room(room.ID)
+	if latest.ScionIssueLinks[37].StopSourceID != correction {
+		t.Fatal("the entire topic must retire under the corrected request")
+	}
+	stops := 0
+	for _, msg := range latest.Messages {
+		if msg.Metadata["scion_action"] == "user_stopped" {
+			stops++
+		}
+	}
+	if stops != 2 {
+		t.Fatal("a previous stop was repeated in chat", stops)
+	}
+}
+
+func TestScionStopDoesNotReportActiveRemoteWorkAsStopped(t *testing.T) {
+	h, room, remote := repositoryTestRoom(t)
+	remote.issues[18] = scionIssue{Number: 18, State: "open", Lane: "ready"}
+	if err := h.im.RecordScionRemoteTask(room.ID, 18, apitypes.ScionRemoteTask{ID: "remote", State: "working", Attempt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	msg, err := h.im.CreateMessage(im.CreateMessageRequest{RoomID: room.ID, SenderID: "admin", Content: "停止 #18"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := h.scionConversation(t.Context(), room.ID, "manager", scionWorkInput{Operation: "cancel", Number: 18, SourceID: msg.ID}, false)
+	result := out.(scionStopResult)
+	if err != nil || !strings.Contains(result.Failed[18], "room_scion_remote cancel") || len(result.Stopped) != 0 {
+		t.Fatal("active remote work requires separate cancellation", result, err)
+	}
+}
+
 func TestScionStopGroupReleasesAndNotifiesWithoutClosing(t *testing.T) {
 	h, room, remote := repositoryTestRoom(t)
 	remote.issues[27] = scionIssue{Number: 27, Kind: "epic", State: "open"}
@@ -178,6 +262,10 @@ func TestScionStopNeedsCurrentHumanAndConfirmedExecution(t *testing.T) {
 	out, err := h.scionConversation(t.Context(), room.ID, "manager", in, false)
 	if err != nil || !slices.Equal(out.(scionStopResult).StopUnconfirmed, []int{18}) || len(ctrl.stops) != 1 || remote.issues[18].Claim == nil || remote.closed != 0 {
 		t.Fatal("unconfirmed stop released or closed the issue", out, err)
+	}
+	replay, err := h.scionConversation(t.Context(), room.ID, "manager", in, false)
+	if err != nil || !slices.Equal(replay.(scionStopResult).StopUnconfirmed, []int{18}) || len(replay.(scionStopResult).Stopped) != 0 || len(ctrl.stops) != 1 {
+		t.Fatal("a repeated request should preserve the unconfirmed result", replay, err)
 	}
 	if latest := h.im.ScionIssueContext(room.ID, in.SourceID); !latest[0].StopUnconfirmed || !latest[0].StoppedByUser {
 		t.Fatal("stop request was not visible to the next turn", latest)

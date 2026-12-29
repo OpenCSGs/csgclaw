@@ -13,11 +13,15 @@ import (
 )
 
 type scionStopResult struct {
-	Stopped         []int             `json:"stopped"`
-	Released        []int             `json:"released,omitempty"`
-	StopUnconfirmed []int             `json:"stop_unconfirmed,omitempty"`
-	Failed          map[int]string    `json:"failed,omitempty"`
-	NoticeFailed    map[string]string `json:"notice_failed,omitempty"`
+	// Stopped includes every issue successfully put on hold. Distinguish
+	// prior stops and idle issues from work interrupted by this request.
+	Stopped           []int             `json:"stopped"`
+	AlreadyStopped    []int             `json:"already_stopped,omitempty"`
+	NoActiveExecution []int             `json:"no_active_execution,omitempty"`
+	Released          []int             `json:"released,omitempty"`
+	StopUnconfirmed   []int             `json:"stop_unconfirmed,omitempty"`
+	Failed            map[int]string    `json:"failed,omitempty"`
+	NoticeFailed      map[string]string `json:"notice_failed,omitempty"`
 }
 
 // The coordinator interprets conversational requests. The tool checks the
@@ -63,7 +67,7 @@ func (h *Handler) scionStopTargets(ctx context.Context, c scionClient, room apit
 	}
 	// A parent is a scope, not an instruction to abandon its children.
 	if len(scope.numbers) != 1 || scope.numbers[0] != in.Number {
-		return nil, errors.New("select the requested epic for a group stop")
+		return nil, errors.New("a group stop requires the epic number from the current request")
 	}
 	epic, err := scionGet(ctx, c, in.Number)
 	if err != nil {
@@ -121,7 +125,11 @@ func (h *Handler) cancelScionExecution(ctx context.Context, room apitypes.Room, 
 		if in.All && in.Number == 0 && (issue.State == "closed" || issue.Kind == "epic") {
 			continue
 		}
-		if issue.State != "open" || issue.Kind == "epic" || issue.Created > source.CreatedAt.UnixMilli() ||
+		if issue.Kind == "epic" {
+			result.Failed[n] = "This is an epic. If the user requested a group stop, use the same number with all=true"
+			continue
+		}
+		if issue.State != "open" || issue.Created > source.CreatedAt.UnixMilli() ||
 			slices.ContainsFunc(issue.Timeline, func(e scionIssueEvent) bool { return e.Kind == "reopened" && e.Created > source.CreatedAt.UnixMilli() }) ||
 			issue.Repository != "" && scionIdentityRepoKey(issue.Repository) != scionIdentityRepoKey(room.ScionRepository) {
 			result.Failed[n] = "no open execution issue in the requested scope"
@@ -131,23 +139,34 @@ func (h *Handler) cancelScionExecution(ctx context.Context, room apitypes.Room, 
 			result.Failed[n] = "the human request or coordinator changed"
 			continue
 		}
-		if room.ScionIssueLinks[n].StopSourceID == source.ID {
-			if issue.Claim != nil {
-				result.Failed[n] = "this stop was already requested. Check the current claim"
-			} else {
-				result.Stopped = append(result.Stopped, n)
-			}
+		if room.ScionRemoteTasks[n].Active() {
+			result.Failed[n] = "Remote work is still active. Use room_scion_remote cancel for this issue"
 			continue
 		}
+		previousStop := room.ScionIssueLinks[n].StopSourceID
+		key := scionKey(room.ID, "issue", n)
+		value, _ := h.scionRooms.leases.Load(key)
+		held, _ := value.(*conversationLease)
+		// Refresh the stop watermark for the whole topic, even for an issue
+		// stopped by an earlier request. Only new stops need another notice.
 		if err := h.im.RecordScionStop(room.ID, n, source.ID); err != nil {
 			result.Failed[n] = err.Error()
 			continue
 		}
+		if previousStop != "" && held == nil && issue.Claim == nil {
+			result.Stopped = append(result.Stopped, n)
+			result.AlreadyStopped = append(result.AlreadyStopped, n)
+			continue
+		}
+		if previousStop == source.ID {
+			result.Failed[n] = "this stop was already requested. Check the current claim"
+			if held == nil || !held.turnStopped {
+				result.StopUnconfirmed = append(result.StopUnconfirmed, n)
+			}
+			continue
+		}
 		topic := h.im.ScionIssueTopic(room.ID, n)
 		topics[topic] = append(topics[topic], n)
-		key := scionKey(room.ID, "issue", n)
-		value, _ := h.scionRooms.leases.Load(key)
-		held, _ := value.(*conversationLease)
 		_, err = h.stopAndReleaseScionWork(ctx, c, room, issue, "", numbers)
 		unconfirmed := err != nil && (held == nil || !held.turnStopped)
 		if err != nil {
@@ -157,7 +176,9 @@ func (h *Handler) cancelScionExecution(ctx context.Context, room apitypes.Room, 
 			result.StopUnconfirmed = append(result.StopUnconfirmed, n)
 		} else {
 			result.Stopped = append(result.Stopped, n)
-			if issue.Claim != nil && err == nil {
+			if held == nil {
+				result.NoActiveExecution = append(result.NoActiveExecution, n)
+			} else if issue.Claim != nil && err == nil {
 				result.Released = append(result.Released, n)
 			}
 		}

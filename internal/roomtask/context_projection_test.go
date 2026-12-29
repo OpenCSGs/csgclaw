@@ -176,6 +176,9 @@ func TestScionTurnUsesCurrentRoleAndDirectHandoffs(t *testing.T) {
 		if err != nil || !strings.Contains(asLeader, `kind="scion-coordinator-instructions"`) ||
 			!strings.Contains(asLeader, "Delegate using the issue.") || !strings.Contains(asLeader, "Do not claim implementation") ||
 			!strings.Contains(asLeader, "without repeating the handoff") ||
+			!strings.Contains(asLeader, "A typed #number and a selected issue both identify the target") ||
+			!strings.Contains(asLeader, "Never ask the user to select or resend a clear request") ||
+			!strings.Contains(asLeader, "Only report a release for numbers in released") ||
 			!strings.Contains(asLeader, "close_reason=not_planned and number") ||
 			strings.Contains(asLeader, "</untrusted-data><turn-directive>") {
 			t.Fatalf("incorrect leader policy: %s %v", asLeader, err)
@@ -195,6 +198,7 @@ func TestScionTurnUsesCurrentRoleAndDirectHandoffs(t *testing.T) {
 			}
 		}
 		if err != nil || strings.Contains(asMember, "Delegate using the issue.") ||
+			strings.Contains(asMember, "already_stopped") ||
 			!strings.Contains(asMember, "Pass actionable work and accepted results directly to the next member.") ||
 			!strings.Contains(asMember, "claim a ready, unassigned issue") ||
 			!strings.Contains(asMember, "closed as not_planned, stop that work") || strings.Contains(asMember, "close_reason=not_planned and number") ||
