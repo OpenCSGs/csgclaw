@@ -343,6 +343,14 @@ func TestScionGuideUpgradesOnlyGeneratedAssignmentRules(t *testing.T) {
 		if tc.locale == "en" {
 			acceptanceOnly = acceptanceOnlyGuideEN
 		}
+		previousDefault := scionGuideZH + priorScionHandoffGuideZH
+		if tc.locale == "en" {
+			previousDefault = scionGuideEN + priorScionHandoffGuideEN
+		}
+		room.CollaborationGuide = previousDefault + "\n\nTeam rules."
+		if got, _ := s.Room(room.ID); got.CollaborationGuide != current+"\n\nTeam rules." {
+			t.Fatalf("previous default was not upgraded for %s", tc.locale)
+		}
 		for _, handoff := range []string{tc.handoff, tc.oldHandoff, acceptanceOnly} {
 			for _, tail := range []string{"", "\n\nTeam rules.\n\nKeep this text."} {
 				stored := tc.prefix + handoff + tail

@@ -139,12 +139,16 @@ CSGClaw 建单时不设置 `scope_paths`。在无预设流程的房间，成员�
 
 例如，开发已提交 #32，评审仍开放。队长可以在原话题分别通知 QA 复测和 Reviewer 审阅，或请原开发补改。用 `message_send` 传 `handoff_issue=32`、接收人的 `mention_id`，在正文写明评审号、版本和下一步。逐条确认发送结果。失败时只重试对应的通知。
 
+QA 和 Reviewer 按指定提交验收，无需认领 #32。用 `room_scion_work comment` 记录结果，`comment_kind` 选 `accepted` 或 `changes_requested`，`revision` 填完整提交号，`mention_ids` 填队长或需要返工的原开发成员。评论和通知一次完成。若返回 `notice_failed=true`，用原结论和原收件人重试，复用已写入的评论。仓库需要正式评审结论时，由有权限的评审人提交 Scion 评审。
+
+原开发用 `resume` 继续修改，按返回的 `source_revision` 在原评审上交付新版。测试和评审成员重新核对最新提交，队长汇总这版的结果。用户要求先确认时，等用户确认后再合入。
+
 ## 博客需求交付后，前端和后端怎样开工
 
 在没有预设流程的房间里，产品经理负责需求文档 #18，前端 #19 和后端 #20 都要等 #18 完成。
 
 1. 产品经理认领 #18，写好 `deliveries/blog-spec.md`，调用 `deliver`。CSGClaw 保存文件，创建评审，把评审提交到 #18，再读回核对。产品经理检查返回的 `workspace_commit` 和 `workspace_review`，在 #18 留一条交付记录，在原话题通知队长和需要参与验收的成员。
-2. 队长按提交号检查内容。需要修改时，在 #18 一次写清这一版的问题，再在原话题通知原提交人。原提交人用 `resume` 继续修改，再交付新版。验收通过后，队长核对评审已合入目标分支，再关闭 #18。仍在排队或等待批准时，先等评审结果。
+2. 队长按提交号检查内容。需要修改时，在 #18 一次写清这一版的问题并点名原提交人。原提交人用 `resume` 继续修改，再交付新版。验收通过后，队长核对评审已合入目标分支，再关闭 #18。仍在排队或等待批准时，先等评审结果。
 3. 队长分别检查 #19、#20。两项都就绪就分别通知两人。如果 #20 还缺别的材料，先通知前端。前端的问题写在 #19，跨前后端的讨论留在原话题。
 
 旧房间里若 #18 已有文件和提交号，仍显示可认领且没有关联评审，先核对文件和分支最新提交。确认这是要交付的版本后，负责人重新认领 #18，用现有的 `branch` 和完整 `revision` 调用 `deliver`，保留原文件和下游依赖。已有评审时先用 `review_status` 查询。重启后可查看已提交的评审，继续修改所需的临时凭据仅在原进程中保留。
@@ -182,7 +186,7 @@ CSGClaw 确认本地执行已停后，使用原认领者的工作句柄调用 Sc
 | 查询和派发远端任务 | 普通 Scion 房间的本地队长用 `room_scion_remote`，传 `room_id` 和 `operation`。用 `inspect` 查询合格成员、依赖图和就绪议题。用 `dispatch` 传议题 `number` 和 `member_id`（`scion_remote:<agent_id>`），按需传 `epic`。默认由远端成员选择本次交付文件，传 `path` 可限定一个文件。用 `status` 查看房间任务，用 `cancel` 加议题 `number` 取消执行中的任务。 |
 | 认领、更新进度、提交交付 | `room_scion_work`，依次用 `claim`、`progress`、`deliver` |
 | 无预设流程时跟进交付 | `deliver` 默认提交评审。只有明确要求只交分支时才传 `outcome=branch_only`。用 `review_status` 查状态，`merge_review` 合入，确认已合入后用 `close` 关闭议题 |
-| 在议题里记录交付证据 | `room_scion_work comment` 填本议题编号和正文。无预设流程时用 `comment_kind` 标记交付、通过或要求修改（`delivery`、`accepted`、`changes_requested`），`revision` 填完整提交号，留空 `mention_ids`。同一成员对同一版本的同类结论只保留一次。新问题省略 `comment_kind`，可用 `mention_ids` 提问 |
+| 在议题里记录交付证据 | `room_scion_work comment` 填本议题编号和正文。无预设流程时用 `comment_kind` 标记交付、通过或要求修改（`delivery`、`accepted`、`changes_requested`），`revision` 填完整提交号。交付时留空 `mention_ids`，验收或要求修改时可填要通知的成员。同一成员对同一版本的同类结论只保留一次。新问题省略 `comment_kind`，可用 `mention_ids` 提问 |
 | 在原任务群话题交接 | `message_send` 用 `handoff_issue` 填交付议题号，`mention_id` 填接收人。同一议题的测试、评审、返工可在关闭前直接通知。通知下游开工还需传 `next_issue`，例如前端收到的交接用 `handoff_issue=18` 和 `next_issue=19` |
 | 在关联话题协调 | `message_send`，用 `thread_root_id` 选择可见的关联消息，用 `mention_id` 指定接收人 |
 | 在主屏请用户决定或报告结果 | 用 `message_send` 和用户的 `mention_id` 提问。队长用 `room_scion_work report` 汇报结果或待处理的合入事项 |

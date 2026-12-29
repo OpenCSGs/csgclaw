@@ -214,9 +214,11 @@ Deliver the complete result in the agreed format. Use Markdown for reports when 
 `
 
 	acceptanceOnlyGuideZH          = "在实际负责的议题里讨论和记录结果。交付或验收时，先留下路径、提交与验证结果，留空 mention_ids。同一人对同一版本的同一个结论只记录一次。无预设流程时，交付后先通知队长验收，按要求完成评审和合入。确认前置已完成、后续任务可认领，再在原任务群话题用 message_send、handoff_issue 和 mention_id 分别通知就绪的负责人。跨议题讨论留在关联话题。出现阻塞时复用原议题，避免重复催办或另建任务绕过依赖。需要发起人决定或汇报结果时，在主聊天 @ 对方。"
-	scionHandoffGuideZH            = "在实际负责的议题里记录交付路径、提交和验证结果，同一人对同一版本的同一结论只记录一次，留空 mention_ids。无预设流程时，议题开放期间可在原话题用 message_send、handoff_issue 和 mention_id 分别通知测试、评审或返工成员。逐条确认发送结果，失败时只重试该成员。启动另一项工作前，先核对前置已完成、后续议题已就绪，再用 next_issue 指定后续议题。需要发起人决定或汇报结果时，在主聊天 @ 对方。"
+	priorScionHandoffGuideZH       = "在实际负责的议题里记录交付路径、提交和验证结果，同一人对同一版本的同一结论只记录一次，留空 mention_ids。无预设流程时，议题开放期间可在原话题用 message_send、handoff_issue 和 mention_id 分别通知测试、评审或返工成员。逐条确认发送结果，失败时只重试该成员。启动另一项工作前，先核对前置已完成、后续议题已就绪，再用 next_issue 指定后续议题。需要发起人决定或汇报结果时，在主聊天 @ 对方。"
+	scionHandoffGuideZH            = "在负责的议题中按人员、提交和结论各记录一次。无预设流程时，交付后在原话题用 message_send、handoff_issue 和 mention_id 分别通知测试或评审成员。验收或要求返工时，用 comment 写明结论和提交，传入 mention_ids 通知队长或原开发。检查通知结果，失败时重试原通知。启动另一项工作前，先核对前置已完成、后续议题已就绪，再用 next_issue 指定后续议题。需要发起人决定或汇报结果时，在主聊天 @ 对方。"
 	acceptanceOnlyGuideEN          = "Discuss and record results on the issue you are working on. Record the path, commit and verification once per person, revision and verdict, leaving mention_ids empty. Without a configured flow, notify the coordinator for acceptance first and complete the required review and integration. Once prerequisites are complete, use message_send with handoff_issue and mention_id in the original task topic for each ready owner. Keep cross-issue discussions there. Reuse blocked issues without repeating reminders or bypassing dependencies. Mention the requester in main chat for decisions and results."
-	scionHandoffGuideEN            = "Record paths, commits and verification once per person, revision and verdict on the issue, leaving mention_ids empty. Without a flow, use message_send with handoff_issue and mention_id in the original topic to notify each tester, reviewer or developer for rework while this issue is open. Check each send result and retry only failed notifications. For a separate task, confirm its prerequisites and readiness before sending a handoff with next_issue. Mention the requester in main chat for decisions and results."
+	priorScionHandoffGuideEN       = "Record paths, commits and verification once per person, revision and verdict on the issue, leaving mention_ids empty. Without a flow, use message_send with handoff_issue and mention_id in the original topic to notify each tester, reviewer or developer for rework while this issue is open. Check each send result and retry only failed notifications. For a separate task, confirm its prerequisites and readiness before sending a handoff with next_issue. Mention the requester in main chat for decisions and results."
+	scionHandoffGuideEN            = "Record each delivery or verdict once per person and revision on the issue. Without a flow, use message_send with handoff_issue and mention_id in the original topic to notify each tester or reviewer. For a verdict, use comment with the revision and mention_ids to notify the coordinator or original developer of requested changes. Check the notice result and retry only failed notifications. For a separate task, confirm its prerequisites and readiness before sending a handoff with next_issue. Mention the requester in main chat for decisions and results."
 	unversionedScionHandoffGuideZH = "单项任务的讨论、进展和验收写在议题里。交接分两步：先在完成的议题评论里写明交付路径、提交和验证结果，留空 mention_ids；再用 message_send 在原任务群话题贴出议题，使用 handoff_issue 选择议题、mention_id 点名下一位 Agent，说明下一步。独立就绪的议题分别通知负责人。跨议题依赖与排期在关联话题里协调。回复发起人、请求决定和汇报最终结果时，在主聊天 @ 对方。"
 	unversionedScionHandoffGuideEN = "Keep task discussions, progress and acceptance on the issue. At handoff, record the delivery, commit and verification on the completed issue, leaving mention_ids empty. Then use message_send with handoff_issue and mention_id to link the issue and tell the next Agent what to do in the original task topic. Notify each independent ready owner separately. Coordinate dependencies and scheduling in the related topic. Mention the requester in main chat for a reply, decision or final report."
 	previousScionHandoffGuideZH    = "单项任务的提问、进展、交接和验收都发在对应议题评论里。交接时在评论里 @ 接手成员，调用工具时用 mention_ids 指定接收人。多个独立任务同时就绪时，可以在同一条评论通知各自的接手人。跨议题的依赖与排期在关联话题里协调。回复发起人、请求决定和汇报结果时，在主聊天 @ 对方。"
@@ -239,12 +241,16 @@ func scionCollaborationGuide(room Room) string {
 	default:
 		for _, entry := range []struct{ locale, guide string }{
 			{"zh", previousScionGuideZH + scionHandoffGuideZH},
+			{"zh", scionGuideZH + priorScionHandoffGuideZH},
+			{"zh", previousScionGuideZH + priorScionHandoffGuideZH},
 			{"zh", scionGuideZH + acceptanceOnlyGuideZH},
 			{"zh", previousScionGuideZH + acceptanceOnlyGuideZH},
 			{"zh", previousScionGuideZH + unversionedScionHandoffGuideZH},
 			{"zh", scionGuideZH + unversionedScionHandoffGuideZH},
 			{"zh", previousScionGuideZH + previousScionHandoffGuideZH},
 			{"en", previousScionGuideEN + scionHandoffGuideEN},
+			{"en", scionGuideEN + priorScionHandoffGuideEN},
+			{"en", previousScionGuideEN + priorScionHandoffGuideEN},
 			{"en", scionGuideEN + acceptanceOnlyGuideEN},
 			{"en", previousScionGuideEN + acceptanceOnlyGuideEN},
 			{"en", previousScionGuideEN + unversionedScionHandoffGuideEN},

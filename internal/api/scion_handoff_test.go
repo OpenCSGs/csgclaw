@@ -3,11 +3,15 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/im"
+	"csgclaw/internal/taskconfig"
 )
 
 func TestScionDirectMentionCanClaimExistingUnassignedIssue(t *testing.T) {
@@ -285,6 +289,226 @@ func TestScionOpenReviewHandoffsFromMainChat(t *testing.T) {
 	}
 	if remote.issues[32].Claim != nil || remote.issues[32].State != "open" || remote.review.State != "open" {
 		t.Fatal("handoffs changed the review or issue")
+	}
+}
+
+func TestScionIssue32ReviewAndRework(t *testing.T) {
+	h, _, remote := repositoryTestRoom(t)
+	root := t.TempDir()
+	if _, _, err := h.im.EnsureAgentUser(im.EnsureAgentUserRequest{ID: "agent-reviewer", Name: "reviewer", Role: "worker"}); err != nil {
+		t.Fatal(err)
+	}
+	room, err := h.im.CreateRoom(im.CreateRoomRequest{
+		Title: "Fix Node.has()", CreatorID: "admin", Type: apitypes.RoomTypeScion, ScionRepository: "acme/demo",
+		MemberIDs: []string{"manager", "dev", "qa", "reviewer"}, CoordinatorID: "manager",
+		Configuration: &taskconfig.Config{WorkspaceDir: root},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote.reviews = 3
+	remote.issues[32] = scionIssue{Number: 32, State: "open", Lane: "ready", Paths: []string{"tool/tutorial_lib.py"}}
+	remote.issues[33] = scionIssue{Number: 33, State: "open", Lane: "ready"}
+	remote.deps[33] = []int{32}
+	h.registerAppRoomTools("agent-manager")
+	manager := taskMCPClient(t, h, "agent-manager")
+	ask := func(content string) im.Message {
+		t.Helper()
+		msg, err := h.im.CreateMessage(im.CreateMessageRequest{RoomID: room.ID, SenderID: "admin", Content: content})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return msg
+	}
+	original := ask("Fix #32, add tests and get QA and reviewer feedback. Wait for my confirmation before merging.")
+	work := func(actor, source string, in scionWorkInput) any {
+		t.Helper()
+		in.Number, in.SourceID = 32, source
+		result, err := h.scionConversation(t.Context(), room.ID, actor, in, false)
+		if err != nil {
+			t.Fatalf("%s %s: %v", actor, in.Operation, err)
+		}
+		return result
+	}
+	admit := func(id, target string, want bool) {
+		t.Helper()
+		got, admitted, err := h.im.AdmitAutonomousNotification(room.ID, id, target)
+		if err != nil || admitted != want || admitted && got.ThreadRootID != original.ID {
+			t.Fatalf("notification for %s: admitted=%v thread=%q err=%v", target, admitted, got.ThreadRootID, err)
+		}
+	}
+	handoff := func(source, target, action, head string) string {
+		t.Helper()
+		args := map[string]any{"handoff_issue": 32, "mention_id": target, "content": action}
+		if err := h.bindAutonomousRoomMessage(args, "message_send", room.ID, "", source); err != nil {
+			t.Fatal(err)
+		}
+		var msg im.Message
+		callTaskTool(t, manager, "message_send", args, &msg)
+		if msg.RelatesTo == nil || msg.RelatesTo.EventID != original.ID || head != "" && !strings.Contains(msg.Content, "/commit/"+head) {
+			t.Fatalf("wrong version or topic for %s: %+v", target, msg)
+		}
+		admit(msg.ID, target, true)
+		return msg.ID
+	}
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, path), []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(root, "tool"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	write("tool/tutorial_lib.py", "return name in (attrs.get('class') or '').split()")
+	write("tool/test_tutorial.py", "assert not has({'class': None}, 'a')")
+	work("manager", original.ID, scionWorkInput{Operation: "assign", OwnerID: "dev"})
+	dev := handoff(original.ID, "dev", "Fix Node.has() and add tests", "")
+	claim := work("dev", dev, scionWorkInput{Operation: "claim"}).(scionIssue)
+	deliver := func(source, base string, files ...string) string {
+		t.Helper()
+		delivered := work("dev", source, scionWorkInput{Operation: "deliver", Revision: base, WorkspaceFiles: files}).(scionIssue)
+		if delivered.WorkspaceReview != 4 || delivered.WorkspaceCommit != remote.review.Head || delivered.Claim != nil || delivered.State != "open" || remote.reviews != 4 {
+			t.Fatalf("expected a single open review 4: %+v", delivered)
+		}
+		return delivered.WorkspaceCommit
+	}
+	first := deliver(dev, claim.TargetRevision, "tool/tutorial_lib.py", "tool/test_tutorial.py")
+	remote.review.Revisions = []scionReviewRevision{{Revision: 1, Head: first}}
+	if remote.files[first+"/tool/tutorial_lib.py"] == "" || remote.files[first+"/tool/test_tutorial.py"] == "" {
+		t.Fatal("the initial review must contain both files")
+	}
+	verdict := func(actor, source, kind, head, body string, targets ...string) string {
+		t.Helper()
+		in := scionWorkInput{Operation: "comment", Body: body, CommentKind: kind, Revision: head, MentionIDs: targets}
+		comment := work(actor, source, in).(scionComment)
+		retry := work(actor, source, in).(scionComment)
+		if comment.ID == 0 || comment.ID != retry.ID || comment.NoticeFailed || retry.NoticeFailed || !strings.Contains(comment.Body, head) {
+			t.Fatalf("verdict was not recorded once for %s: %+v %+v", actor, comment, retry)
+		}
+		// The addressed event is private to the recipients, outside the public room history.
+		id := fmt.Sprintf("scion-comment-32-%d-%s", comment.ID, h.im.ResolveUserID(actor))
+		msg, ok := h.im.MessageBody(room.ID, id)
+		if !ok || im.ScionIssueNoticeNumber(msg) != 32 || !strings.Contains(msg.Content, head) {
+			t.Fatalf("missing verdict notification: %+v", msg)
+		}
+		for _, target := range targets {
+			admit(msg.ID, target, true)
+			admit(msg.ID, target, false)
+		}
+		return msg.ID
+	}
+	qa := handoff(original.ID, "qa", "Test review 4", first)
+	reviewer := handoff(original.ID, "reviewer", "Review the diff of review 4", first)
+	verdict("qa", qa, "accepted", first, "Missing class test passed", "manager")
+	rework := verdict("reviewer", reviewer, "changes_requested", first, "Add a multiple-class case", "dev", "manager")
+	admit(rework, "qa", false)
+	if remote.claims != 1 || remote.issues[32].Claim != nil {
+		t.Fatal("checking the review must not require a new claim")
+	}
+	resumed := work("dev", rework, scionWorkInput{Operation: "resume"}).(scionIssue)
+	if resumed.SourceRevision != first || resumed.SourceBranch != remote.review.SourceBranch {
+		t.Fatal("rework lost the original review baseline")
+	}
+	write("tool/test_tutorial.py", "assert not has({'class': None}, 'a')\nassert has({'class': 'a b'}, 'b')")
+	second := deliver(rework, resumed.SourceRevision, "tool/test_tutorial.py")
+	if second == first || len(remote.review.Revisions) != 2 || remote.review.Revisions[1].Head != second || remote.claims != 2 {
+		t.Fatal("rework did not update the original review")
+	}
+	if _, err := h.scionConversation(t.Context(), room.ID, "qa", scionWorkInput{Number: 32, Operation: "comment", CommentKind: "accepted", Revision: first, Body: "Old result", MentionIDs: []string{"manager"}}, false); err == nil {
+		t.Fatal("accepted the previous revision")
+	}
+	// The new delivery, not a second human prompt, initiates the next round.
+	notice := map[string]any{"handoff_issue": 32, "mention_id": "manager", "content": "Review 4 updated. Please coordinate rechecking."}
+	if err := h.bindAutonomousRoomMessage(notice, "message_send", room.ID, original.ID, rework); err != nil {
+		t.Fatal(err)
+	}
+	h.registerAppRoomTools("agent-dev")
+	var sent im.Message
+	callTaskTool(t, taskMCPClient(t, h, "agent-dev"), "message_send", notice, &sent)
+	admit(sent.ID, "manager", true)
+	for _, member := range []string{"qa", "reviewer"} {
+		source := handoff(sent.ID, member, "Recheck review 4", second)
+		verdict(member, source, "accepted", second, "Verified both cases", "manager")
+	}
+	if len(remote.issues[32].Comments) != 4 || remote.review.State != "open" || remote.closed != 0 || remote.issues[32].Claim != nil {
+		t.Fatal("review must wait for user confirmation with both current results")
+	}
+	if err := h.prepareScionHandoff(t.Context(), map[string]any{"room_id": room.ID, "handoff_issue": 32, "next_issue": 33, "mention_id": "dev", "content": "Start #33"}, "manager"); err == nil {
+		t.Fatal("dependent work started before acceptance")
+	}
+	report := work("manager", sent.ID, scionWorkInput{Operation: "report", Outcome: "needs_attention", Body: "QA and reviewer verified review 4 at " + second + ". Please confirm the merge."}).(im.Message)
+	if report.RelatesTo != nil || len(report.Mentions) != 1 || report.Mentions[0].ID != h.im.ResolveUserID("admin") {
+		t.Fatalf("missing confirmation request in main chat: %+v", report)
+	}
+	approval := ask("Merge the verified revision and close #32.")
+	work("manager", approval.ID, scionWorkInput{Operation: "merge_review", ReviewNumber: 4, Revision: second})
+	work("manager", approval.ID, scionWorkInput{Operation: "close", ReviewNumber: 4, Revision: second})
+	if remote.closed != 1 || remote.review.State != "landed" || remote.issues[32].State != "closed" {
+		t.Fatal("confirmed delivery did not finish")
+	}
+}
+
+func TestScionVerdictRetriesNoticeOnly(t *testing.T) {
+	h, _, remote := repositoryTestRoom(t)
+	root := t.TempDir()
+	var err error
+	h.im, err = im.NewServiceFromPath(filepath.Join(root, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"manager", "dev", "qa"} {
+		if _, _, err := h.im.EnsureAgentUser(im.EnsureAgentUserRequest{ID: "agent-" + id, Name: id, Role: "worker"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	room, err := h.im.CreateRoom(im.CreateRoomRequest{Title: "Review", CreatorID: "admin", Type: apitypes.RoomTypeScion,
+		MemberIDs: []string{"manager", "dev", "qa"}, CoordinatorID: "manager", ScionRepository: "acme/demo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := strings.Repeat("a", 66)
+	remote.issues[32] = scionIssue{Number: 32, State: "open", Lane: "verifying", Submission: &scionSubmission{Review: 4},
+		Progress: []scionProgress{{Created: 1, Branch: "fix", Commit: head}}}
+	in := scionWorkInput{Operation: "comment", Number: 32, CommentKind: "changes_requested", Revision: head,
+		Body: "Fix the missing class case", MentionIDs: []string{"dev"}}
+	post := func() scionComment {
+		t.Helper()
+		result, err := h.scionConversation(t.Context(), room.ID, "qa", in, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.(scionComment)
+	}
+	// Simulate a local persistence error after the remote comment was saved.
+	session := filepath.Join(root, "sessions", room.ID+".jsonl")
+	if err := os.Rename(session, session+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(session, 0700); err != nil {
+		t.Fatal(err)
+	}
+	first := post()
+	if !first.NoticeFailed || first.ID == 0 {
+		t.Fatalf("expected a saved comment and failed notice: %+v", first)
+	}
+	if err := os.Remove(session); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(session+".saved", session); err != nil {
+		t.Fatal(err)
+	}
+	retry := post()
+	if retry.NoticeFailed || first.ID != retry.ID || len(remote.issues[32].Comments) != 1 {
+		t.Fatalf("retry did not reuse the saved comment: %+v", retry)
+	}
+	id := fmt.Sprintf("scion-comment-32-%d-%s", retry.ID, h.im.ResolveUserID("qa"))
+	if _, admitted, err := h.im.AdmitAutonomousNotification(room.ID, id, "dev"); err != nil || !admitted {
+		t.Fatalf("retry did not reach dev: %v", err)
+	}
+	in.MentionIDs = []string{"manager"}
+	if _, err := h.scionConversation(t.Context(), room.ID, "qa", in, false); err == nil {
+		t.Fatal("retry changed the recipients of an existing verdict")
 	}
 }
 

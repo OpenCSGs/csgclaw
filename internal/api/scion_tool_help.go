@@ -27,7 +27,7 @@ var scionOperations = map[string]map[string]scionOperation{
 		"create": {"title", "kind body acceptance parent blocked_by owner_id path flow_stage",
 			"Create or reuse an epic first for multiple deliverables. Set parent on each child and blocked_by for prerequisites. In a flow, set path and flow_stage. Otherwise list files at delivery."},
 		"assign":   {"number owner_id", "content restart", "Assign a room Agent. For active work, give the next action in content. Use restart only for an explicit restart with the same Agent."},
-		"comment":  {"number body", "mention_ids reply_to_comment_id comment_kind revision", "Use comment_kind and revision for delivery evidence or a verdict."},
+		"comment":  {"number body", "mention_ids reply_to_comment_id comment_kind revision", "Use comment_kind and the exact revision. For accepted or changes_requested, include mention_ids to notify the coordinator or original developer. Retry a failed notice with the same recipients. Keep delivery evidence free of mentions."},
 		"claim":    {"number", "target confirm_target", "Claim ready work. The review target defaults to the existing target or repository default."},
 		"resume":   {"number", "review_number", "Resume a submitted review as its original author."},
 		"progress": {"number stage progress", "", "Record progress on the active claim."},

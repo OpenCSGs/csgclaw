@@ -188,7 +188,7 @@ func (h *Handler) registerScionWorkspaceTools(agentID string) {
 			fields["close_reason"] = map[string]any{"type": "string", "enum": []string{"completed", "not_planned"}, "description": "For close only. completed (default) requires accepted work. Use not_planned only for a direct human request to close issues as abandoned. Use cancel to stop work and release claims."}
 			fields["all"] = map[string]any{"type": "boolean", "description": "For cancel, use the number in the current human request, typed or selected. Pass number alone for one issue, number and all=true for an epic's open issues linked to this room, or all=true alone for the requested set in this topic or room. For explicit close with not_planned, all=true closes the requested set without number."}
 			fields["outcome"] = map[string]any{"type": "string", "enum": []string{"merged", "needs_attention", "branch_only"}, "description": "Repository deliver opens a review by default. Only set branch_only for a requested unreviewed branch. For report, merged verifies all deliveries and needs_attention requests human action."}
-			fields["comment_kind"] = map[string]any{"type": "string", "enum": []string{"delivery", "accepted", "changes_requested"}, "description": "For a repository delivery or verdict, include this and the exact revision. Record once without mentions. Omit for discussion and new questions."}
+			fields["comment_kind"] = map[string]any{"type": "string", "enum": []string{"delivery", "accepted", "changes_requested"}, "description": "Use the exact delivery revision. Record delivery once without mentions. For accepted or changes_requested, add mention_ids to notify the next member. If notice_failed is true, retry the same comment with the same recipients. Omit comment_kind for discussion and new questions."}
 			fields["review_number"] = map[string]any{"type": "integer", "minimum": 1, "description": "For recovery, pass the original review number to claim after reconciling and retesting its source, or to deliver after an unconfirmed review creation."}
 			fields["confirm_no_review"] = map[string]any{"type": "boolean", "description": "For an expired, unconfirmed review creation only. After checking no review was created, use this flag on claim or deliver. If the target advanced, reconcile and retest the source first, then claim and deliver the returned source_branch and source_revision."}
 			fields["source_message_id"] = map[string]any{"type": "string", "description": "Set by the active turn. For cancel after a correction, use the latest acknowledged human message ID in this discussion."}
@@ -640,9 +640,9 @@ func (h *Handler) commentScionIssue(ctx context.Context, c scionClient, room api
 	// explicit identity that survives rewording, concurrent turns and restart.
 	marker := ""
 	if in.CommentKind != "" {
-		if !usesRepositoryScionIssues(room) || len(targets) != 0 || in.ReplyTo != 0 ||
+		if !usesRepositoryScionIssues(room) || in.ReplyTo != 0 || in.CommentKind == "delivery" && len(targets) != 0 ||
 			(in.CommentKind != "delivery" && in.CommentKind != "accepted" && in.CommentKind != "changes_requested") {
-			return scionComment{}, errors.New("record one repository delivery or verdict without mentions or quotes")
+			return scionComment{}, errors.New("post a standalone delivery or verdict. Only verdicts can mention recipients")
 		}
 		revision, err := repositoryDeliveryRevision(ctx, c, room, issue)
 		if err != nil {
@@ -651,12 +651,29 @@ func (h *Handler) commentScionIssue(ctx context.Context, c scionClient, room api
 		if revision == "" || revision != in.Revision {
 			return scionComment{}, errors.New("inspect the issue and supply its confirmed workspace_commit or updated review head as revision")
 		}
+		if len(targets) > 0 && !strings.Contains(body, revision) {
+			body += "\n\nRevision: " + revision
+		}
 		key := scionKey(h.im.ResolveUserID(actor), in.CommentKind+"/"+in.Revision, in.Number)
 		marker = "\n\n<!-- " + key + " -->"
 		body += marker
 	}
 	for _, comment := range issue.Comments {
 		if (comment.Body == body || marker != "" && strings.HasSuffix(comment.Body, marker)) && (!delegated || comment.Author == session.identity.Subject) {
+			// A retry uses the saved verdict and its original recipients. Never
+			// redirect an existing notice or replace its recipient list.
+			if marker != "" && len(targets) > 0 {
+				prefix := strings.Join(mentions, " ") + " "
+				if !delegated {
+					prefix = actor + ": " + prefix
+				}
+				if !strings.HasPrefix(comment.Body, prefix) || strings.HasPrefix(strings.TrimPrefix(comment.Body, prefix), "@") {
+					return scionComment{}, errors.New("this verdict was already recorded. Retry with its original recipients or send a separate handoff")
+				}
+			}
+			if marker != "" && len(targets) == 0 && comment.Body != body {
+				return comment, nil
+			}
 			comment.ReplyTo = in.ReplyTo
 			comment.NoticeFailed = h.sendScionCommentNotice(room, h.im.ResolveUserID(actor), in.Number, comment, targets) != nil
 			return comment, nil
