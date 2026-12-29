@@ -203,13 +203,13 @@ const scionInboxKind = "scion_issue_notification"
 
 func isScionInboxNotice(m Message) bool {
 	meta, _ := m.Metadata["csgclaw"].(map[string]any)
-	return isScionMentionEvent(m.Event) && meta["delivery_kind"] == scionInboxKind
+	return isScionInboxEvent(m) && meta["delivery_kind"] == scionInboxKind
 }
 
 // Stamp only new handoffs. Replaying an old comment keeps its original
 // metadata so idempotency checks and the historical transcript still agree.
 func markScionInboxNotice(room *Room, m *Message) {
-	if !room.IsScion() || !isScionMentionEvent(m.Event) {
+	if !room.IsScion() || !isScionInboxEvent(*m) {
 		return
 	}
 	if i := messageIndexByID(room.Messages, m.ID); i >= 0 && !isScionInboxNotice(room.Messages[i]) {

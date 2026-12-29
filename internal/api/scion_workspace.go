@@ -504,15 +504,19 @@ func (h *Handler) recordScionComment(room apitypes.Room, actor string, number in
 	if err != nil {
 		return err
 	}
-	// The IM broadcast is best effort. Hand the persisted event to the
-	// participant bridge too, which deduplicates deliveries by event ID.
-	if saved, ok := h.im.Room(room.ID); ok {
+	h.publishScionInboxNotice(room.ID, message)
+	return eventErr
+}
+
+// The IM broadcast is best effort. Hand the persisted event to the
+// participant bridge too, which deduplicates deliveries by event ID.
+func (h *Handler) publishScionInboxNotice(roomID string, message im.Message) {
+	if saved, ok := h.im.Room(roomID); ok {
 		if sender, ok := h.im.User(message.SenderID); ok {
 			missed := h.publishMessageParticipantEvent(saved, sender, message)
 			h.reconnectMissedParticipantAgents(sender.ID, missed)
 		}
 	}
-	return eventErr
 }
 
 func scionPostComment(ctx context.Context, c scionClient, number int, body string) (scionComment, error) {

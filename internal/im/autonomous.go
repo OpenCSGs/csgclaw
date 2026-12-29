@@ -37,7 +37,7 @@ func publicAutonomousMessage(message Message) bool {
 }
 
 func autonomousInboxEntry(message Message) bool {
-	return publicAutonomousMessage(message) ||
+	return publicAutonomousMessage(message) || IsScionRemoteReviewNotice(message) ||
 		(isScionMentionEvent(message.Event) && IsScionCommentNotice(message))
 }
 
@@ -150,13 +150,21 @@ func (s *Service) autonomousUnread(room *Room, actor, thread string, after uint6
 			continue
 		}
 		if message.RoomSequence > after && autonomousInboxEntry(message) && threadRootID(message) == thread &&
-			canonicalIMUserID(message.SenderID) != canonicalIMUserID(actor) &&
-			(!room.IsScion() || !retiredScionMessage(room, actor, message) && shouldNotifyParticipant(*room, s.users[message.SenderID], message, actor)) {
+			s.eligibleUnreadSource(room, actor, message) {
 			messages = append(messages, message)
 		}
 	}
 	sort.SliceStable(messages, func(i, j int) bool { return messages[i].RoomSequence < messages[j].RoomSequence })
 	return messages
+}
+
+// Scion also checks the addressed member, including system notices stored
+// under the coordinator's IM identity.
+func (s *Service) eligibleUnreadSource(room *Room, actor string, message Message) bool {
+	if room.IsScion() {
+		return !retiredScionMessage(room, actor, message) && shouldNotifyParticipant(*room, s.users[message.SenderID], message, actor)
+	}
+	return canonicalIMUserID(message.SenderID) != canonicalIMUserID(actor)
 }
 
 // Admission remembers the offered unread watermark, not a turn budget. Reading
@@ -183,10 +191,10 @@ func (s *Service) AdmitAutonomousNotification(roomID, sourceID, participantID st
 			break
 		}
 	}
-	if source == nil || !autonomousInboxEntry(*source) || canonicalIMUserID(source.SenderID) == canonicalIMUserID(participantID) {
+	if source == nil || !autonomousInboxEntry(*source) || !s.eligibleUnreadSource(room, participantID, *source) {
 		return apitypes.UnreadNotification{}, false, nil
 	}
-	if room.IsScion() && (isScionStopNotice(*source) || retiredScionMessage(room, participantID, *source) || !shouldNotifyParticipant(*room, s.users[source.SenderID], *source, participantID)) {
+	if room.IsScion() && isScionStopNotice(*source) {
 		return apitypes.UnreadNotification{}, false, nil
 	}
 	state := room.AutonomousState
@@ -233,7 +241,7 @@ func (s *Service) AdmitAutonomousNotification(roomID, sourceID, participantID st
 	var scionMentions []Message
 	if room.IsScion() {
 		for _, message := range unread {
-			if message.RoomSequence > cursor.NotifiedThrough && IsScionCommentNotice(message) && len(scionMentions) < 8 {
+			if message.RoomSequence > cursor.NotifiedThrough && isScionInboxEvent(message) && len(scionMentions) < 8 {
 				scionMentions = append(scionMentions, PublicMessageView(message))
 			}
 		}
@@ -377,7 +385,11 @@ func (s *Service) PrepareUnread(roomID, participantID, thread string, limit int,
 	page := apitypes.UnreadPage{UnreadNotification: apitypes.UnreadNotification{RoomID: roomID, ParticipantID: canonicalIMParticipantID(participantID), ThreadRootID: thread, Count: len(unread), Through: cursor.ReadThrough}, Messages: []apitypes.UnreadMessage{}}
 	present := func(message Message) apitypes.UnreadMessage {
 		user := s.users[message.SenderID]
-		return apitypes.UnreadMessage{Message: PublicMessageView(s.presentMessageLocked(*room, message, "")), Sender: apitypes.UnreadSender{ID: message.SenderID, Name: user.Name, Role: user.Role}}
+		sender := apitypes.UnreadSender{ID: message.SenderID, Name: user.Name, Role: user.Role}
+		if IsScionRemoteReviewNotice(message) {
+			sender = apitypes.UnreadSender{ID: message.Event.ActorID, Name: "Scion", Role: "system"}
+		}
+		return apitypes.UnreadMessage{Message: PublicMessageView(s.presentMessageLocked(*room, message, "")), Sender: sender}
 	}
 	if thread != "" {
 		for _, message := range room.Messages {

@@ -112,6 +112,9 @@ func scionWorkTopic(room *Room, source string) string {
 		return ""
 	}
 	notice := room.Messages[i]
+	if IsScionRemoteReviewNotice(notice) {
+		return ""
+	}
 	if !IsScionCommentNotice(notice) {
 		return source
 	}

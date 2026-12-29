@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/apps"
+	"csgclaw/internal/im"
+	"csgclaw/internal/roomtask"
 	"csgclaw/internal/scionworker"
 )
 
@@ -132,6 +135,82 @@ func TestScionRemoteDispatchAndReview(t *testing.T) {
 	}
 }
 
+func TestScionRemoteReviewWakesOnlyCoordinator(t *testing.T) {
+	for _, origin := range []string{"topic", "task panel"} {
+		t.Run(origin, func(t *testing.T) {
+			h, room, f := remoteDispatchFixture(t)
+			ctx := t.Context()
+			in := scionRemoteRequest{Operation: "dispatch", Number: 2, MemberID: room.ScionRemoteMembers[0].ID}
+			if origin == "topic" {
+				msg, err := h.im.CreateMessage(im.CreateMessageRequest{RoomID: room.ID, SenderID: "admin", Content: "Implement #2 and ask QA to verify it"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				in.SourceID = msg.ID
+			}
+			if _, err := h.scionRemoteOperation(ctx, room.ID, "manager", in); err != nil {
+				t.Fatal(err)
+			}
+			lead := h.participantBridgeTargetForRoomMember(room.CoordinatorID).bridgeID
+			live, _ := h.im.Room(room.ID)
+			task := live.ScionRemoteTasks[2]
+			if len(h.participantBridge.PendingEvents(lead)) != 0 {
+				t.Fatal("dispatch woke the coordinator")
+			}
+			for range 2 {
+				if !h.pollScionRemoteTask(ctx, room.ID, 2, task) {
+					t.Fatal("remote task did not finish")
+				}
+			}
+			live, _ = h.im.Room(room.ID)
+			result := live.ScionRemoteTasks[2]
+			events := h.participantBridge.PendingEvents(lead)
+			if len(events) != 1 || !events[0].NotificationOnly || f.reviews != 1 {
+				t.Fatalf("expected one coordinator notification and one review: %+v", events)
+			}
+			event := events[0]
+			if event.Sender.Role != "system" || event.Sender.ID != task.MemberID {
+				t.Fatal("review notification was attributed to the coordinator")
+			}
+			msg, ok := h.im.MessageBody(room.ID, event.MessageID)
+			if !ok || !im.IsScionRemoteReviewNotice(msg) || !im.IsAutonomousCoordinationNotice(msg) || msg.Event.ActorID != task.MemberID {
+				t.Fatalf("invalid inbox event: %+v", msg)
+			}
+			if origin == "topic" && event.ThreadRootID != in.SourceID {
+				t.Fatal("review lost the original task topic")
+			}
+			if origin == "task panel" && h.im.ScionIssueTopic(room.ID, 2) == "" {
+				t.Fatal("review has no visible topic for handoff")
+			}
+			for _, member := range []string{"dev", "qa"} {
+				if _, admitted, err := h.im.AdmitAutonomousNotification(room.ID, msg.ID, member); err != nil || admitted {
+					t.Fatalf("unexpected notification for %s: %v", member, err)
+				}
+			}
+			request := roomtask.TurnContextRequest{RoomID: room.ID, ParticipantID: lead, SourceID: msg.ID}
+			turn, err := h.roomSceneContext(live, request)
+			if err != nil || turn.Skip || !turn.ScionCoordinator || !strings.Contains(turn.TurnJSON, result.Commit) ||
+				!strings.Contains(turn.TurnJSON, fmt.Sprintf(`"review_number":%d`, result.Review)) || !strings.Contains(turn.TurnJSON, "handoff_issue") {
+				t.Fatalf("coordinator did not receive review context: %+v %v", turn, err)
+			}
+			if replay, err := h.roomSceneContext(live, request); err != nil || !replay.Skip {
+				t.Fatal("replay woke the coordinator twice")
+			}
+			page, err := h.im.PrepareUnread(room.ID, lead, event.ThreadRootID, 10, true)
+			if err != nil || len(page.Messages) != 1 || page.Messages[0].Sender.Role != "system" || page.Messages[0].Message.ID != msg.ID {
+				t.Fatalf("review not available to messages_read: %+v %v", page, err)
+			}
+			args := map[string]any{"room_id": room.ID, "handoff_issue": 2, "mention_id": "qa", "content": "Verify this delivery"}
+			if _, err := h.bindScionMessage(args, room.ID, event.ThreadRootID, msg.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.prepareScionHandoff(ctx, args, lead); err != nil || args["thread_root_id"] != h.im.ScionIssueTopic(room.ID, 2) {
+				t.Fatalf("unable to hand off review in its topic: %+v %v", args, err)
+			}
+		})
+	}
+}
+
 func TestScionRemoteMultiFileReview(t *testing.T) {
 	h, room, f := remoteDispatchFixture(t)
 	issue := f.issues[2]
@@ -200,6 +279,10 @@ func TestScionRemoteDispatchGuards(t *testing.T) {
 			h.pollScionRemoteTask(t.Context(), room.ID, 2, task)
 			if f.commits != 0 || f.reviews != 0 || f.issues[2].Claim != nil {
 				t.Fatal("invalid remote result reached delivery")
+			}
+			live, _ = h.im.Room(room.ID)
+			if slices.ContainsFunc(live.Messages, im.IsScionRemoteReviewNotice) {
+				t.Fatal("invalid remote result triggered review")
 			}
 		})
 	}

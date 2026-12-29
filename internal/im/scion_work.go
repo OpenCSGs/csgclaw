@@ -231,7 +231,11 @@ func isScionMentionEvent(event *EventPayload) bool {
 }
 
 func IsScionCommentNotice(message Message) bool {
-	return ScionIssueNoticeNumber(message) > 0 || ScionReviewNoticeNumber(message) > 0
+	return !IsScionRemoteReviewNotice(message) && (ScionIssueNoticeNumber(message) > 0 || ScionReviewNoticeNumber(message) > 0)
+}
+
+func isScionInboxEvent(message Message) bool {
+	return isScionMentionEvent(message.Event) || IsScionRemoteReviewNotice(message)
 }
 
 var scionHandoffMentionPrefix = regexp.MustCompile(`^(?:<at\s+user_id="([^"]+)">[^<]*</at>|@([\pL\pM\pN._-]+))([ \t]+|\r?\n|$)`)

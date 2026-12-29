@@ -77,9 +77,14 @@ func (h *Handler) roomSceneContext(room im.Room, request roomtask.TurnContextReq
 	}
 	turn := h.sceneEvent(room, request)
 	if notification != nil && len(notification.ScionMentions) > 0 {
-		var issues, reviews []map[string]any
+		var issues, reviews, deliveries []map[string]any
 		for _, message := range notification.ScionMentions {
-			if im.ScionReviewNoticeNumber(message) > 0 {
+			if im.IsScionRemoteReviewNotice(message) {
+				deliveries = append(deliveries, map[string]any{
+					"issue_number": im.ScionIssueNoticeNumber(message), "review_number": message.Metadata["review_number"],
+					"revision": message.Metadata["revision"], "member_id": message.Event.ActorID, "source_message_id": message.ID,
+				})
+			} else if im.ScionReviewNoticeNumber(message) > 0 {
 				reviews = append(reviews, scionReviewMentionContext(room, message))
 			} else {
 				issues = append(issues, scionIssueMentionContext(room, message))
@@ -90,6 +95,10 @@ func (h *Handler) roomSceneContext(room im.Room, request roomtask.TurnContextReq
 		}
 		if len(reviews) > 0 {
 			turn["scion_review_mentions"] = reviews
+		}
+		if len(deliveries) > 0 {
+			turn["scion_remote_reviews"] = deliveries
+			turn["remote_review_instructions"] = "Check each delivered issue and its review_status against the exact revision. Arrange the required review and testing with message_send using handoff_issue and mention_id in the original topic. If a decision or a reviewer is missing, notify the requester in main chat. Delivery alone does not establish acceptance."
 		}
 	}
 	snapshot := map[string]any{}
@@ -179,6 +188,9 @@ func (h *Handler) sceneEvent(room im.Room, request roomtask.TurnContextRequest) 
 			if !im.IsScionCommentNotice(message) {
 				sender["type"] = "system"
 			}
+			if im.IsScionRemoteReviewNotice(message) {
+				sender = map[string]any{"type": "system", "name": "Scion", "id": message.Event.ActorID}
+			}
 			turn["event_key"] = message.Event.Key
 		}
 		if topic := h.im.ScionReplyTopic(room.ID, request.SourceID); topic != "" {
@@ -209,7 +221,7 @@ func (h *Handler) sceneEvent(room im.Room, request roomtask.TurnContextRequest) 
 			}
 		}
 		if room.IsScion() {
-			if number := im.ScionIssueNoticeNumber(message); number > 0 {
+			if number := im.ScionIssueNoticeNumber(message); number > 0 && !im.IsScionRemoteReviewNotice(message) {
 				turn["reply_target"] = map[string]any{"room_id": room.ID, "tool": "room_scion_work", "operation": "comment", "number": number}
 			} else if sender["type"] == "human" {
 				turn["reply_target"] = map[string]any{"room_id": room.ID, "tool": "message_send", "mention_id": message.SenderID}

@@ -280,7 +280,8 @@ export function isAutonomousCoordinationNotice(message: IMMessage | null | undef
   const kind = activityDeliveryKind(message);
   return (
     kind === "autonomous_task_update" ||
-    (kind === "scion_issue_notification" && message?.event?.key === "scion_issue_mentioned")
+    (kind === "scion_issue_notification" &&
+      (message?.event?.key === "scion_issue_mentioned" || message?.event?.key === "scion_remote_review_ready"))
   );
 }
 

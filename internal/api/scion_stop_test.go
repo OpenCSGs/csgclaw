@@ -154,7 +154,7 @@ func TestScionStopCorrectionUsesTypedEpicAfterSelectedIssue(t *testing.T) {
 func TestScionStopDoesNotReportActiveRemoteWorkAsStopped(t *testing.T) {
 	h, room, remote := repositoryTestRoom(t)
 	remote.issues[18] = scionIssue{Number: 18, State: "open", Lane: "ready"}
-	if err := h.im.RecordScionRemoteTask(room.ID, 18, apitypes.ScionRemoteTask{ID: "remote", State: "working", Attempt: 1}); err != nil {
+	if _, err := h.im.RecordScionRemoteTask(room.ID, 18, apitypes.ScionRemoteTask{ID: "remote", State: "working", Attempt: 1}); err != nil {
 		t.Fatal(err)
 	}
 	msg, err := h.im.CreateMessage(im.CreateMessageRequest{RoomID: room.ID, SenderID: "admin", Content: "停止 #18"})

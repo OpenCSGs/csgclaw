@@ -33,7 +33,9 @@ describe("collaboration transcript", () => {
       event: { key: "scion_issue_mentioned" },
     };
     const inbox = { ...legacy, id: "new", metadata: { csgclaw: { delivery_kind: "scion_issue_notification" } } };
-    expect(collaborationTranscript([legacy, inbox]).messages).toEqual([legacy]);
+    const delivery = { ...inbox, id: "delivery", event: { key: "scion_remote_review_ready" } };
+    const status = { ...legacy, id: "status", event: { key: "scion_issue_changed" } };
+    expect(collaborationTranscript([legacy, inbox, delivery, status]).messages).toEqual([legacy, status]);
   });
 
   it("keeps answers posted to Scion in activity even when the runtime includes recoverable final text", () => {

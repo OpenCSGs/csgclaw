@@ -625,6 +625,9 @@ func (b *ParticipantBridge) markSeenLocked(participantID, messageID string) {
 }
 
 func messageEventForParticipant(room Room, sender User, message Message, participantID string) ParticipantEvent {
+	if IsScionRemoteReviewNotice(message) {
+		sender = User{ID: message.Event.ActorID, Name: "Scion", Role: "system"}
+	}
 	threadRootID := threadRootID(message)
 	chatType := chatTypeForRoom(room)
 	mentions := mentionsForParticipant(message.Mentions, participantID)
@@ -902,6 +905,12 @@ func shouldNotifyParticipant(room Room, sender User, message Message, participan
 		return false
 	}
 	userID := userIDForParticipantID(participantID)
+	if IsScionRemoteReviewNotice(message) {
+		task := room.ScionRemoteTasks[ScionIssueNoticeNumber(message)]
+		return isScionInboxNotice(message) && room.IsScion() && !room.Archived && containsUserIDInRoom(room, participantID) &&
+			userID == canonicalIMUserID(room.CoordinatorID) && messageMentionsParticipant(message, participantID) &&
+			task.State == "review" && message.ID == scionRemoteReviewID(task) && message.Event.ActorID == task.MemberID
+	}
 	if canonicalIMUserID(message.SenderID) == userID && !(room.IsOnDemand() && message.Event != nil && message.Event.Key == "task_feedback") {
 		return false
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path"
@@ -197,7 +198,7 @@ func (h *Handler) scionRemoteOperation(ctx context.Context, id, actor string, in
 	if len(paths) == 1 {
 		task.Path = paths[0]
 	}
-	if err = h.im.RecordScionRemoteTask(room.ID, issue.Number, task); err != nil {
+	if _, err = h.im.RecordScionRemoteTask(room.ID, issue.Number, task); err != nil {
 		return nil, err
 	}
 	release = false
@@ -218,7 +219,7 @@ func (h *Handler) scionRemoteOperation(ctx context.Context, id, actor string, in
 		return nil, errors.New("Scion did not confirm the task ID")
 	}
 	task.State = "working"
-	if err = h.im.RecordScionRemoteTask(room.ID, issue.Number, task); err != nil {
+	if _, err = h.im.RecordScionRemoteTask(room.ID, issue.Number, task); err != nil {
 		_ = h.cancelScionDispatch(ctx, task.ID)
 		return nil, err
 	}
@@ -344,10 +345,21 @@ func (h *Handler) finishScionRemoteTask(ctx context.Context, room apitypes.Room,
 			c.Close()
 		}
 	}
-	if err := h.im.RecordScionRemoteTask(room.ID, n, task); err != nil {
+	notice, err := h.im.RecordScionRemoteTask(room.ID, n, task)
+	if err != nil {
 		return err
 	}
-	h.scionIssueEvent(room, room.CoordinatorID, n, "remote_"+task.State, fmt.Sprintf("%s/%d", task.ID, task.Attempt), "", remoteMember(room, task.MemberID).Name)
+	eventID := h.scionIssueEvent(room, room.CoordinatorID, n, "remote_"+task.State, fmt.Sprintf("%s/%d", task.ID, task.Attempt), "", remoteMember(room, task.MemberID).Name)
+	if notice.ID != "" {
+		// A dispatch from the task panel may have no originating chat message.
+		// Use its visible review event as the topic for subsequent handoffs.
+		if notice.RelatesTo == nil && eventID != "" {
+			if err := h.im.LinkScionIssue(room.ID, n, eventID, task.Review); err != nil {
+				slog.Warn("link remote review topic", "room", room.ID, "issue", n, "error", err)
+			}
+		}
+		h.publishScionInboxNotice(room.ID, notice)
+	}
 	return nil
 }
 
@@ -418,7 +430,7 @@ func (h *Handler) pollScionRemoteTask(ctx context.Context, id string, n int, tas
 			task.State = "failed"
 		case "completed", "succeeded", "success":
 			task.State = "delivering"
-			if h.im.RecordScionRemoteTask(id, n, task) != nil {
+			if _, err := h.im.RecordScionRemoteTask(id, n, task); err != nil {
 				return false
 			}
 			if err = h.deliverScionRemoteResult(ctx, room, n, &task, result); err != nil {
