@@ -7,12 +7,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -244,5 +246,161 @@ func TestArchiveBinaryAndLocalLogoutValidation(t *testing.T) {
 	spec.Install.Releases["test"] = archive
 	if err := spec.Validate(); err == nil {
 		t.Error("accepted binary path")
+	}
+	archive.Binary = "tool-linux"
+	for _, fallback := range [][]string{{""}, {"http://mirror.example/tool.tgz"}, {"https://user:pass@mirror.example/tool.tgz"}} {
+		archive.FallbackURLs = fallback
+		spec.Install.Releases["test"] = archive
+		if err := spec.Validate(); err == nil {
+			t.Errorf("accepted invalid fallback URL %q", fallback)
+		}
+	}
+	archive.FallbackURLs = []string{"https://mirror.example/tool.tgz"}
+	spec.Install.Releases["test"] = archive
+	if err := spec.Validate(); err != nil {
+		t.Fatalf("rejected valid fallback URL: %v", err)
+	}
+}
+
+func TestDownloadArchiveFallsBackToNextVerifiedSource(t *testing.T) {
+	payload := []byte("official archive")
+	sum := sha256.Sum256(payload)
+	var primaryHits, mirrorHits atomic.Int32
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		primaryHits.Add(1)
+		http.Error(w, "unavailable", http.StatusBadGateway)
+	}))
+	defer primary.Close()
+	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mirrorHits.Add(1)
+		_, _ = w.Write(payload)
+	}))
+	defer mirror.Close()
+	archive := Archive{URL: primary.URL + "/fixture", FallbackURLs: []string{mirror.URL + "/fixture"}, SHA256: hex.EncodeToString(sum[:])}
+	got, err := (Installer{Client: primary.Client()}).downloadArchive(context.Background(), archive, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, payload) {
+		t.Fatalf("downloaded %q", got)
+	}
+	if primaryHits.Load() != 1 || mirrorHits.Load() != 1 {
+		t.Fatalf("primary hits=%d mirror hits=%d", primaryHits.Load(), mirrorHits.Load())
+	}
+}
+
+func TestDownloadArchiveFallsBackAfterChecksumMismatch(t *testing.T) {
+	payload := []byte("verified archive")
+	sum := sha256.Sum256(payload)
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("corrupted archive"))
+	}))
+	defer bad.Close()
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(payload)
+	}))
+	defer good.Close()
+	archive := Archive{URL: bad.URL + "/fixture", FallbackURLs: []string{good.URL + "/fixture"}, SHA256: hex.EncodeToString(sum[:])}
+	got, err := (Installer{Client: bad.Client()}).downloadArchive(context.Background(), archive, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, payload) {
+		t.Fatalf("downloaded %q", got)
+	}
+}
+
+func TestDownloadArchiveReportsAllSourceFailures(t *testing.T) {
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "unavailable", http.StatusBadGateway)
+	}))
+	defer primary.Close()
+	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "missing", http.StatusNotFound)
+	}))
+	defer mirror.Close()
+	archive := Archive{
+		URL:          primary.URL + "/fixture?token=primary-secret",
+		FallbackURLs: []string{mirror.URL + "/fixture?token=mirror-secret"},
+		SHA256:       strings.Repeat("0", 64),
+	}
+	_, err := (Installer{Client: primary.Client()}).downloadArchive(context.Background(), archive, 1024)
+	var operationErr *OperationError
+	if !errors.As(err, &operationErr) || operationErr.Code != "cli_download_failed" {
+		t.Fatalf("error=%v", err)
+	}
+	if strings.Count(operationErr.Detail, "127.0.0.1") != 2 || !strings.Contains(operationErr.Detail, "HTTP 502") || !strings.Contains(operationErr.Detail, "HTTP 404") {
+		t.Fatalf("detail=%q", operationErr.Detail)
+	}
+	if strings.Contains(operationErr.Detail, "token") || strings.Contains(operationErr.Detail, "secret") {
+		t.Fatalf("detail leaked URL query: %q", operationErr.Detail)
+	}
+}
+
+func TestDownloadArchiveReportsChecksumMismatchWhenNoSourceMatches(t *testing.T) {
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("corrupted primary"))
+	}))
+	defer primary.Close()
+	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("corrupted mirror"))
+	}))
+	defer mirror.Close()
+	archive := Archive{URL: primary.URL + "/fixture", FallbackURLs: []string{mirror.URL + "/fixture"}, SHA256: strings.Repeat("0", 64)}
+	_, err := (Installer{Client: primary.Client()}).downloadArchive(context.Background(), archive, 1024)
+	var operationErr *OperationError
+	if !errors.As(err, &operationErr) || operationErr.Code != "cli_checksum_mismatch" {
+		t.Fatalf("error=%v", err)
+	}
+	if strings.Count(operationErr.Detail, "checksum mismatch") != 2 {
+		t.Fatalf("detail=%q", operationErr.Detail)
+	}
+}
+
+func TestDownloadArchiveStopsOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	started := make(chan struct{})
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-r.Context().Done()
+	}))
+	defer primary.Close()
+	var mirrorHits atomic.Int32
+	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mirrorHits.Add(1)
+		_, _ = w.Write([]byte("unexpected"))
+	}))
+	defer mirror.Close()
+	archive := Archive{URL: primary.URL + "/fixture", FallbackURLs: []string{mirror.URL + "/fixture"}, SHA256: strings.Repeat("0", 64)}
+	result := make(chan error, 1)
+	go func() {
+		_, err := (Installer{Client: primary.Client()}).downloadArchive(ctx, archive, 1024)
+		result <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("primary download did not start")
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("error=%v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancelled download did not stop")
+	}
+	if mirrorHits.Load() != 0 {
+		t.Fatalf("mirror hits=%d after cancellation", mirrorHits.Load())
+	}
+}
+
+func TestDownloadFailureDetailDropsURLQueryAndKeepsRootCause(t *testing.T) {
+	err := fmt.Errorf(`Get "https://mirror.example/file.zip?token=top-secret": %w`, errors.New("connection reset by peer"))
+	detail := downloadFailureDetail("https://mirror.example/file.zip?token=url-secret", err)
+	if detail != "mirror.example: connection reset by peer" {
+		t.Fatalf("detail=%q", detail)
 	}
 }

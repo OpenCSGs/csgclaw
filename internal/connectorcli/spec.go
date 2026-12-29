@@ -10,9 +10,10 @@ import (
 )
 
 type Archive struct {
-	Binary string `json:"binary,omitempty"`
-	URL    string `json:"url"`
-	SHA256 string `json:"sha256"`
+	Binary       string   `json:"binary,omitempty"`
+	URL          string   `json:"url"`
+	FallbackURLs []string `json:"fallback_urls,omitempty"`
+	SHA256       string   `json:"sha256"`
 }
 type SkillArchive struct {
 	Archive
@@ -127,16 +128,30 @@ func (s InstallSpec) Validate() error {
 	}
 	return nil
 }
+func (a Archive) candidateURLs() []string {
+	urls := make([]string, 0, 1+len(a.FallbackURLs))
+	urls = append(urls, a.URL)
+	urls = append(urls, a.FallbackURLs...)
+	return urls
+}
 func (a Archive) validate() error {
-	u, err := url.Parse(a.URL)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+	if !validArchiveURL(a.URL) {
 		return errors.New("package URL must use HTTPS")
+	}
+	for _, raw := range a.FallbackURLs {
+		if !validArchiveURL(raw) {
+			return errors.New("package fallback URL must use HTTPS")
+		}
 	}
 	sum, err := hex.DecodeString(a.SHA256)
 	if err != nil || len(sum) != 32 {
 		return errors.New("package requires a SHA256 checksum")
 	}
 	return nil
+}
+func validArchiveURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil
 }
 func (s Spec) Env(configDir string) map[string]string {
 	env := make(map[string]string, len(s.Environment))

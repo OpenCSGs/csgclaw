@@ -1,28 +1,35 @@
 package apps
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
+	"csgclaw/internal/connectorcli"
 	skillstate "csgclaw/internal/skill/state"
 )
 
 func TestSavedCLIInstallRefreshesLocationWithoutChangingPinnedBytes(t *testing.T) {
 	s, _, _ := newCLIFixture(t)
+	oldFallback := []string{"https://old.invalid/dws.zip"}
 	for _, test := range []string{"same package", "different version", "different checksum"} {
 		t.Run(test, func(t *testing.T) {
-			spec := copyJSON(s.packages["feishu"].CLI.Install)
+			spec := copyJSON(s.packages["dingtalk"].CLI.Install)
 			archive := spec.Releases["windows-amd64"]
-			archive.URL = "https://github.com/larksuite/cli/old-location.zip"
+			archive.URL = "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/old-location.zip"
+			archive.FallbackURLs = slices.Clone(oldFallback)
 			if test == "different checksum" {
 				archive.SHA256 = "different"
 			}
@@ -31,14 +38,47 @@ func TestSavedCLIInstallRefreshesLocationWithoutChangingPinnedBytes(t *testing.T
 				spec.Version = "other-version"
 			}
 			got := s.currentCLIInstallSpec(spec)
-			want := archive.URL
+			wantURL := archive.URL
+			wantFallback := oldFallback
 			if test == "same package" {
-				want = s.packages["feishu"].CLI.Install.Releases["windows-amd64"].URL
+				current := s.packages["dingtalk"].CLI.Install.Releases["windows-amd64"]
+				wantURL = current.URL
+				wantFallback = current.FallbackURLs
 			}
-			if got.Releases["windows-amd64"].URL != want || got.Releases["windows-amd64"].SHA256 != archive.SHA256 || spec.Releases["windows-amd64"].URL != archive.URL {
+			gotArchive := got.Releases["windows-amd64"]
+			if gotArchive.URL != wantURL || !slices.Equal(gotArchive.FallbackURLs, wantFallback) || gotArchive.SHA256 != archive.SHA256 || spec.Releases["windows-amd64"].URL != archive.URL || !slices.Equal(spec.Releases["windows-amd64"].FallbackURLs, oldFallback) {
 				t.Fatalf("refreshed spec = %+v; original = %+v", got, spec)
 			}
 		})
+	}
+}
+
+func TestCLIDownloadFailureKeepsActionableCodeAndLogsDetail(t *testing.T) {
+	s, _, id := newCLIFixture(t)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	s.options.CLI.Install = func(_ context.Context, _ string, progress func(string)) (connectorcli.Package, error) {
+		if progress != nil {
+			progress("downloading_cli")
+		}
+		return connectorcli.Package{}, &connectorcli.OperationError{Code: "cli_download_failed", Detail: "gitee.com: connection reset by peer"}
+	}
+	op := startCLITest(t, s, id, "connect", "download-failure")
+	got := waitCLIOperation(t, s, id, op)
+	if got.Status != "failed" || got.ErrorCode != "cli_download_failed" || got.FailureStage != "downloading_cli" {
+		t.Fatalf("operation=%+v", got)
+	}
+	item, err := s.Get(context.Background(), "", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item.LastErrorCode != "cli_download_failed" {
+		t.Fatalf("resource last error code=%q message=%q", item.LastErrorCode, item.LastError)
+	}
+	if !strings.Contains(logs.String(), "code=cli_download_failed") || !strings.Contains(logs.String(), `detail="gitee.com: connection reset by peer"`) {
+		t.Fatalf("logs=%s", logs.String())
 	}
 }
 

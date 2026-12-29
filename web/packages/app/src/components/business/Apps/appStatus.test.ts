@@ -62,6 +62,8 @@ describe("connector errors", () => {
     "migration_failed",
     "configuration_failed",
     "cli_operation_failed",
+    "cli_download_failed",
+    "cli_checksum_mismatch",
     "permission_denied",
   ])("uses the shared translation for %s even without a diagnostic message", (code) => {
     for (const locale of ["en", "zh"] as const) {

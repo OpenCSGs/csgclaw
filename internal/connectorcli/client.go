@@ -16,7 +16,12 @@ import (
 	"time"
 )
 
-type OperationError struct{ Code string }
+// OperationError carries a stable error code for clients. Detail is a
+// sanitized diagnostic for logs only and is never returned to API callers.
+type OperationError struct {
+	Code   string
+	Detail string
+}
 
 func (e *OperationError) Error() string { return e.Code }
 func OperationFailure(output []byte) error {

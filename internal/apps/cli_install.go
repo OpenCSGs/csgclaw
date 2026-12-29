@@ -28,6 +28,7 @@ func (s *Service) currentCLIInstallSpec(spec connectorcli.InstallSpec) connector
 		for platform, archive := range spec.Releases {
 			if current, ok := pkg.CLI.Install.Releases[platform]; ok && current.SHA256 == archive.SHA256 {
 				archive.URL = current.URL
+				archive.FallbackURLs = append([]string(nil), current.FallbackURLs...)
 				spec.Releases[platform] = archive
 			}
 		}

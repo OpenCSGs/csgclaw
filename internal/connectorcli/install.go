@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -110,7 +111,7 @@ func (i Installer) Install(ctx context.Context, progress func(string)) (Package,
 
 func (i Installer) downloadPackage(ctx context.Context, staged Package, release Archive, report func(string)) error {
 	report("downloading_cli")
-	data, err := i.download(ctx, release.URL, release.SHA256, 128<<20)
+	data, err := i.downloadArchive(ctx, release, 128<<20)
 	if err != nil {
 		return err
 	}
@@ -133,7 +134,7 @@ func (i Installer) downloadPackage(ctx context.Context, staged Package, release 
 	}
 	if i.Spec.Skills.URL != "" {
 		report("installing_skills")
-		data, err = i.download(ctx, i.Spec.Skills.URL, i.Spec.Skills.SHA256, 64<<20)
+		data, err = i.downloadArchive(ctx, i.Spec.Skills.Archive, 64<<20)
 		if err != nil {
 			return err
 		}
@@ -186,6 +187,80 @@ func verifyPackage(ctx context.Context, p Package) error {
 		}
 	}
 	return nil
+}
+
+func (i Installer) downloadArchive(ctx context.Context, archive Archive, limit int64) ([]byte, error) {
+	var details []string
+	checksumFailed := false
+	for _, rawURL := range archive.candidateURLs() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		data, err := i.download(ctx, rawURL, archive.SHA256, limit)
+		if err == nil {
+			return data, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		var operationErr *OperationError
+		if errors.As(err, &operationErr) && operationErr.Code == "cli_checksum_mismatch" {
+			checksumFailed = true
+		}
+		details = append(details, downloadFailureDetail(rawURL, err))
+	}
+	code := "cli_download_failed"
+	if checksumFailed {
+		code = "cli_checksum_mismatch"
+	}
+	return nil, &OperationError{Code: code, Detail: clipDiagnostic(strings.Join(details, "; "))}
+}
+
+func downloadFailureDetail(rawURL string, err error) string {
+	host := "download"
+	if u, parseErr := url.Parse(rawURL); parseErr == nil && u.Hostname() != "" {
+		host = u.Hostname()
+	}
+	if err == nil {
+		return host + ": download failed"
+	}
+	cause := err
+	for {
+		next := errors.Unwrap(cause)
+		if next == nil {
+			break
+		}
+		cause = next
+	}
+	reason := strings.TrimSpace(cause.Error())
+	var operationErr *OperationError
+	if errors.As(cause, &operationErr) && operationErr.Code == "cli_checksum_mismatch" {
+		reason = "checksum mismatch"
+	}
+	if reason == "" {
+		reason = "download failed"
+	}
+	reason = strings.Map(func(r rune) rune {
+		switch r {
+		case '\n', '\r', '\t':
+			return ' '
+		}
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, reason)
+	if runes := []rune(reason); len(runes) > 200 {
+		reason = string(runes[:200]) + "..."
+	}
+	return host + ": " + reason
+}
+
+func clipDiagnostic(value string) string {
+	if runes := []rune(value); len(runes) > 600 {
+		return string(runes[:600]) + "..."
+	}
+	return value
 }
 
 func (i Installer) download(ctx context.Context, url, want string, limit int64) ([]byte, error) {

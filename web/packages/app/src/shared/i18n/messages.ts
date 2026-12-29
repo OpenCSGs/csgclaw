@@ -4810,6 +4810,8 @@ export const messages = {
       scion_login_unavailable: "暂时无法启动 CSGScion 登录，请重试。",
       scion_callback_unavailable: "CSGScion 授权回调配置有误，请联系部署管理员。",
       cli_operation_failed: "连接器操作未完成，请重试。",
+      cli_download_failed: "连接器组件下载失败，请检查网络或代理设置后重试。",
+      cli_checksum_mismatch: "连接器组件校验失败，请重试。",
       app_not_found: "找不到此连接器，请刷新列表。",
       app_mcp_connection_closed: "MCP 会话已断开，请检查服务状态。",
       app_name_conflict: "已存在同名连接器，请使用其他实例名称。",
@@ -9988,6 +9990,9 @@ export const messages = {
       scion_callback_unavailable:
         "The CSGScion authorization callback is misconfigured. Contact your deployment administrator.",
       cli_operation_failed: "The connector operation could not be completed. Try again.",
+      cli_download_failed:
+        "Could not download the connector component. Check your network or proxy settings and try again.",
+      cli_checksum_mismatch: "The connector component failed verification. Try again.",
       app_not_found: "This connector was not found. Refresh the list.",
       app_mcp_connection_closed: "The MCP session closed. Check the service status.",
       app_name_conflict: "A connector with this name already exists. Choose another instance name.",
