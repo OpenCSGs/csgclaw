@@ -15,7 +15,9 @@ import (
 	"csgclaw/internal/agentengine"
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/config"
+	"csgclaw/internal/im"
 	"csgclaw/internal/mcp"
+	"csgclaw/internal/participant"
 	"csgclaw/internal/team"
 	hub "csgclaw/internal/template"
 )
@@ -64,6 +66,8 @@ func TestTeamTemplateSaveAndCreate(t *testing.T) {
 		workspace: teamTemplateWorkspace{root: sourceWorkspace},
 		mcp:       mcp.NewService(mcp.WithServerProber(unavailableTeamTemplateMCPProber{})),
 	}
+	h.im = im.NewService()
+	h.participant = participant.NewService(participant.NewMemoryStore(nil), participant.WithAgentEngine(engine), participant.WithIMService(h.im))
 	source, err := h.teamSvc.CreateTeam(team.CreateTeamInput{
 		Title: "Review team", Description: "Reviews changes", CollaborationGuide: "Assign checks",
 		LeadAgentID: "u-manager", MemberAgentIDs: []string{"u-reviewer"},
@@ -137,6 +141,20 @@ func TestTeamTemplateSaveAndCreate(t *testing.T) {
 		return result.Team, result.SkippedResourcesByMember
 	}
 	cloned, skipped := create()
+	memberUsers := make([]string, 0, 2)
+	for _, id := range append([]string{cloned.LeadAgentID}, cloned.MemberAgentIDs...) {
+		bindings := h.participant.List(participant.ListOptions{Channel: participant.ChannelCSGClaw, AgentID: id})
+		if len(bindings) != 1 {
+			t.Fatalf("agent %s bindings = %+v", id, bindings)
+		}
+		if _, ok := h.im.User(bindings[0].ChannelUserRef); !ok {
+			t.Fatalf("agent %s has no chat user", id)
+		}
+		memberUsers = append(memberUsers, bindings[0].ChannelUserRef)
+	}
+	if _, err := h.im.CreateRoom(im.CreateRoomRequest{Title: "Team chat", CreatorID: im.AdminUserID, MemberIDs: memberUsers}); err != nil {
+		t.Fatalf("create team chat: %v", err)
+	}
 	if cloned.ID == source.ID || cloned.LeadAgentID == source.LeadAgentID || len(cloned.MemberAgentIDs) != 1 ||
 		cloned.CollaborationGuide != source.CollaborationGuide {
 		t.Fatalf("cloned team = %+v", cloned)
@@ -210,6 +228,8 @@ func TestTeamTemplateCreationRollbackUsesAgentController(t *testing.T) {
 		svc: controller, agentEngine: engine, hub: hubSvc,
 		teamSvc: team.NewService(team.WithStore(store)),
 	}
+	h.im = im.NewService()
+	h.participant = participant.NewService(participant.NewMemoryStore(nil), participant.WithAgentEngine(engine), participant.WithIMService(h.im))
 	listCount := func() int {
 		t.Helper()
 		items, err := engine.Agents().List(t.Context(), agentengine.AgentListOptions{})

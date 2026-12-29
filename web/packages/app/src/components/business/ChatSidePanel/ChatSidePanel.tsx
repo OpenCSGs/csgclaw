@@ -70,6 +70,7 @@ export type ChatSidePanelProps = {
   locale: LocaleCode;
   t: TranslateFn;
   onReference: ReferenceFile;
+  onScionFileReference?: (path: string, url: string) => void;
   onPreview: (item: AttachmentPreviewItem) => void;
   onSources?: (selection: CitationSelection) => void;
   onCollapse: () => void;
@@ -104,6 +105,7 @@ export function ChatSidePanel({
   locale,
   t,
   onReference,
+  onScionFileReference,
   onPreview,
   onSources,
   onCollapse,
@@ -666,7 +668,13 @@ export function ChatSidePanel({
             ) : tab.kind === "tasks" ? (
               roomTasksPanel
             ) : tab.kind === "files" && fileScope.scionRepository ? (
-              <ScionFiles key={roomID} room={roomID} repo={fileScope.scionRepository} t={t} />
+              <ScionFiles
+                key={roomID}
+                room={roomID}
+                repo={fileScope.scionRepository}
+                t={t}
+                onReference={onScionFileReference}
+              />
             ) : tab.kind === "files" ? (
               <FilesTab
                 key={fileScope.roomID || JSON.stringify([fileScope.defaultAgentID, fileScope.workspaceDir])}

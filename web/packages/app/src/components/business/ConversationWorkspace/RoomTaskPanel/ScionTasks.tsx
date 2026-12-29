@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ScionHeader } from "@/components/business/ChatSidePanel/ScionHeader";
 import { SegmentedControl } from "@/components/ui";
-import { scionBoard, scionGraph } from "@/api/scionRooms";
+import { scionBoard, scionGraph, type ScionIssue } from "@/api/scionRooms";
 import { scionMentionableAgents, scionURL } from "@/models/scion";
 import {
   RoomTypes,
@@ -28,8 +28,20 @@ type Props = {
   loading: boolean;
   refreshing: boolean;
   error: string;
+  onReferenceIssue?: (issue: Pick<ScionIssue, "number" | "title">) => void;
 };
-export function ScionTasks({ room, tasks, t, onRefresh, loading, refreshing, error, usersById, currentUserID }: Props) {
+export function ScionTasks({
+  room,
+  tasks,
+  t,
+  onRefresh,
+  loading,
+  refreshing,
+  error,
+  usersById,
+  currentUserID,
+  onReferenceIssue,
+}: Props) {
   const mentionableAgents = scionMentionableAgents(room, usersById, currentUserID);
   const scionRoom = room.type === RoomTypes.scion || room.is_direct;
   const [view, setView] = useState<"flow" | "plan" | "repo">(room.flow ? "flow" : scionRoom ? "repo" : "plan");
@@ -112,6 +124,7 @@ export function ScionTasks({ room, tasks, t, onRefresh, loading, refreshing, err
               url={url}
               t={t}
               mentionableAgents={mentionableAgents}
+              onReferenceIssue={onReferenceIssue}
             />
           )}
         </div>

@@ -867,6 +867,28 @@
   text-align: start;
   cursor: pointer;
 }
+.referenceRow {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.referenceRow .issueRow {
+  flex: 1;
+  min-width: 0;
+}
+.referenceButton {
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: var(--space-2);
+}
+.referenceButton:hover,
+.referenceButton:focus-visible {
+  color: var(--accent-text-strong);
+  background: var(--panel-soft);
+}
 
 .issueRow:hover {
   background: var(--panel-soft);

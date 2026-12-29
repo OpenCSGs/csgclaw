@@ -25,12 +25,14 @@ export function ScionIssueList({
   group,
   t,
   onSelect,
+  onReference,
 }: {
   groups: Map<string, ScionIssue[]>;
   epicTitles: ReadonlyMap<string, string>;
   group: "state" | "agent" | "epic" | "none";
   t: TranslateFn;
   onSelect: (issue: ScionIssue, trigger: HTMLButtonElement) => void;
+  onReference?: (issue: Pick<ScionIssue, "number" | "title">) => void;
 }) {
   // Follow the displayed group order. An issue assigned to multiple agents
   // occupies one slot and stays on the same page under all of its owners.
@@ -64,6 +66,15 @@ export function ScionIssueList({
                     label
                   )}{" "}
                   <span>{items.length}</span>
+                  {group === "epic" && /^#\d+$/.test(key) && onReference && (
+                    <button
+                      type="button"
+                      aria-label={t("scionReferenceIssueToComposer", { number: key })}
+                      onClick={() => onReference({ number: Number(key.slice(1)), title: epicTitle || key })}
+                    >
+                      #
+                    </button>
+                  )}
                 </h3>
               )}
               {rows.map((issue) => (
@@ -73,6 +84,7 @@ export function ScionIssueList({
                   showState={group !== "state"}
                   t={t}
                   onSelect={onSelect}
+                  onReference={onReference}
                 />
               ))}
             </section>

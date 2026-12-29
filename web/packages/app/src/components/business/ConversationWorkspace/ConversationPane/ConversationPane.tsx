@@ -1,4 +1,10 @@
-import { parseComposerSegments, placeCaretAtEnd, renderComposerSegments } from "@/models/composer";
+import {
+  insertComposerSegmentsAtSelection,
+  parseComposerSegments,
+  placeCaretAtEnd,
+  renderComposerSegments,
+} from "@/models/composer";
+import type { ScionIssue } from "@/api/scionRooms";
 import { ScionProgress } from "../ScionProgress";
 import { parseTurnProgress } from "@/models/turnProgress";
 import { conversationCompacting } from "@/models/contextCompaction";
@@ -57,6 +63,25 @@ import {
 } from "@/components/business/ConversationActivityPanel/conversationActivity";
 
 type RoomTaskSlots = { taskPanel?: ReactNode; taskDialog?: ReactNode; taskFooter?: (message: IMMessage) => ReactNode };
+function referenceIssue(props: ConversationPaneProps, issue: Pick<ScionIssue, "number" | "title">) {
+  const editor = props.editorRef.current;
+  const repository = props.conversation.scion_repository;
+  if (!editor || editor.getAttribute("contenteditable") !== "true" || !repository) return;
+  editor.focus();
+  placeCaretAtEnd(editor);
+  insertComposerSegmentsAtSelection([
+    {
+      type: "scion-reference",
+      repository,
+      objectType: "issue",
+      objectID: String(issue.number),
+      label: props.t("scionReferenceIssueLabel", { number: issue.number, title: issue.title }),
+      url: `https://scion.opencsg.com/${repository.replace(/^user\//, "")}/issues/${issue.number}`,
+    },
+    { type: "text", text: " " },
+  ]);
+  editor.dispatchEvent(new Event("input", { bubbles: true }));
+}
 export function ConversationPane(props: ConversationPaneProps) {
   if (!props.conversation.is_direct && isOnDemandConversation(props.conversation)) {
     return <RoomTaskConversation key={props.conversation.id} {...props} />;
@@ -78,6 +103,7 @@ export function ConversationPane(props: ConversationPaneProps) {
             t={props.t}
             onRefresh={() => {}}
             onSelectTask={() => {}}
+            onReferenceIssue={(issue) => referenceIssue(props, issue)}
           />
         }
       />
@@ -142,6 +168,7 @@ function RoomTaskConversation(props: ConversationPaneProps) {
             void query.refetch();
           }}
           onSelectTask={open}
+          onReferenceIssue={(issue) => referenceIssue(props, issue)}
           agents={props.agents ?? []}
           usersById={props.usersById}
           locale={props.locale}
@@ -881,6 +908,7 @@ function ConversationPaneContent({
         locale={locale}
         t={t}
         onReference={tools.onReference}
+        onScionFileReference={tools.onScionFileReference}
         onPreview={(item) => handlePreviewAttachment({ items: [item], index: 0 }, "files")}
         onSources={handleOpenCitation}
         onCollapse={tools.collapse}

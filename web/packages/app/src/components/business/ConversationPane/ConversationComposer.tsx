@@ -287,20 +287,7 @@ export const ConversationComposer = memo(function ConversationComposer({
           onSelect={(name) => onApplySlashCandidate(name)}
         />
       ) : null}
-      {resourcePicker.active ? null : scionReferenceOpen ? (
-        <ScionReferencePicker
-          t={t}
-          repository={scionReferenceRepository || fileScope?.scionRepository}
-          repositories={scionReferenceRepositories}
-          references={scionReferences}
-          activeIndex={scionReferenceIndex}
-          loading={scionReferenceLoading}
-          error={scionReferenceError}
-          onSelect={onApplyScionReference}
-          onSelectRepository={onSelectScionReferenceRepository}
-          onSwitchRepository={onSwitchScionReferenceRepository}
-        />
-      ) : fileScope ? (
+      {resourcePicker.active || scionReferenceOpen ? null : fileScope ? (
         fileMentions.picker
       ) : mentionCandidates.length > 0 ? (
         <MentionPicker users={mentionCandidates} activeIndex={mentionIndex} t={t} onSelect={onApplyMention} />
@@ -357,6 +344,21 @@ export const ConversationComposer = memo(function ConversationComposer({
           handleFiles(files);
         }}
       >
+        {!resourcePicker.active && scionReferenceOpen ? (
+          <ScionReferencePicker
+            className={conversationComposerStyles.scionPicker}
+            t={t}
+            repository={scionReferenceRepository || fileScope?.scionRepository}
+            repositories={scionReferenceRepositories}
+            references={scionReferences}
+            activeIndex={scionReferenceIndex}
+            loading={scionReferenceLoading}
+            error={scionReferenceError}
+            onSelect={onApplyScionReference}
+            onSelectRepository={onSelectScionReferenceRepository}
+            onSwitchRepository={onSwitchScionReferenceRepository}
+          />
+        ) : null}
         <AttachmentDraftStrip
           drafts={attachmentDrafts}
           progress={sendProgress}

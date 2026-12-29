@@ -125,6 +125,7 @@ describe("ConversationComposer working activity", () => {
     });
     await user.click(screen.getByRole("option", { name: /release 评审 · #32 · v2 · 已合入/ }));
     expect(onApplyScionReference).toHaveBeenCalledWith(reference);
+    expect(screen.getByRole("option", { name: /release 评审 · #32/ })).not.toHaveTextContent("demo/project");
   });
 
   it("offers repository switching after a repository is selected", async () => {

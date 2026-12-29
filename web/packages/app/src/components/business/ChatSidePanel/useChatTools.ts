@@ -5,7 +5,7 @@ import type { AgentLike } from "@/models/agents";
 import { isManagerAgent, isNotificationBotAgent } from "@/models/agents";
 import type { IMConversation, TranslateFn, UsersById } from "@/models/conversations";
 import { isDirectConversation } from "@/models/conversations";
-import { insertComposerSegmentsAtSelection, placeCaretAtEnd } from "@/models/composer";
+import { insertComposerSegmentsAtSelection, placeCaretAtEnd, type ComposerSegment } from "@/models/composer";
 import { fileReferenceKey, referenceForPreview, type ComposerFileReference } from "@/models/fileReferences";
 import { conversationActivityAgents } from "@/components/business/ConversationActivityPanel/conversationActivity";
 import type { DocumentPreviewRequest } from "@/components/business/DocumentPreviewPanel";
@@ -118,8 +118,8 @@ export function useChatTools({
     return () => document.removeEventListener("selectionchange", remember);
   }, [editorRef, conversation.id]);
 
-  const onReference = useCallback(
-    (reference: ComposerFileReference) => {
+  const insertReference = useCallback(
+    (segments: ComposerSegment[]) => {
       const saved = selectionRef.current;
       const editor = saved?.editor.isConnected ? saved.editor : editorRef.current;
       if (!editor || editor.getAttribute("contenteditable") === "false") return;
@@ -139,14 +139,24 @@ export function useChatTools({
           selection?.removeAllRanges();
           selection?.addRange(saved.range);
         } else placeCaretAtEnd(editor);
-        insertComposerSegmentsAtSelection([
-          { type: "file", reference, text: `@${reference.label}` },
-          { type: "text", text: " " },
-        ]);
+        insertComposerSegmentsAtSelection([...segments, { type: "text", text: " " }]);
         editor.dispatchEvent(new Event("input", { bubbles: true }));
       });
     },
     [editorRef, patch],
+  );
+
+  const onReference = useCallback(
+    (reference: ComposerFileReference) => {
+      insertReference([{ type: "file", reference, text: `@${reference.label}` }]);
+    },
+    [insertReference],
+  );
+  const onScionFileReference = useCallback(
+    (path: string, url: string) => {
+      insertReference([{ type: "text", text: `@${path} (${url})` }]);
+    },
+    [insertReference],
   );
 
   const openPreview = useCallback(
@@ -202,5 +212,15 @@ export function useChatTools({
     t,
   });
 
-  return { controller, fileScope, onReference, openPreview, openActivity, openSources, collapse, toolbar };
+  return {
+    controller,
+    fileScope,
+    onReference,
+    onScionFileReference,
+    openPreview,
+    openActivity,
+    openSources,
+    collapse,
+    toolbar,
+  };
 }

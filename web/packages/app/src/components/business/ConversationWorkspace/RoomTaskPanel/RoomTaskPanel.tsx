@@ -10,6 +10,7 @@ import { roomTaskGroups, roomTaskState } from "@/models/roomTasks";
 import { agentNameLookup } from "@/models/taskBoard";
 import type { WorkspaceTask } from "@/models/tasks";
 import styles from "./RoomTaskPanel.module.css";
+import type { ScionIssue } from "@/api/scionRooms";
 
 const EMPTY_AGENTS: readonly AgentLike[] = [];
 
@@ -27,6 +28,7 @@ type RoomTaskPanelProps = {
   t: TranslateFn;
   onRefresh: () => void;
   onSelectTask: (taskID: string, anchor: HTMLElement) => void;
+  onReferenceIssue?: (issue: Pick<ScionIssue, "number" | "title">) => void;
 };
 
 export function RoomTaskPanel({
@@ -43,6 +45,7 @@ export function RoomTaskPanel({
   t,
   onRefresh,
   onSelectTask,
+  onReferenceIssue,
 }: RoomTaskPanelProps) {
   const scopedTasks = useMemo(
     () => roomTaskGroups(tasks, roomID).flatMap(({ task, children }) => [task, ...children]),
@@ -63,6 +66,7 @@ export function RoomTaskPanel({
           loading={loading}
           refreshing={refreshing}
           error={error}
+          onReferenceIssue={onReferenceIssue}
         />
       </section>
     );

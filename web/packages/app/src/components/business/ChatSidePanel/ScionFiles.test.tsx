@@ -17,7 +17,11 @@ vi.mock("@/api/scionRooms", () => ({
   scionBrowse: vi.fn(),
 }));
 
-async function openDocs(files: Record<string, Partial<ScionText>>, locale: "zh" | "en" = "zh") {
+async function openDocs(
+  files: Record<string, Partial<ScionText>>,
+  locale: "zh" | "en" = "zh",
+  onReference?: (path: string, url: string) => void,
+) {
   const user = userEvent.setup();
   const t = createTranslator(locale);
   vi.mocked(scionBrowse).mockImplementation(async (_room, _revision, path) => {
@@ -27,12 +31,22 @@ async function openDocs(files: Record<string, Partial<ScionText>>, locale: "zh" 
   });
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <ScionFiles room="r" repo="acme/demo" t={t} />
+      <ScionFiles room="r" repo="acme/demo" t={t} onReference={onReference} />
     </QueryClientProvider>,
   );
   await user.click(await screen.findByRole("button", { name: "docs" }));
   return { user, t };
 }
+
+it("references files and folders at the selected revision", async () => {
+  const onReference = vi.fn();
+  const { user } = await openDocs({ "a.md": { content: "test" } }, "en", onReference);
+  await user.click(await screen.findByRole("button", { name: "Reference a.md in composer" }));
+  expect(onReference).toHaveBeenCalledWith("docs/a.md", "https://scion.opencsg.com/acme/demo/blob/abcdef01/docs/a.md");
+  await user.click(screen.getByRole("button", { name: "Up one level" }));
+  await user.click(await screen.findByRole("button", { name: "Reference docs in composer" }));
+  expect(onReference).toHaveBeenCalledWith("docs", "https://scion.opencsg.com/acme/demo/tree/abcdef01/docs");
+});
 
 it("browses a remote snapshot, resets the path on branch change and labels partial previews", async () => {
   const { user, t } = await openDocs({ "a.md": { content: "remote file", truncated: true } });

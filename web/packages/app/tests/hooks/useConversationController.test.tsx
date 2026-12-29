@@ -904,6 +904,35 @@ describe("useConversationController", () => {
     editor.remove();
   });
 
+  it("retries repository discovery when # is reopened after a failure", async () => {
+    const repositories = vi
+      .spyOn(scionRooms, "scionRepositories")
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ repos: ["acme/demo", "acme/zeta"], truncated: false });
+    const { result } = renderConversationController();
+    const view = () => result.current.conversationViewProps;
+    const editor = document.createElement("div");
+    document.body.append(editor);
+    const sync = (value: string) => {
+      editor.textContent = value;
+      act(() => {
+        view().editorRef.current = editor;
+        window.getSelection()!.collapse(editor.firstChild ?? editor, value.length);
+        view().onSyncComposer();
+      });
+    };
+    sync("#");
+    await waitFor(() => expect(view().scionReferencePicker.scionReferenceError).toBeTruthy());
+    sync("");
+    sync("#");
+    await waitFor(() =>
+      expect(view().scionReferencePicker.scionReferenceRepositories).toEqual(["acme/demo", "acme/zeta"]),
+    );
+    expect(repositories).toHaveBeenCalledTimes(2);
+    repositories.mockRestore();
+    editor.remove();
+  });
+
   it.each([false, undefined])("hides cloud resource selection without a read capability (%s)", (cloudReadAvailable) => {
     const cloud = { ...cloudAgentFixture[0], cloudReadAvailable, type: "csgclaw" };
     const conversation = {

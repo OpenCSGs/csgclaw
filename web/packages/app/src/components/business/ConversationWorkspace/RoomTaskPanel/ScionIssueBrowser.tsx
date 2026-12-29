@@ -46,6 +46,7 @@ export function ScionIssueBrowser({
   t,
   url,
   mentionableAgents,
+  onReferenceIssue,
 }: {
   room: IMConversation;
   nodes: ScionIssue[];
@@ -53,6 +54,7 @@ export function ScionIssueBrowser({
   t: TranslateFn;
   url: string;
   mentionableAgents: IMUser[];
+  onReferenceIssue?: (issue: Pick<ScionIssue, "number" | "title">) => void;
 }) {
   const [search, setSearch] = useState("");
   const [criteria, setCriteria] = useState<IssueFilters>({});
@@ -313,6 +315,7 @@ export function ScionIssueBrowser({
         />
       ) : (
         <ScionIssueList
+          onReference={onReferenceIssue}
           key={JSON.stringify([room.id, query, filter, group, sort, criteria])}
           groups={groups}
           epicTitles={epicTitles}

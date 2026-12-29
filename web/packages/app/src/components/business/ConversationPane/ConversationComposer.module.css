@@ -2,6 +2,12 @@
   position: relative;
 }
 
+.scionPicker:global(.mention-picker) {
+  left: 0;
+  width: 100%;
+  animation: none;
+}
+
 .composer-toolbar {
   display: flex;
   align-items: center;

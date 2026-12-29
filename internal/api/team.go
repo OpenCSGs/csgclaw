@@ -118,7 +118,7 @@ type teamTemplateCreateResult struct {
 }
 
 func (h *Handler) createTeamFromTemplate(r *http.Request, req apitypes.CreateTeamRequest) (teamTemplateCreateResult, error) {
-	if h.agentEngine == nil || h.teamSvc == nil {
+	if h.agentEngine == nil || h.teamSvc == nil || h.participant == nil || h.im == nil {
 		return teamTemplateCreateResult{}, fmt.Errorf("team template creation is unavailable")
 	}
 	if len(strings.TrimSpace(req.RequestID)) > 128 {
@@ -165,6 +165,7 @@ func (h *Handler) createTeamFromTemplate(r *http.Request, req apitypes.CreateTea
 	ctx := agentengine.WithLocalTemplateService(r.Context(), hubSvc)
 	agents := h.agentEngine.Agents()
 	createdIDs := make([]string, 0, len(item.Team.Members))
+	createdParticipants := make(map[string]string, len(item.Team.Members))
 	var skippedByMember []teamTemplateMemberSkippedResources
 	cleanupCreated := func() error {
 		var cleanupErr error
@@ -178,7 +179,13 @@ func (h *Handler) createTeamFromTemplate(r *http.Request, req apitypes.CreateTea
 					continue
 				}
 			}
-			if err := agents.Delete(cleanupCtx, id); err != nil {
+			var err error
+			if participantID := createdParticipants[id]; participantID != "" {
+				_, _, err = h.participant.Delete(cleanupCtx, participant.ChannelCSGClaw, participantID, participant.DeleteOptions{DeleteAgent: participant.DeleteAgentIfUnreferenced})
+			} else {
+				err = agents.Delete(cleanupCtx, id)
+			}
+			if err != nil {
 				cleanupErr = errors.Join(cleanupErr, fmt.Errorf("delete team member %q during rollback: %w", id, err))
 			}
 		}
@@ -216,12 +223,22 @@ func (h *Handler) createTeamFromTemplate(r *http.Request, req apitypes.CreateTea
 		if err != nil {
 			return teamTemplateCreateResult{}, errors.Join(err, cleanupCreated())
 		}
+		createdIDs = append(createdIDs, created.ID)
+		binding, _, err := h.participant.CreateWithStatus(createCtx, participant.CreateRequest{
+			Channel: participant.ChannelCSGClaw, Type: participant.TypeAgent, Name: memberName,
+			AgentBinding: participant.AgentBindingSpec{Mode: participant.BindingModeReuse, AgentID: created.ID},
+		})
+		if binding.ID != "" {
+			createdParticipants[created.ID] = binding.ID
+		}
+		if err != nil {
+			return teamTemplateCreateResult{}, errors.Join(err, cleanupCreated())
+		}
 		if len(memberSkipped) > 0 {
 			skippedByMember = append(skippedByMember, teamTemplateMemberSkippedResources{
 				MemberID: member.ID, MemberName: member.Name, Resources: memberSkipped,
 			})
 		}
-		createdIDs = append(createdIDs, created.ID)
 		memberIDs[member.ID] = created.ID
 	}
 	leadAgentID := memberIDs[item.Team.LeadMemberID]

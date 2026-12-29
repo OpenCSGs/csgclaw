@@ -21,9 +21,9 @@ function fileSize(size: number) {
   if (size < 1048576) return (size / 1024).toFixed(1) + " KB";
   return (size / 1048576).toFixed(1) + " MB";
 }
-type Props = { room: string; repo: string; t: TranslateFn };
+type Props = { room: string; repo: string; t: TranslateFn; onReference?: (path: string, url: string) => void };
 type Location = { path: string; file: boolean; mode?: "preview" | "source" };
-export function ScionFiles({ room, repo, t }: Props) {
+export function ScionFiles({ room, repo, t, onReference }: Props) {
   const [branch, setBranch] = useState("");
   const [location, setLocation] = useState<Location>({ path: "", file: false });
   const refs = useQuery({
@@ -170,19 +170,34 @@ export function ScionFiles({ room, repo, t }: Props) {
             const dir = isDirectory(entry.kind);
             const Icon = dir ? Folder : fileIcon(entry.name);
             return (
-              <button
-                key={entry.name}
-                data-directory={dir}
-                title={entry.name}
-                aria-label={entry.name}
-                className={styles.entry}
-                type="button"
-                onClick={() => setLocation({ path: [path, entry.name].filter(Boolean).join("/"), file: !dir })}
-              >
-                <Icon size={16} />
-                <span>{entry.name}</span>
-                {dir ? <ChevronRight size={14} /> : <small>{fileSize(entry.size)}</small>}
-              </button>
+              <div className={styles.entryRow} key={entry.name}>
+                <button
+                  data-directory={dir}
+                  title={entry.name}
+                  aria-label={entry.name}
+                  className={styles.entry}
+                  type="button"
+                  onClick={() => setLocation({ path: [path, entry.name].filter(Boolean).join("/"), file: !dir })}
+                >
+                  <Icon size={16} />
+                  <span>{entry.name}</span>
+                  {dir ? <ChevronRight size={14} /> : <small>{fileSize(entry.size)}</small>}
+                </button>
+                {onReference && (
+                  <button
+                    type="button"
+                    className={styles.reference}
+                    aria-label={t("scionReferenceFile", { name: entry.name })}
+                    onClick={() => {
+                      const entryPath = [path, entry.name].filter(Boolean).join("/");
+                      const entryURL = `${url}/${dir ? "tree" : "blob"}/${revision}/${entryPath.split("/").map(encodeURIComponent).join("/")}`;
+                      onReference(entryPath, entryURL);
+                    }}
+                  >
+                    @
+                  </button>
+                )}
+              </div>
             );
           })}
         </div>
