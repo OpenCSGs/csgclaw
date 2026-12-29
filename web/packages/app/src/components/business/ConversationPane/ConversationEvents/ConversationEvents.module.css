@@ -59,6 +59,7 @@
 
 .details:not([hidden]) {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
   margin-top: var(--space-1);
 }
@@ -96,4 +97,7 @@
 
 .link {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
 }

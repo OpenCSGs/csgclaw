@@ -2,12 +2,15 @@ package im
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
 
 	"csgclaw/internal/apitypes"
 )
+
+var ErrScionWorkSourceUnavailable = errors.New("the task's source message is unavailable")
 
 // Resolve topics created by older versions without rewriting room history.
 func scionTopicID(source string) string {
@@ -95,7 +98,7 @@ func (s *Service) ScionWorkTopic(roomID, source string) (string, error) {
 	}
 	topic := scionWorkTopic(room, source)
 	if topic == "" {
-		return "", fmt.Errorf("the task's source message is unavailable")
+		return "", ErrScionWorkSourceUnavailable
 	}
 	return topic, nil
 }
@@ -104,8 +107,28 @@ func scionWorkTopic(room *Room, source string) string {
 	if root := scionTopicForSource(room, source); root != "" {
 		return root
 	}
-	if i := messageIndexByID(room.Messages, source); source != "" && i >= 0 && !IsScionCommentNotice(room.Messages[i]) {
+	i := messageIndexByID(room.Messages, source)
+	if source == "" || i < 0 {
+		return ""
+	}
+	notice := room.Messages[i]
+	if !IsScionCommentNotice(notice) {
 		return source
+	}
+	// A first mention on an existing issue has no room topic yet. Use the
+	// public entry for that exact comment, never the Agent's inbox notice.
+	number := ScionIssueNoticeNumber(notice)
+	commentID, _ := notice.Metadata[ScionCommentIDKey].(string)
+	if number <= 0 || commentID == "" || notice.Event == nil || notice.Event.Key != ScionIssueMentionEventKey {
+		return ""
+	}
+	label := fmt.Sprintf("#%d", number)
+	for j := i - 1; j >= 0; j-- {
+		entry := room.Messages[j]
+		if entry.Event != nil && entry.Event.Key == ScionIssueCommentEventKey && entry.Event.Title == label &&
+			entry.SenderID == notice.SenderID && entry.Metadata[ScionCommentIDKey] == commentID {
+			return entry.ID
+		}
 	}
 	return ""
 }

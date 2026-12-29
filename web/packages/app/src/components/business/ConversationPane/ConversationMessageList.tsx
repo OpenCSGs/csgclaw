@@ -310,6 +310,11 @@ const MessageListContent = memo(function MessageListContent({
                   t={t}
                   scionRoom={conversation}
                   currentUserID={currentUserID}
+                  renderThreadAction={(event) =>
+                    threadHasReplies(event.thread) && (
+                      <ThreadReplyCountButton message={event} onOpenThread={onOpenThread} t={t} />
+                    )
+                  }
                 />
               </Fragment>
             );

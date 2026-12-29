@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import type { ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { ScionIssueDetail, ScionReviewDetail } from "@/components/business/ConversationWorkspace/RoomTaskPanel";
 import { Button } from "@/components/ui";
@@ -23,6 +24,7 @@ type ConversationEventsProps = {
   usersById: UsersById;
   scionRoom?: IMConversation;
   currentUserID?: string;
+  renderThreadAction?: (message: IMMessage) => ReactNode;
   inThread?: boolean;
 };
 
@@ -33,6 +35,7 @@ export function ConversationEvents({
   usersById,
   scionRoom,
   currentUserID,
+  renderThreadAction,
   inThread,
 }: ConversationEventsProps) {
   const [expanded, setExpanded] = useState(false);
@@ -96,6 +99,7 @@ export function ConversationEvents({
               >
                 {t(comment?.commentID ? "scionViewComment" : "taskEntryView")}
               </Button>
+              {renderThreadAction?.(message)}
             </span>
           )}
         </div>

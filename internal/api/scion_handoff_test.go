@@ -512,6 +512,74 @@ func TestScionVerdictRetriesNoticeOnly(t *testing.T) {
 	}
 }
 
+func TestScionCreateAndHandoffWithoutExplicitSource(t *testing.T) {
+	for _, mode := range []string{"issue comment", "no message", "unavailable source"} {
+		t.Run(mode, func(t *testing.T) {
+			h, room, remote := repositoryTestRoom(t)
+			h.registerAppRoomTools("agent-manager")
+			client := taskMCPClient(t, h, "agent-manager")
+			remote.issues[1] = scionIssue{Number: 1, State: "open", Lane: "ready"}
+			var source, root string
+			if mode == "unavailable source" {
+				source = "missing"
+			}
+			if mode == "issue comment" {
+				manager, _ := h.im.User(room.CoordinatorID)
+				comment := scionComment{ID: 8006, Body: "@manager Ask QA to plan the tests"}
+				if err := h.sendScionCommentNotice(room, room.CreatedBy, 1, comment, []im.User{manager}); err != nil {
+					t.Fatal(err)
+				}
+				saved, _ := h.im.Room(room.ID)
+				root = saved.Messages[len(saved.Messages)-2].ID
+				source = saved.Messages[len(saved.Messages)-1].ID
+			}
+			conversation := roomToolConversation(t, room.ID, "")
+			for range 2 {
+				args := map[string]any{"operation": "create", "title": "Test plan", "parent": 1}
+				if err := h.scopeAppPlatformRoomConversation("agent-manager", "room_scion_work", conversation, source, args); err != nil {
+					t.Fatal(err)
+				}
+				var in scionWorkInput
+				raw, err := json.Marshal(args)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal(raw, &in); err != nil {
+					t.Fatal(err)
+				}
+				got, err := h.scionConversation(t.Context(), room.ID, "manager", in, false)
+				if err != nil || got.(scionIssue).Number != 2 {
+					t.Fatalf("create: %+v %v", got, err)
+				}
+				handoff := map[string]any{"handoff_issue": 2, "mention_id": "qa", "content": "Plan the tests"}
+				if err := h.bindAutonomousRoomMessage(handoff, "message_send", room.ID, "", source); err != nil {
+					t.Fatal(err)
+				}
+				callTaskTool(t, client, "message_send", handoff, nil)
+			}
+			if root == "" {
+				root = scionKey(room.ID, "event/created/", 2)
+			}
+			thread, err := h.im.GetThread(room.ID, root)
+			if err != nil || len(thread.Replies) != 1 || len(remote.issues) != 2 || h.im.ScionIssueTopic(room.ID, 2) != root {
+				t.Fatalf("expected one child and one handoff under the public event: %+v %v", thread, err)
+			}
+			if _, admitted, err := h.im.AdmitAutonomousNotification(room.ID, thread.Replies[0].ID, "qa"); err != nil || !admitted {
+				t.Fatalf("handoff not delivered to QA: %v", err)
+			}
+			if !strings.Contains(thread.Replies[0].Content, "[#2](https://scion.opencsg.com/acme/demo/issues/2)") {
+				t.Fatal("handoff lost the child issue link")
+			}
+			_, err = h.scionConversation(t.Context(), room.ID, "qa", scionWorkInput{
+				Operation: "comment", Number: 2, Body: "Plan ready",
+			}, false)
+			if err != nil || len(remote.issues[2].Comments) != 1 {
+				t.Fatalf("direct comment without a source: %v", err)
+			}
+		})
+	}
+}
+
 func TestScionCreateFromNoticeUsesOriginalRequest(t *testing.T) {
 	h, room, remote := repositoryTestRoom(t)
 	request, err := h.im.CreateMessage(im.CreateMessageRequest{RoomID: room.ID, SenderID: "admin", Content: "Build my blog"})

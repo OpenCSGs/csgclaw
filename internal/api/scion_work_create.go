@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"csgclaw/internal/apitypes"
+	"csgclaw/internal/im"
 	"csgclaw/internal/roomtask"
 )
 
@@ -72,13 +73,20 @@ func (h *Handler) createScionWork(ctx context.Context, c scionClient, room apity
 		}
 	}
 	topic, err := h.im.ScionWorkTopic(room.ID, in.SourceID)
-	if err != nil {
+	if err != nil && (!repositoryWork || !errors.Is(err, im.ErrScionWorkSourceUnavailable)) {
 		return nil, err
+	}
+	// Repository issues can be created from a comment or without a chat
+	// source. A missing message must not prevent creation.
+	if repositoryWork && topic == "" && in.Parent > 0 {
+		topic = h.im.ScionIssueTopic(room.ID, in.Parent)
 	}
 	// Preserve the keys of earlier task issues so existing retries stay idempotent.
 	workKey := in.Title + "\x00" + in.Path
 	if topic != "" {
 		workKey = topic + "\x00" + workKey
+	} else if repositoryWork && in.Parent > 0 {
+		workKey = fmt.Sprintf("parent:%d\x00%s", in.Parent, workKey)
 	}
 	if in.FlowStage != "" {
 		workKey = "stage\x00" + in.FlowStage
@@ -125,6 +133,12 @@ func (h *Handler) createScionWork(ctx context.Context, c scionClient, room apity
 		}
 		// Preserve a confirmed issue even when assignment failed. A retry must
 		// recover the existing number instead of presenting an empty room.
+		// When no source is available, the existing creation event gives
+		// later handoffs a visible topic without inventing a chat message.
+		created := h.scionIssueEvent(room, actor, issue.Number, "created", "", in.Title, in.OwnerID)
+		if topic == "" {
+			topic = created
+		}
 		if !epic && topic != "" {
 			if err := h.im.LinkScionIssue(room.ID, issue.Number, topic, 0); err != nil {
 				return nil, err
@@ -133,7 +147,6 @@ func (h *Handler) createScionWork(ctx context.Context, c scionClient, room apity
 		if len(assignees) > 0 && !slices.Equal(issue.Assignees, assignees) {
 			return nil, fmt.Errorf("Scion returned issue #%d without the requested assignee; inspect and assign that issue before handing it off", issue.Number)
 		}
-		h.scionIssueEvent(room, actor, issue.Number, "created", "", in.Title, in.OwnerID)
 		return issue, nil
 	}
 	for _, w := range room.ScionWork {

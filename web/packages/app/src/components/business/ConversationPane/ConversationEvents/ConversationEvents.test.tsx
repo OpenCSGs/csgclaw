@@ -111,6 +111,43 @@ it.each([
   }
 });
 
+it.each(["scion_issue_commented", "scion_issue_changed"])(
+  "opens the handoff thread on a grouped %s event",
+  async (key) => {
+    const user = userEvent.setup();
+    const t = createTranslator("zh");
+    const onOpenThread = vi.fn();
+    const root = {
+      ...issue,
+      id: "topic",
+      event: { key, title: "#2" },
+      metadata: { scion_comment_id: "1", scion_action: "created" },
+      thread: { root_id: "topic", reply_count: 1 },
+    };
+    const messages = [changes[0], root];
+    render(
+      <ConversationMessageList
+        conversation={{ id: "room", scion_repository: "demo/project", members: [], messages }}
+        visibleMessages={messages}
+        locale="zh"
+        usersById={usersById}
+        theme="dark"
+        t={t}
+        messageActionBusy=""
+        messageActionFeedback={{}}
+        messageListRef={createRef<HTMLElement>()}
+        onMessageAction={vi.fn()}
+        onOpenThread={onOpenThread}
+        onPreviewUser={vi.fn()}
+      />,
+      { wrapper: createQueryWrapper().wrapper },
+    );
+    await user.click(screen.getByRole("button", { name: "2 条更新：Scion 事件 2 条" }));
+    await user.click(screen.getByRole("button", { name: t("threadReplies", { count: 1 }) }));
+    expect(onOpenThread).toHaveBeenCalledWith(root);
+  },
+);
+
 it("shows a retry when the linked comment is missing and keeps the issue available", async () => {
   const t = createTranslator("en");
   const user = userEvent.setup();

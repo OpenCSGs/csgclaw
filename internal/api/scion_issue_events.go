@@ -13,13 +13,13 @@ import (
 
 // Use the room's passive event stream. No mention, thread root or inbox target
 // is attached; an actual handoff is a separate message from the Agent.
-func (h *Handler) scionIssueEvent(room apitypes.Room, actor string, issue int, action, version, title, assignee string) {
-	h.recordScionIssueEvent(room, actor, issue, action, version, title, assignee, false)
+func (h *Handler) scionIssueEvent(room apitypes.Room, actor string, issue int, action, version, title, assignee string) string {
+	return h.recordScionIssueEvent(room, actor, issue, action, version, title, assignee, false)
 }
 
-func (h *Handler) recordScionIssueEvent(room apitypes.Room, actor string, issue int, action, version, title, assignee string, stopUnconfirmed bool) {
+func (h *Handler) recordScionIssueEvent(room apitypes.Room, actor string, issue int, action, version, title, assignee string, stopUnconfirmed bool) string {
 	if !room.IsScion() {
-		return
+		return ""
 	}
 	if member := remoteMember(room, actor); member.ID != "" {
 		actor = room.CoordinatorID
@@ -53,14 +53,16 @@ func (h *Handler) recordScionIssueEvent(room apitypes.Room, actor string, issue 
 			content = label + " · 用户已要求停止本次执行"
 		}
 	}
-	_, err := h.im.DeliverEvent(im.DeliverEventRequest{
+	event, err := h.im.DeliverEvent(im.DeliverEventRequest{
 		RoomID: room.ID, SenderID: actor, Content: content,
 		MessageID: scionKey(room.ID, "event/"+action+"/"+version, issue),
 		Event:     &im.EventPayload{Key: "scion_issue_changed", ActorID: actor, Title: label}, Metadata: data,
 	})
 	if err != nil {
 		slog.Warn("could not record Scion issue event", "room", room.ID, "issue", issue, "action", action, "error", err)
+		return ""
 	}
+	return event.ID
 }
 
 func (h *Handler) scionClosedEvent(room apitypes.Room, actor string, issue scionIssue) {
