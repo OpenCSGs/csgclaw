@@ -89,9 +89,6 @@ func (h *Handler) createScionWork(ctx context.Context, c scionClient, room apity
 	if in.Blockers == nil {
 		args["blocked_by"] = []int{}
 	}
-	if repositoryWork && in.Path != "" {
-		args["scope_paths"] = []string{in.Path}
-	}
 	if !repositoryWork && !epic {
 		refs, err := scionBranches(ctx, c)
 		if err != nil {
@@ -101,7 +98,6 @@ func (h *Handler) createScionWork(ctx context.Context, c scionClient, room apity
 		if !scionRevision.MatchString(item.Base) {
 			return nil, errors.New("initialize a default branch first")
 		}
-		args["scope_paths"] = []string{in.Path}
 		item.Branch = "task/" + key[:20]
 	}
 	if in.Parent > 0 {

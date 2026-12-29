@@ -33,7 +33,7 @@ func (h *Handler) registerScionRemoteTool(agentID string) {
 	for _, key := range []string{"number", "epic"} {
 		fields[key] = map[string]any{"type": "integer", "minimum": 1}
 	}
-	h.addAppPlatformTool(agentID, "room_scion_remote", "Local coordinator only. Inspect the existing epic graph, ready issues and eligible remote members. Dispatch an agreed ready issue using number, member_id and epic (if applicable). All issue paths are assigned unless a single path is requested. Check status or cancel by issue number. A delivered task still requires review and acceptance before closing or handing off.", fields, []string{"room_id", "operation"}, false, func(ctx context.Context, _ *mcp.CallToolRequest, args map[string]any) (any, error) {
+	h.addAppPlatformTool(agentID, "room_scion_remote", "Local coordinator only. Inspect the existing epic graph, ready issues and eligible remote members. Dispatch an agreed ready issue using number, member_id and epic (if applicable). The worker selects the files needed for the issue. Optionally pass path to request a single file. Check status or cancel by issue number. Request review or testing on this issue before closing it.", fields, []string{"room_id", "operation"}, false, func(ctx context.Context, _ *mcp.CallToolRequest, args map[string]any) (any, error) {
 		id := platformText(args, "room_id")
 		if err := h.requirePlatformRoom(agentID, id); err != nil {
 			return nil, err
@@ -156,17 +156,12 @@ func (h *Handler) scionRemoteOperation(ctx context.Context, id, actor string, in
 	if err = checkScionRemoteReady(ctx, c, in.Epic, in.Number); err != nil {
 		return nil, err
 	}
-	paths := slices.Clone(issue.Paths)
-	if len(paths) == 0 || len(paths) > scionWorkspaceFileLimit {
-		return nil, errors.New("set explicit issue scope paths before dispatch")
-	}
+	var paths []string
 	if in.Path != "" {
-		paths = []string{in.Path}
-	}
-	for i, name := range paths {
-		if file, err := repositoryScionDeliveryPath(issue, name); err != nil || file != name || slices.Contains(paths[:i], name) {
-			return nil, errors.New("invalid remote delivery scope")
+		if file, err := repositoryScionDeliveryPath(scionIssue{}, in.Path); err != nil || file != in.Path {
+			return nil, errors.New("invalid remote delivery path")
 		}
+		paths = []string{in.Path}
 	}
 	_, owner, err := h.activeScionAccount(ctx)
 	if err != nil {
@@ -258,11 +253,15 @@ func checkScionRemoteReady(ctx context.Context, c scionClient, epic, number int)
 }
 
 func scionRemotePrompt(repo string, issue scionIssue, paths []string) (string, error) {
-	data, err := json.Marshal(scionworker.Assignment{
+	assignment := scionworker.Assignment{
 		Kind: scionworker.IssueAssignment, Repository: repo, Issue: issue.Number,
 		Title: issue.Title, Body: issue.Body, Acceptance: issue.Acceptance,
 		Revision: issue.TargetRevision, Paths: paths,
-	})
+	}
+	if len(paths) == 0 {
+		assignment.OutputInstructions = `Return only JSON: {"paths":["src/file.go","src/file_test.go"],"verification":"test results"}. List all new and modified text files needed for this issue as exact repository-relative paths. Exclude secrets, generated output and unrelated files.`
+	}
+	data, err := json.Marshal(assignment)
 	if err != nil || len(data) > scionworker.MaxInput-8192 {
 		return "", errors.New("remote task context too large")
 	}
@@ -458,7 +457,7 @@ func (h *Handler) deliverScionRemoteResult(ctx context.Context, room apitypes.Ro
 		return errors.New("missing or invalid remote delivery")
 	}
 	// Existing assignments may still return a single replacement file.
-	if output.Path != "" && len(output.Files) == 0 && output.Path == task.Path && strings.TrimSpace(output.Content) != "" {
+	if output.Path != "" && len(output.Files) == 0 && strings.TrimSpace(output.Content) != "" {
 		output.Files = []scionworker.File{{Path: output.Path, Content: output.Content}}
 	}
 	if len(output.Files) == 0 || len(output.Files) > scionWorkspaceFileLimit {
@@ -557,14 +556,14 @@ func stageScionRemoteFiles(dir string, issue scionIssue, task apitypes.ScionRemo
 	}
 	defer root.Close()
 	scope := task.Paths
-	if len(scope) == 0 {
+	if len(scope) == 0 && task.Path != "" {
 		scope = []string{task.Path}
 	}
 	paths := make([]string, 0, len(files))
 	for _, file := range files {
 		name, err := repositoryScionDeliveryPath(issue, file.Path)
-		if err != nil || name != file.Path || !slices.Contains(scope, name) || !slices.Contains(issue.Paths, name) || slices.Contains(paths, name) || strings.ContainsRune(file.Content, 0) {
-			return nil, errors.New("remote file outside the assigned scope")
+		if err != nil || name != file.Path || len(scope) > 0 && !slices.Contains(scope, name) || slices.Contains(paths, name) || strings.ContainsRune(file.Content, 0) {
+			return nil, errors.New("invalid remote delivery file")
 		}
 		if err := root.MkdirAll(path.Dir(name), 0700); err != nil {
 			return nil, err

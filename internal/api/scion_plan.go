@@ -129,7 +129,7 @@ func (h *Handler) publishScionPlan(ctx context.Context, c scionClient, room apit
 				if branch == "" {
 					branch = "task/" + scionKey(room.ID, id, 0)[:20]
 				}
-				args := map[string]any{"title": t.Title, "kind": "task", "body": t.Body, "scope_paths": []string{t.ScionPath}, "blocked_by": blockers, "idempotency_key": scionKey(room.ID, id, 0), "acceptance": fmt.Sprintf("%s @ %s", t.ScionPath, branch)}
+				args := map[string]any{"title": t.Title, "kind": "task", "body": t.Body, "blocked_by": blockers, "idempotency_key": scionKey(room.ID, id, 0), "acceptance": fmt.Sprintf("%s @ %s", t.ScionPath, branch)}
 				if err := c.Call(ctx, "issue_create", args, &created); err != nil {
 					return err
 				}

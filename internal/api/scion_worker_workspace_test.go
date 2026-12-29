@@ -71,10 +71,20 @@ func TestScionWorkerWorkspace(t *testing.T) {
 	if err != nil || json.Unmarshal([]byte(raw), &out) != nil || len(out.Files) != 2 || out.Files[0].Path != "a.go" || out.Files[1].Path != "a_test.go" {
 		t.Fatalf("incorrect file selection: %s %v", raw, err)
 	}
+	w.assignment.Paths = nil
+	raw, err = w.delivery(dir, `{"paths":["a.go","a_test.go","unchanged"],"verification":"passed"}`)
+	if err != nil || json.Unmarshal([]byte(raw), &out) != nil || len(out.Files) != 2 || out.Files[1].Path != "a_test.go" || out.Verification != "passed" {
+		t.Fatalf("expected only the selected changes: %s %v", raw, err)
+	}
+	for _, paths := range []string{`["../a.go"]`, `[".env"]`, `["a.go","a.go"]`, `["missing"]`} {
+		if _, err := w.delivery(dir, `{"paths":`+paths+`,"verification":"checked"}`); err == nil {
+			t.Fatalf("accepted invalid delivery %s", paths)
+		}
+	}
 	if err := os.Remove(filepath.Join(dir, "a.go")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.delivery(dir, "checked"); err == nil {
+	if _, err := w.delivery(dir, `{"paths":["a.go"],"verification":"checked"}`); err == nil {
 		t.Fatal("silently omitted a deleted file")
 	}
 }

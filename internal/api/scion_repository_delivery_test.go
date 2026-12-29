@@ -71,8 +71,8 @@ func TestScionBlogDeliveryAndParallelHandoff(t *testing.T) {
 	if remote.commits != 1 || remote.reviews != 1 || len(remote.issues[18].Progress) != 1 {
 		t.Fatal("retry duplicated delivery")
 	}
-	if _, err = handoff("qa", 0); err == nil {
-		t.Fatal("premature notification")
+	if args, err := handoff("qa", 0); err != nil || args["thread_root_id"] != request.ID || !strings.Contains(args["content"].(string), remote.review.Head) {
+		t.Fatal("QA should be able to verify the open review", args, err)
 	}
 	if _, err = handoff("qa", 19); err == nil {
 		t.Fatal("blocked successor")

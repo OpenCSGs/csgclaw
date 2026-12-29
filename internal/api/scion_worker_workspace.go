@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -30,11 +31,11 @@ func prepareScionWorkspace(ctx context.Context, dir, exe, token string, task sci
 		a = scionworker.Assignment{}
 	}
 	if a.Kind != "" {
-		if a.Issue <= 0 || !scionRevision.MatchString(a.Revision) || len(a.Paths) == 0 || len(a.Paths) > scionWorkspaceFileLimit || scionIdentityRepoKey(a.Repository) != scionIdentityRepoKey(task.Repo) {
+		if a.Issue <= 0 || !scionRevision.MatchString(a.Revision) || len(a.Paths) > scionWorkspaceFileLimit || scionIdentityRepoKey(a.Repository) != scionIdentityRepoKey(task.Repo) {
 			return nil, errors.New("invalid Scion assignment")
 		}
 		for _, name := range a.Paths {
-			if _, err := repositoryScionDeliveryPath(scionIssue{}, name); err != nil {
+			if file, err := repositoryScionDeliveryPath(scionIssue{}, name); err != nil || file != name {
 				return nil, err
 			}
 		}
@@ -136,12 +137,28 @@ func (w *scionTaskWorkspace) extract(dir string, input io.Reader) error {
 }
 
 func (w *scionTaskWorkspace) delivery(dir, verification string) (string, error) {
+	paths := w.assignment.Paths
+	if len(paths) == 0 {
+		// Select only files the worker explicitly chose. A snapshot can also
+		// contain test output and temporary files created by build tools.
+		var report struct {
+			Paths        []string `json:"paths"`
+			Verification string   `json:"verification"`
+		}
+		if json.Unmarshal([]byte(verification), &report) != nil || len(report.Paths) == 0 || len(report.Paths) > scionWorkspaceFileLimit || strings.TrimSpace(report.Verification) == "" {
+			return "", errors.New("expected remote delivery paths and verification")
+		}
+		paths, verification = report.Paths, report.Verification
+	}
 	result := scionworker.Delivery{Revision: w.assignment.Revision, Verification: verification}
 	remaining := scionworker.MaxOutput - len(verification)
-	for _, name := range w.assignment.Paths {
+	for i, name := range paths {
+		if file, err := repositoryScionDeliveryPath(scionIssue{}, name); err != nil || file != name || slices.Contains(paths[:i], name) {
+			return "", errors.New("invalid Scion delivery file")
+		}
 		before, existed := w.baseline[name]
 		file, err := filebrowse.OpenFile(dir, name)
-		if !existed && errors.Is(err, os.ErrNotExist) {
+		if len(w.assignment.Paths) > 0 && !existed && errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {

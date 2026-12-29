@@ -21,14 +21,15 @@ const TaskTokenHeader = "X-Scion-Task-Token"
 const IssueAssignment = "csgclaw.issue.v1"
 
 type Assignment struct {
-	Kind       string   `json:"kind"`
-	Repository string   `json:"repository"`
-	Issue      int      `json:"issue"`
-	Title      string   `json:"title"`
-	Body       string   `json:"body"`
-	Acceptance string   `json:"acceptance"`
-	Revision   string   `json:"revision"`
-	Paths      []string `json:"paths"`
+	Kind               string   `json:"kind"`
+	Repository         string   `json:"repository"`
+	Issue              int      `json:"issue"`
+	Title              string   `json:"title"`
+	Body               string   `json:"body"`
+	Acceptance         string   `json:"acceptance"`
+	Revision           string   `json:"revision"`
+	Paths              []string `json:"paths,omitempty"`
+	OutputInstructions string   `json:"output_instructions,omitempty"`
 }
 
 type File struct {

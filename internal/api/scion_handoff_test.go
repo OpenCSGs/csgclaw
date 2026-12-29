@@ -75,7 +75,7 @@ func TestScionHandoffFromIssueCommentPostsOnceInOriginalTaskTopic(t *testing.T) 
 	}
 	child := scionWorkInput{Operation: "create", Kind: "feature", Title: "Collect evidence", Path: "sources.md", OwnerID: "dev", SourceID: original.ID, Parent: epic.Number}
 	item := work("manager", child).(scionIssue)
-	if work("manager", child).(scionIssue).Number != item.Number || len(item.Assignees) != 1 || item.Assignees[0] != h.scionRoomAgentID("dev") || item.Kind != "feature" || item.Parent != epic.Number {
+	if work("manager", child).(scionIssue).Number != item.Number || len(item.Paths) != 0 || len(item.Assignees) != 1 || item.Assignees[0] != h.scionRoomAgentID("dev") || item.Kind != "feature" || item.Parent != epic.Number {
 		t.Fatalf("assignment or hierarchy lost: %+v %+v", item, remote.issues)
 	}
 	next := work("manager", scionWorkInput{Operation: "create", Title: "Verify", Path: "report.md", SourceID: original.ID, Parent: epic.Number, Blockers: []int{item.Number}}).(scionIssue)
@@ -86,7 +86,7 @@ func TestScionHandoffFromIssueCommentPostsOnceInOriginalTaskTopic(t *testing.T) 
 		t.Fatal("closed epic before children were accepted")
 	}
 	for _, op := range []string{"claim", "claim", "progress", "progress", "deliver", "deliver", "close", "close"} {
-		work("dev", scionWorkInput{Operation: op, Number: item.Number, Stage: "test", Progress: "Verified", Content: "Evidence", Outcome: "branch_only"})
+		work("dev", scionWorkInput{Operation: op, Number: item.Number, Stage: "test", Progress: "Verified", Path: "sources.md", Content: "Evidence", Outcome: "branch_only"})
 	}
 	saved, _ := h.im.Room(room.ID)
 	if len(saved.ScionWork) != 0 {
@@ -206,7 +206,7 @@ func TestScionHandoffFromIssueCommentPostsOnceInOriginalTaskTopic(t *testing.T) 
 	denyTaskTool(t, client, "message_send", args)
 
 	for _, op := range []string{"claim", "deliver", "close"} {
-		got := work("qa", scionWorkInput{Operation: op, Number: next.Number, Content: "Accepted", Outcome: "branch_only"}).(scionIssue)
+		got := work("qa", scionWorkInput{Operation: op, Number: next.Number, Path: "report.md", Content: "Accepted", Outcome: "branch_only"}).(scionIssue)
 		if len(got.Assignees) != 0 {
 			t.Fatalf("%s implicitly assigned work during a handoff", op)
 		}
@@ -241,6 +241,50 @@ func TestScionRoomProgressAndHandoff(t *testing.T) {
 	decorateRepositoryProgress(room, &issue)
 	if issue.WorkspaceCommit == commit {
 		t.Fatal("stale review")
+	}
+}
+
+func TestScionOpenReviewHandoffsFromMainChat(t *testing.T) {
+	h, room, remote := repositoryTestRoom(t)
+	h.registerAppRoomTools("agent-manager")
+	client := taskMCPClient(t, h, "agent-manager")
+	ask := func(content string) string {
+		t.Helper()
+		msg, err := h.im.CreateMessage(im.CreateMessageRequest{RoomID: room.ID, SenderID: "admin", Content: content})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return msg.ID
+	}
+	original := ask("Fix #32, test and review before merging")
+	remote.issues[32] = scionIssue{Number: 32, State: "open", Lane: "ready", Paths: []string{"tool/tutorial_lib.py"}}
+	remote.files = map[string]string{}
+	for _, in := range []scionWorkInput{
+		{Operation: "claim", Number: 32, SourceID: original},
+		{Operation: "deliver", Number: 32, Path: "tool/test_tutorial.py", Content: "test", SourceID: original},
+	} {
+		if _, err := h.scionConversation(t.Context(), room.ID, "dev", in, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	followup := ask("How is #32 going?")
+	for _, target := range []string{"qa", "dev"} {
+		args := map[string]any{"room_id": room.ID, "handoff_issue": 32, "mention_id": target, "content": "Check this version"}
+		if err := h.bindAutonomousRoomMessage(args, "message_send", room.ID, "", followup); err != nil {
+			t.Fatal(err)
+		}
+		var sent, retry im.Message
+		callTaskTool(t, client, "message_send", args, &sent)
+		callTaskTool(t, client, "message_send", args, &retry)
+		if sent.ID == "" || sent.ID != retry.ID || sent.RelatesTo == nil || sent.RelatesTo.EventID != original || !strings.Contains(sent.Content, "/commit/"+remote.review.Head) {
+			t.Fatalf("wrong handoff for %s: %+v", target, sent)
+		}
+		if _, admitted, err := h.im.AdmitAutonomousNotification(room.ID, sent.ID, target); err != nil || !admitted {
+			t.Fatalf("handoff not routed to %s: %v", target, err)
+		}
+	}
+	if remote.issues[32].Claim != nil || remote.issues[32].State != "open" || remote.review.State != "open" {
+		t.Fatal("handoffs changed the review or issue")
 	}
 }
 

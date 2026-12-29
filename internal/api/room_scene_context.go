@@ -73,7 +73,7 @@ func (h *Handler) roomSceneContext(room im.Room, request roomtask.TurnContextReq
 	if isScionCoordinator && len(room.ScionRemoteMembers) > 0 {
 		scope["scion_remote_members"] = room.ScionRemoteMembers
 		scope["scion_remote_tasks"] = room.ScionRemoteTasks
-		coordinatorInstructions += "\nUse room_scion_remote to inspect the existing Epic, dispatch ready issues to remote members by member_id, check status and cancel. Preserve existing assignments and claims. Only dispatch agreed file paths. Verify the Review before closing an issue or handing work to downstream owners."
+		coordinatorInstructions += "\nUse room_scion_remote to inspect the existing Epic, dispatch ready issues to remote members by member_id, check status and cancel. Preserve existing assignments and claims. Use the agreed acceptance criteria. Verify the review before closing an issue or starting a dependent issue."
 	}
 	turn := h.sceneEvent(room, request)
 	if notification != nil && len(notification.ScionMentions) > 0 {

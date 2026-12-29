@@ -132,18 +132,18 @@ func (h *Handler) prepareScionHandoff(ctx context.Context, args map[string]any, 
 				return err
 			}
 		}
+		if issue.State == "open" && room.ScionIssueLinks[issue.Number].StopSourceID != "" {
+			return fmt.Errorf("the user stopped #%d. Wait for a fresh assignment before handing off", issue.Number)
+		}
+		// A review or a revision request on this delivery can happen while the
+		// issue is open. Only starting a different issue requires closure.
 		if revision == "" || next > 0 {
-			if room.ScionIssueLinks[issue.Number].StopSourceID != "" {
-				return fmt.Errorf("the user stopped #%d. Wait for a fresh assignment before handing off", issue.Number)
-			}
 			if issue.Kind == "epic" || issue.Lane != "ready" || issue.State != "open" || issue.Claim != nil || issue.Submission != nil || issue.BlockedTriage || issue.EffectiveLane == "blocked" || linkedScionCheckpoint(issue, room.ScionIssueLinks[issue.Number]).Commit != "" {
 				return fmt.Errorf("issue #%d is not ready for assignment", issue.Number)
 			}
 			if _, err := repositoryInputVersions(ctx, c, room, issue); err != nil {
 				return err
 			}
-		} else if issue.State == "open" && target != room.CoordinatorID {
-			return fmt.Errorf("send #%d to the coordinator for acceptance. Wait for closure before notifying downstream owners", number)
 		}
 	} else {
 		c, err := h.connectScionAsAgent(ctx, room, actor)

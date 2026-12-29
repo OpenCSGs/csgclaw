@@ -23,7 +23,9 @@ func TestScionWorkspaceFilesReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	remote.files = map[string]string{}
-	remote.issues[38] = scionIssue{Number: 38, State: "open", Lane: "ready"}
+	// An existing issue may list only the implementation, even when tests
+	// and other files are required for acceptance.
+	remote.issues[38] = scionIssue{Number: 38, State: "open", Lane: "ready", Paths: []string{"src/index.ts"}}
 	remote.issues[40] = scionIssue{Number: 40, State: "open", Lane: "ready"}
 	remote.deps[40] = []int{38}
 	if err := os.MkdirAll(filepath.Join(root, "draft", "src"), 0700); err != nil {
@@ -117,7 +119,7 @@ func TestScionWorkspaceFilesReview(t *testing.T) {
 	}
 }
 
-func TestScionWorkspaceFilesStayInScope(t *testing.T) {
+func TestScionWorkspaceFilesValidatePaths(t *testing.T) {
 	root := t.TempDir()
 	room := apitypes.Room{Configuration: &taskconfig.Config{WorkspaceDir: root}}
 	for name, content := range map[string]string{".env": "secret", ".gitignore": "dist/", "file": "text", "other": "not in scope", "binary": "a\x00b", "invalid": "\xff"} {
@@ -143,9 +145,8 @@ func TestScionWorkspaceFilesStayInScope(t *testing.T) {
 	}
 	for _, input := range []scionWorkInput{
 		{WorkspaceFiles: []string{"file", "file"}},
-		{WorkspaceFiles: []string{"file", "other"}},
-		{WorkspaceFiles: []string{"file", "binary"}},
-		{WorkspaceFiles: []string{".gitignore"}},
+		{WorkspaceFiles: []string{"file", ".env"}},
+		{WorkspaceFiles: []string{"file", "../other"}},
 		{WorkspaceFiles: []string{"file"}, WorkspaceSubdir: "../" + filepath.Base(root)},
 		{WorkspaceFiles: make([]string, scionWorkspaceFileLimit+1)},
 	} {

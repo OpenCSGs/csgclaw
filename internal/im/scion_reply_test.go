@@ -339,7 +339,11 @@ func TestScionGuideUpgradesOnlyGeneratedAssignmentRules(t *testing.T) {
 		if !strings.Contains(current, tc.want) {
 			t.Fatalf("missing optional assignment guidance in %s", tc.locale)
 		}
-		for _, handoff := range []string{tc.handoff, tc.oldHandoff} {
+		acceptanceOnly := acceptanceOnlyGuideZH
+		if tc.locale == "en" {
+			acceptanceOnly = acceptanceOnlyGuideEN
+		}
+		for _, handoff := range []string{tc.handoff, tc.oldHandoff, acceptanceOnly} {
 			for _, tail := range []string{"", "\n\nTeam rules.\n\nKeep this text."} {
 				stored := tc.prefix + handoff + tail
 				room.CollaborationGuide = stored

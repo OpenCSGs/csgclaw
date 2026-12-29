@@ -5,6 +5,7 @@ import { afterEach, vi } from "vitest";
 import { SCION_PAGE_SIZE_STORAGE_KEY } from "@/shared/storage/keys";
 import { normalizeTaskList } from "@/models/tasks";
 import { createTranslator } from "@/shared/i18n";
+import { changeScionTask, listScionAgents } from "@/api/scionRegistry";
 import {
   approveFlowStage,
   approveScion,
@@ -22,6 +23,12 @@ import {
 } from "@/api/scionRooms";
 import { ScionTasks } from "./ScionTasks";
 import { ScionPlan } from "./ScionPlan";
+
+vi.mock("@/api/scionRegistry", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/scionRegistry")>()),
+  listScionAgents: vi.fn(),
+  changeScionTask: vi.fn(),
+}));
 
 vi.mock("@/api/scionRooms", () => ({
   roomFlow: vi.fn(),
@@ -134,6 +141,58 @@ it("shows native progress without a delivery file panel in repository issue deta
   expect(screen.queryByText(t("scionDeliveredFiles"))).not.toBeInTheDocument();
   await user.click(screen.getByText(t("scionIssueProgressHistory")));
   expect(screen.getByRole("link", { name: "abcdef01" })).toBeVisible();
+});
+
+it("dispatches an issue without a file list to a remote agent", async () => {
+  const user = userEvent.setup();
+  const member = { id: "scion_remote:dev", agent_id: "dev", name: "Dev", created_by: "alice" };
+  vi.mocked(scionIssue).mockResolvedValueOnce({
+    title: "历史交付",
+    number: 7,
+    state: "open",
+    board_lane: "ready",
+    layer: 0,
+    critical: false,
+  });
+  vi.mocked(listScionAgents).mockResolvedValue({
+    owner: "alice",
+    agents: [
+      {
+        ...member,
+        canonical_name: "alice/dev",
+        display_name: "Dev",
+        description: "",
+        namespace: "alice",
+        favorite: false,
+        capacity: { online_workers: 1, schedulable_slots: 1 },
+        intake: { state: "accepting" },
+        repo_scope_policy: { mode: "namespace_all" },
+        version_detail: {},
+      },
+    ],
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ScionTasks
+        room={{ ...room, scion_remote_members: [member] }}
+        tasks={[]}
+        t={t}
+        onRefresh={() => {}}
+        refreshing={false}
+        loading={false}
+        error=""
+      />
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByText(t("scionIssues")));
+  await user.click(await screen.findByRole("button", { name: "#7 历史交付" }));
+  const panel = await screen.findByRole("region", { name: t("scionRemoteDispatch") });
+  const button = within(panel).getByRole("button", { name: t("scionRemoteDispatch") });
+  expect(button).toBeDisabled();
+  await user.click(within(panel).getByRole("combobox", { name: t("scionRemoteSelection") }));
+  await user.click(await screen.findByRole("option", { name: "Dev · " + t("scionAvailable") }));
+  await user.click(button);
+  expect(changeScionTask).toHaveBeenCalledWith("r", 7, { operation: "dispatch", member_id: member.id });
 });
 
 it.each(["zh", "en"] as const)(

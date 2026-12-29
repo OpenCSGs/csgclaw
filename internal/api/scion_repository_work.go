@@ -705,8 +705,9 @@ func repositoryInputVersions(ctx context.Context, c scionClient, room apitypes.R
 		if source.Number != r.Number || source.State != "closed" || source.Reason != "completed" || source.Claim != nil {
 			return nil, fmt.Errorf("prerequisite #%d is not completed", r.Number)
 		}
-		revision := linkedScionCheckpoint(source, room.ScionIssueLinks[r.Number]).Commit
-		if len(source.Paths) > 0 && revision == "" {
+		link := room.ScionIssueLinks[r.Number]
+		revision := linkedScionCheckpoint(source, link).Commit
+		if revision == "" && (link.Receipt != "" || link.Review > 0 || len(source.Paths) > 0) {
 			return nil, fmt.Errorf("prerequisite #%d has no confirmed file revision", r.Number)
 		}
 		inputs[r.Number] = revision
@@ -958,12 +959,13 @@ func verifyResumedScionBranch(refs scionRefs, branch, target, base, commit strin
 
 func repositoryScionDeliveryPath(issue scionIssue, path string) (string, error) {
 	path = strings.TrimSpace(path)
+	// Older issues can supply a default for single-file deliveries. Scion
+	// scope_paths describe scheduling overlap, not a delivery allowlist.
 	if path == "" && len(issue.Paths) == 1 {
 		path = issue.Paths[0]
 	}
-	if path == "" || (len(issue.Paths) > 0 && !slices.Contains(issue.Paths, path)) ||
-		path != ".gitignore" && checkScionPlan([]roomtask.PlanItem{{ScionPath: path}}, "") != nil {
-		return "", errors.New("choose an allowed repository-relative file path for this issue")
+	if path == "" || path != ".gitignore" && checkScionPlan([]roomtask.PlanItem{{ScionPath: path}}, "") != nil {
+		return "", errors.New("choose a visible repository-relative file path")
 	}
 	return path, nil
 }

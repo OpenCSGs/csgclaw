@@ -82,7 +82,7 @@ func remoteDispatchFixture(t *testing.T) (*Handler, apitypes.Room, *scionRegistr
 		t.Fatal(err)
 	}
 	repo.issues[1] = scionIssue{Number: 1, Kind: "epic", State: "open"}
-	repo.issues[2] = scionIssue{Number: 2, Parent: 1, Title: "Implement", State: "open", Lane: "ready", Paths: []string{"pkg/demo.go"}}
+	repo.issues[2] = scionIssue{Number: 2, Parent: 1, Title: "Implement", State: "open", Lane: "ready"}
 	repo.issues[3] = scionIssue{Number: 3, Parent: 1, State: "open", Lane: "ready"}
 	repo.deps[3] = []int{2}
 	f.output = fmt.Sprintf(`{"path":"pkg/demo.go","revision":"%s","content":"package demo","verification":"checked"}`, repo.branches["trunk"])
@@ -135,15 +135,15 @@ func TestScionRemoteDispatchAndReview(t *testing.T) {
 func TestScionRemoteMultiFileReview(t *testing.T) {
 	h, room, f := remoteDispatchFixture(t)
 	issue := f.issues[2]
-	issue.Paths = []string{"pkg/demo.go", "pkg/demo_test.go"}
+	issue.Paths = []string{"pkg/demo.go"}
 	f.issues[2] = issue
 	in := scionRemoteRequest{Operation: "dispatch", Number: 2, MemberID: room.ScionRemoteMembers[0].ID}
 	if _, err := h.scionRemoteOperation(t.Context(), room.ID, "manager", in); err != nil {
 		t.Fatal(err)
 	}
 	var a scionworker.Assignment
-	if err := json.Unmarshal([]byte(f.invoked["prompt"].(string)), &a); err != nil || len(a.Paths) != 2 || a.Kind != scionworker.IssueAssignment {
-		t.Fatal("expected both issue paths in the assignment")
+	if err := json.Unmarshal([]byte(f.invoked["prompt"].(string)), &a); err != nil || len(a.Paths) != 0 || a.Kind != scionworker.IssueAssignment || a.OutputInstructions == "" {
+		t.Fatal("expected the worker to select the files for delivery")
 	}
 	live, _ := h.im.Room(room.ID)
 	task := live.ScionRemoteTasks[2]
@@ -170,6 +170,9 @@ func TestScionRemoteDispatchGuards(t *testing.T) {
 			}
 			f.issues[2] = issue
 			in := scionRemoteRequest{Operation: "dispatch", Number: 2, Epic: 1, MemberID: room.ScionRemoteMembers[0].ID}
+			if kind == "wrong path" {
+				in.Path = "pkg/demo.go"
+			}
 			_, err := h.scionRemoteOperation(t.Context(), room.ID, "manager", in)
 			if kind == "assigned" || kind == "blocked" {
 				if err == nil || f.claims != 0 || f.calls != 0 {

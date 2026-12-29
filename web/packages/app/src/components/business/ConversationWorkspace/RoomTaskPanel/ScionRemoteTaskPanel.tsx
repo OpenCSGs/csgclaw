@@ -37,7 +37,6 @@ export function ScionRemoteTaskPanel({
   const [confirm, setConfirm] = useState(false);
   const task = issue.remote_task;
   const active = task && ["working", "dispatching", "delivering"].includes(task.state);
-  const paths = issue.scope_paths ?? [];
   const ready =
     enabled &&
     !active &&
@@ -111,7 +110,7 @@ export function ScionRemoteTaskPanel({
           </Button>
         </div>
       )}
-      {ready && paths.length > 0 && (
+      {ready && (
         <>
           <Field label={t("scionRemoteSelection")}>
             <Select
@@ -122,13 +121,6 @@ export function ScionRemoteTaskPanel({
               placeholder={t("scionRemoteSelection")}
               disabled={mutation.isPending || registry.isFetching}
             />
-          </Field>
-          <Field label={t("scionRemotePath")}>
-            <ul className="break-all">
-              {paths.map((value) => (
-                <li key={value}>{value}</li>
-              ))}
-            </ul>
           </Field>
           <small>{t("scionRemoteTaskHint")}</small>
           <Button
@@ -142,7 +134,6 @@ export function ScionRemoteTaskPanel({
           </Button>
         </>
       )}
-      {ready && !paths.length && <small>{t("scionRemoteScopeMissing")}</small>}
       {registry.isError && <InlineError>{t("scionRegistryFailed")}</InlineError>}
       {mutation.isError && <InlineError>{t("scionRemoteTaskFailed")}</InlineError>}
     </section>

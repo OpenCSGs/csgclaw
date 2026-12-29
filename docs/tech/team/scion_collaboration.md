@@ -44,8 +44,8 @@
 
 需要把修改交付到仓库时，使用「Scion 议题」中的「派给远端智能体」。
 
-1. 选择开放、已就绪、未指派、无人认领且尚未提交交付的执行议题，写明验收条件和交付文件路径。目标成员须有仓库资格、在线接单且有空闲槽位。
-2. 发布端按议题的目标版本准备独立的临时仓库快照。Codex 可以在其中修改文件、运行测试。普通聊天只返回回答。议题派工会回传交付范围内新增或修改的 UTF-8 文本文件和验证说明，允许一次交付多个文件。
+1. 选择开放、已就绪、未指派、无人认领且尚未提交交付的执行议题，写明验收条件。目标成员须有仓库资格、在线接单且有空闲槽位。
+2. 发布端按议题的目标版本准备独立的临时仓库快照。Codex 可以在其中修改文件、运行测试。普通聊天只返回回答。议题派工时，远端成员列出本次新增或修改的 UTF-8 文本文件，并附验证说明。可以一次交付多个文件。
 3. CSGClaw 核对认领、目标版本和文件路径，再提交变更并创建评审。看到「已提交 Review」后，队长核验结果，确认合入后关闭议题，再通知下游。若显示「请核对任务和交付记录」，先检查原任务及评审状态再决定是否重试。
 
 ## 单聊和协作空间中的议题管理
@@ -133,12 +133,18 @@ A 在 `#31` 留下交付和验证记录，通知队长验收。队长核对评�
 - 执行议题默认用 `task`。任务语义明确时，新增能力用 `feature`，缺陷修复用 `bug`，维护工作用 `chore`，决策记录用 `decision`。
 - `parent` 表示归属，`blocked_by` 表示开工前置条件。示例中 `#31` 和 `#32` 可以同属一个 Epic，只有 `#32` 填 `blocked_by: [31]`。无依赖且已就绪的工作可以并行分给不同成员。
 
+## 在同一张议题上交付、验收和返工
+
+CSGClaw 建单时不设置 `scope_paths`。在无预设流程的房间，成员可以用 `workspace_files` 一起提交实现和测试文件，即使旧议题只列出了实现文件。交付时明确列出本次需要提交的文件。仓库授权由 Scion 检查。
+
+例如，开发已提交 #32，评审仍开放。队长可以在原话题分别通知 QA 复测和 Reviewer 审阅，或请原开发补改。用 `message_send` 传 `handoff_issue=32`、接收人的 `mention_id`，在正文写明评审号、版本和下一步。逐条确认发送结果。失败时只重试对应的通知。
+
 ## 博客需求交付后，前端和后端怎样开工
 
 在没有预设流程的房间里，产品经理负责需求文档 #18，前端 #19 和后端 #20 都要等 #18 完成。
 
-1. 产品经理认领 #18，写好 `deliveries/blog-spec.md`，调用 `deliver`。CSGClaw 保存文件，创建评审，把评审提交到 #18，再读回核对。产品经理检查返回的 `workspace_commit` 和 `workspace_review`，在 #18 留一条交付记录，在原话题只通知队长验收。
-2. 队长按提交号检查内容。需要修改时，在 #18 一次写清这一版的问题。原提交人用 `resume` 继续修改，再交付新版。验收通过后，队长核对评审已合入目标分支，再关闭 #18。仍在排队或等待批准时，先等评审结果。
+1. 产品经理认领 #18，写好 `deliveries/blog-spec.md`，调用 `deliver`。CSGClaw 保存文件，创建评审，把评审提交到 #18，再读回核对。产品经理检查返回的 `workspace_commit` 和 `workspace_review`，在 #18 留一条交付记录，在原话题通知队长和需要参与验收的成员。
+2. 队长按提交号检查内容。需要修改时，在 #18 一次写清这一版的问题，再在原话题通知原提交人。原提交人用 `resume` 继续修改，再交付新版。验收通过后，队长核对评审已合入目标分支，再关闭 #18。仍在排队或等待批准时，先等评审结果。
 3. 队长分别检查 #19、#20。两项都就绪就分别通知两人。如果 #20 还缺别的材料，先通知前端。前端的问题写在 #19，跨前后端的讨论留在原话题。
 
 旧房间里若 #18 已有文件和提交号，仍显示可认领且没有关联评审，先核对文件和分支最新提交。确认这是要交付的版本后，负责人重新认领 #18，用现有的 `branch` 和完整 `revision` 调用 `deliver`，保留原文件和下游依赖。已有评审时先用 `review_status` 查询。重启后可查看已提交的评审，继续修改所需的临时凭据仅在原进程中保留。
@@ -167,15 +173,15 @@ CSGClaw 确认本地执行已停后，使用原认领者的工作句柄调用 Sc
 | 动作 | 工具 |
 | --- | --- |
 | 查仓库议题、某张议题及其评论 | `room_scion_inspect`，用 `issues` 或 `issue` |
-| 创建议题 | `room_scion_work create`，按需填写 `kind`、`parent`、`blocked_by`。无预设流程的执行议题可选填 `owner_id` 和 `path`。有预设流程时指定 `flow_stage` 和 `path`，由阶段决定负责人 |
+| 创建议题 | `room_scion_work create`，按需填写 `kind`、`parent`、`blocked_by`。无预设流程的执行议题可选填 `owner_id`，交付时再列出文件。有预设流程时指定 `flow_stage` 和 `path`，由阶段决定负责人 |
 | 查询同事的 Scion 账号 | `room_scion_people`，`subject` 核对准确账号，或 `query` 搜索账号和显示名称的前缀；重名时保留候选供用户选择 |
 | 修改人类负责人、标题、标签等字段 | 单聊和协作空间均可用 `room_scion_tools` 查询参数，再通过 `room_scion_call` 调用原生 `issue_update`，回读确认结果 |
 | 指派或更换本地 Agent 负责人 | 无预设流程时，队长用 `room_scion_work assign`，填写原议题的 `number` 和房间 Agent 的 `owner_id`。队长可提前指派受阻议题。委托身份到期后，重新指派会写入当前身份。 |
-| 查询和派发远端任务 | 普通 Scion 房间的本地队长用 `room_scion_remote`，传 `room_id` 和 `operation`。用 `inspect` 查询合格成员、依赖图和就绪议题。用 `dispatch` 传议题 `number` 和 `member_id`（`scion_remote:<agent_id>`），按需传 `epic`。默认使用议题的全部交付路径，传 `path` 可限定其中一个文件。用 `status` 查看房间任务，用 `cancel` 加议题 `number` 取消执行中的任务。 |
+| 查询和派发远端任务 | 普通 Scion 房间的本地队长用 `room_scion_remote`，传 `room_id` 和 `operation`。用 `inspect` 查询合格成员、依赖图和就绪议题。用 `dispatch` 传议题 `number` 和 `member_id`（`scion_remote:<agent_id>`），按需传 `epic`。默认由远端成员选择本次交付文件，传 `path` 可限定一个文件。用 `status` 查看房间任务，用 `cancel` 加议题 `number` 取消执行中的任务。 |
 | 认领、更新进度、提交交付 | `room_scion_work`，依次用 `claim`、`progress`、`deliver` |
 | 无预设流程时跟进交付 | `deliver` 默认提交评审。只有明确要求只交分支时才传 `outcome=branch_only`。用 `review_status` 查状态，`merge_review` 合入，确认已合入后用 `close` 关闭议题 |
 | 在议题里记录交付证据 | `room_scion_work comment` 填本议题编号和正文。无预设流程时用 `comment_kind` 标记交付、通过或要求修改（`delivery`、`accepted`、`changes_requested`），`revision` 填完整提交号，留空 `mention_ids`。同一成员对同一版本的同类结论只保留一次。新问题省略 `comment_kind`，可用 `mention_ids` 提问 |
-| 在原任务群话题交接 | `message_send` 用 `handoff_issue` 填交付议题号，`mention_id` 填接收人。无预设流程时，通知下游开工还需传 `next_issue`，例如前端收到的交接用 `handoff_issue=18` 和 `next_issue=19` |
+| 在原任务群话题交接 | `message_send` 用 `handoff_issue` 填交付议题号，`mention_id` 填接收人。同一议题的测试、评审、返工可在关闭前直接通知。通知下游开工还需传 `next_issue`，例如前端收到的交接用 `handoff_issue=18` 和 `next_issue=19` |
 | 在关联话题协调 | `message_send`，用 `thread_root_id` 选择可见的关联消息，用 `mention_id` 指定接收人 |
 | 在主屏请用户决定或报告结果 | 用 `message_send` 和用户的 `mention_id` 提问。队长用 `room_scion_work report` 汇报结果或待处理的合入事项 |
 
