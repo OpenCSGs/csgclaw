@@ -9955,7 +9955,7 @@ export const messages = {
       app_oauth_cancelled: "Authorization was cancelled. Start sign-in again.",
       app_oauth_failed: "Authorization did not complete. Try again.",
       app_oauth_callback_unavailable: "Open CSGClaw from localhost to sign in to this connector.",
-      app_oauth_discovery_failed: "Could not load the provider\'s authorization configuration. Try again.",
+      app_oauth_discovery_failed: "Could not load the provider's authorization configuration. Try again.",
       app_oauth_token_failed: "Could not obtain authorization credentials. Try again.",
       app_oauth_config_changed: "Connection settings changed. Sign in again.",
       app_resource_disabled: "This Connector is disabled globally. Enable it from the resources page.",
