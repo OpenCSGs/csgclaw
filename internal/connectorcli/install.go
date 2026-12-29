@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -39,6 +40,16 @@ type Installer struct {
 	Root            string
 	Client          *http.Client
 	PreinstalledDir string
+	downloadBudget  time.Duration
+}
+
+const defaultArchiveDownloadBudget = 5 * time.Minute
+
+func (i Installer) archiveDownloadBudget() time.Duration {
+	if i.downloadBudget > 0 {
+		return i.downloadBudget
+	}
+	return defaultArchiveDownloadBudget
 }
 
 func (i Installer) Install(ctx context.Context, progress func(string)) (Package, error) {
@@ -190,27 +201,39 @@ func verifyPackage(ctx context.Context, p Package) error {
 }
 
 func (i Installer) downloadArchive(ctx context.Context, archive Archive, limit int64) ([]byte, error) {
+	budgetCtx, cancel := context.WithTimeout(ctx, i.archiveDownloadBudget())
+	defer cancel()
 	var details []string
-	checksumFailed := false
+	attempts := 0
+	checksumFailures := 0
 	for _, rawURL := range archive.candidateURLs() {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		data, err := i.download(ctx, rawURL, archive.SHA256, limit)
+		if err := budgetCtx.Err(); err != nil {
+			details = append(details, downloadFailureDetail(rawURL, err))
+			break
+		}
+		data, err := i.download(budgetCtx, rawURL, archive.SHA256, limit)
 		if err == nil {
 			return data, nil
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		attempts++
+		if budgetCtx.Err() != nil {
+			details = append(details, downloadFailureDetail(rawURL, err))
+			break
+		}
 		var operationErr *OperationError
 		if errors.As(err, &operationErr) && operationErr.Code == "cli_checksum_mismatch" {
-			checksumFailed = true
+			checksumFailures++
 		}
 		details = append(details, downloadFailureDetail(rawURL, err))
 	}
 	code := "cli_download_failed"
-	if checksumFailed {
+	if attempts > 0 && checksumFailures == attempts {
 		code = "cli_checksum_mismatch"
 	}
 	return nil, &OperationError{Code: code, Detail: clipDiagnostic(strings.Join(details, "; "))}
@@ -232,11 +255,22 @@ func downloadFailureDetail(rawURL string, err error) string {
 		}
 		cause = next
 	}
-	reason := strings.TrimSpace(cause.Error())
+	reason := ""
 	var operationErr *OperationError
-	if errors.As(cause, &operationErr) && operationErr.Code == "cli_checksum_mismatch" {
+	if errors.As(err, &operationErr) && operationErr.Code == "cli_checksum_mismatch" {
 		reason = "checksum mismatch"
+	} else {
+		var dnsErr *net.DNSError
+		if errors.As(cause, &dnsErr) {
+			reason = dnsErr.Err
+			if dnsErr.IsTimeout {
+				reason = "DNS lookup timed out"
+			}
+		} else {
+			reason = cause.Error()
+		}
 	}
+	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		reason = "download failed"
 	}

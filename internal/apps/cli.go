@@ -743,7 +743,7 @@ func (s *Service) executeCLI(id string) {
 			if op.ErrorCode != "" {
 				// Never log command output, browser links or provider responses.
 				attrs := []any{"app_id", r.AppID, "installation_id", id, "action", op.Action, "stage", op.FailureStage, "code", op.ErrorCode}
-				if commandErr != nil && commandErr.Detail != "" && op.ErrorCode == commandErr.Code {
+				if commandErr != nil && commandErr.Detail != "" {
 					attrs = append(attrs, "detail", commandErr.Detail)
 				}
 				slog.Warn("CLI connector operation failed", attrs...)

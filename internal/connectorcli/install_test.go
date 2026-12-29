@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -354,6 +355,76 @@ func TestDownloadArchiveReportsChecksumMismatchWhenNoSourceMatches(t *testing.T)
 	}
 	if strings.Count(operationErr.Detail, "checksum mismatch") != 2 {
 		t.Fatalf("detail=%q", operationErr.Detail)
+	}
+}
+
+func TestDownloadArchiveReportsDownloadFailureForMixedFailures(t *testing.T) {
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("corrupted primary"))
+	}))
+	defer primary.Close()
+	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer mirror.Close()
+	archive := Archive{URL: primary.URL + "/fixture?token=secret", FallbackURLs: []string{mirror.URL + "/fixture"}, SHA256: strings.Repeat("0", 64)}
+	_, err := (Installer{Client: primary.Client()}).downloadArchive(context.Background(), archive, 1024)
+	var operationErr *OperationError
+	if !errors.As(err, &operationErr) || operationErr.Code != "cli_download_failed" {
+		t.Fatalf("error=%v", err)
+	}
+	if !strings.Contains(operationErr.Detail, "checksum mismatch") || !strings.Contains(operationErr.Detail, "HTTP 503") {
+		t.Fatalf("detail=%q", operationErr.Detail)
+	}
+	if strings.Contains(operationErr.Detail, "token") || strings.Contains(operationErr.Detail, "secret") {
+		t.Fatalf("detail leaked URL query: %q", operationErr.Detail)
+	}
+}
+
+func TestDownloadArchiveEnforcesOverallBudget(t *testing.T) {
+	primary := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer primary.Close()
+	var mirrorHits atomic.Int32
+	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mirrorHits.Add(1)
+		_, _ = w.Write([]byte("unexpected"))
+	}))
+	defer mirror.Close()
+	archive := Archive{URL: primary.URL + "/fixture", FallbackURLs: []string{mirror.URL + "/fixture"}, SHA256: strings.Repeat("0", 64)}
+	start := time.Now()
+	_, err := (Installer{Client: primary.Client(), downloadBudget: 150 * time.Millisecond}).downloadArchive(context.Background(), archive, 1024)
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("download took %s; budget was not enforced", elapsed)
+	}
+	var operationErr *OperationError
+	if !errors.As(err, &operationErr) || operationErr.Code != "cli_download_failed" {
+		t.Fatalf("error=%v", err)
+	}
+	if !strings.Contains(operationErr.Detail, "127.0.0.1") || !strings.Contains(operationErr.Detail, "deadline") {
+		t.Fatalf("detail=%q", operationErr.Detail)
+	}
+	if mirrorHits.Load() != 0 {
+		t.Fatalf("mirror hits=%d after overall budget expired", mirrorHits.Load())
+	}
+}
+
+func TestDownloadFailureDetailSanitizesDNSResolverAddress(t *testing.T) {
+	err := fmt.Errorf("download: %w", &net.DNSError{Err: "no such host", Name: "mirror.example", Server: "192.168.1.53:53"})
+	detail := downloadFailureDetail("https://mirror.example/file.zip?token=secret", err)
+	if detail != "mirror.example: no such host" {
+		t.Fatalf("detail=%q", detail)
+	}
+	if strings.Contains(detail, "192.168.1.53") || strings.Contains(detail, "secret") {
+		t.Fatalf("detail leaked internal resolver or query: %q", detail)
+	}
+}
+
+func TestArchiveCandidateURLsDeduplicates(t *testing.T) {
+	archive := Archive{URL: "https://a.example/x", FallbackURLs: []string{"https://a.example/x", "", "https://b.example/y"}}
+	if got := strings.Join(archive.candidateURLs(), "|"); got != "https://a.example/x|https://b.example/y" {
+		t.Fatalf("candidate URLs = %q", got)
 	}
 }
 

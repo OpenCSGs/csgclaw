@@ -130,8 +130,21 @@ func (s InstallSpec) Validate() error {
 }
 func (a Archive) candidateURLs() []string {
 	urls := make([]string, 0, 1+len(a.FallbackURLs))
-	urls = append(urls, a.URL)
-	urls = append(urls, a.FallbackURLs...)
+	seen := make(map[string]struct{}, 1+len(a.FallbackURLs))
+	add := func(raw string) {
+		if raw == "" {
+			return
+		}
+		if _, exists := seen[raw]; exists {
+			return
+		}
+		seen[raw] = struct{}{}
+		urls = append(urls, raw)
+	}
+	add(a.URL)
+	for _, raw := range a.FallbackURLs {
+		add(raw)
+	}
 	return urls
 }
 func (a Archive) validate() error {
