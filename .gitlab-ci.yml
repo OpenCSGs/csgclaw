@@ -12,7 +12,8 @@ default:
     post-land: [github-mirror]
 
 auto-verify:
-  tags: [docker, linux, x86_64]
+  # Only external runners can reach the download proxy from the job container.
+  tags: [docker, linux, x86_64, external]
   stage: verify
   timeout: 35 minutes
   variables:
@@ -74,7 +75,7 @@ auto-verify:
       done
 
 github-read-check:
-  tags: [docker, linux, x86_64]
+  tags: [docker, linux, x86_64, external]
   stage: verify
   timeout: 3 minutes
   variables:
@@ -84,8 +85,10 @@ github-read-check:
   script:
     - |
       set -eu
-      if [ -n "${GITHUB_MIRROR_PROXY:-}" ]; then
-        export https_proxy="$GITHUB_MIRROR_PROXY" HTTPS_PROXY="$GITHUB_MIRROR_PROXY"
+      # API checks cannot read the protected deployment proxy.
+      proxy=${GITHUB_MIRROR_PROXY:-${CSGCLAW_CODEX_DOWNLOAD_PROXY:-}}
+      if [ -n "$proxy" ]; then
+        export https_proxy="$proxy" HTTPS_PROXY="$proxy"
       fi
       if [ -r /etc/ssl/certs/ca-certificates.crt ]; then
         export GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt
@@ -102,15 +105,14 @@ github-read-check:
       sha256sum "$repo/go.mod"
 
 github-mirror:
-  tags: [docker, linux, x86_64]
+  tags: [docker, linux, x86_64, external]
   stage: deploy
   resource_group: github-mirror-main
   interruptible: false
   variables:
     GITHUB_MIRROR_APP_ID: "6148381"
     GITHUB_MIRROR_INSTALLATION_ID: "191217638"
-    GIT_DEPTH: "0"
-    GIT_STRATEGY: clone
+    GIT_STRATEGY: none
   rules:
     - if: '$CI_COMMIT_BRANCH == "main" && ($CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "schedule")'
   script:
@@ -122,10 +124,17 @@ github-mirror:
         exit 0
       fi
       ref=refs/heads/main
-      head=$(git rev-parse HEAD)
-      test "$head" = "$CI_COMMIT_SHA"
-      test "$(git rev-parse --is-shallow-repository)" = false
-      current=$(git ls-remote --exit-code origin "$ref")
+      head=$CI_COMMIT_SHA
+      scion=https://scion.opencsg.com/OpenCSG/agentichub/csgclaw
+      github=https://github.com/OpenCSGs/csgclaw.git
+      export GIT_TERMINAL_PROMPT=0
+      scion_git() {
+        git -c http.version=HTTP/1.1 -c credential.helper= -c http.proxy= "$@"
+      }
+      github_git() {
+        git -c http.version=HTTP/1.1 -c credential.helper= -c http.followRedirects=false "$@"
+      }
+      current=$(scion_git ls-remote --exit-code "$scion" "$ref")
       if [ "${current%%[[:space:]]*}" != "$head" ]; then
         echo "Skipping pipeline for older Scion commit $head"
         exit 0
@@ -137,10 +146,26 @@ github-mirror:
       if [ -r /etc/ssl/certs/ca-certificates.crt ]; then
         export GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt
       fi
-      token=$(bash .scion/github-app-token.sh)
+      current=$(github_git ls-remote --exit-code "$github" "$ref")
+      if [ "${current%%[[:space:]]*}" = "$head" ]; then
+        echo "GitHub already mirrors $head"
+        exit 0
+      fi
+
+      # Use GitHub's tip as the shallow boundary so Scion only sends the missing commits.
+      repo=$(mktemp -d)
+      trap 'rm -rf "$repo"' EXIT
+      github_git clone --bare --no-tags --depth=1 --single-branch --branch main "$github" "$repo"
+      cd "$repo"
+      base=$(git rev-parse "$ref")
+      scion_git fetch --no-tags "$scion" "$ref"
+      test "$(git rev-parse FETCH_HEAD)" = "$head"
+      git merge-base --is-ancestor "$base" "$head"
+
+      git show "$head:.scion/github-app-token.sh" > github-app-token.sh
+      token=$(bash github-app-token.sh)
       test -n "$token"
       basic=$(printf 'x-access-token:%s' "$token" | base64 | tr -d '\n')
-      GITHUB_AUTH_HEADER="Authorization: Basic $basic" GIT_TERMINAL_PROMPT=0 \
-        git -c http.version=HTTP/1.1 -c credential.helper= -c http.followRedirects=false \
-        --config-env=http.https://github.com/.extraHeader=GITHUB_AUTH_HEADER \
-        push https://github.com/OpenCSGs/csgclaw.git "$head:$ref"
+      GITHUB_AUTH_HEADER="Authorization: Basic $basic" \
+        github_git --config-env=http.https://github.com/.extraHeader=GITHUB_AUTH_HEADER \
+        push "$github" "$head:$ref"
