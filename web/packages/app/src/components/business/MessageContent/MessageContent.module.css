@@ -385,16 +385,25 @@
   margin-block-end: 0;
 }
 
-/* Report layout keeps the collapse control aligned with the reading column. */
+/* Keep the reading column independent of the reply background. */
 :global(.message-row) :global(.message-card):has(.formatted) {
   grid-template-columns: minmax(0, 1fr);
 }
 
-:root :global(.message-row:not(.own)) :global(.message-card) :global(.message-bubble):has(.formatted) {
+:root :global([data-chat-kind="direct"] .message-row:not(.own) .message-bubble):has(.formatted),
+:root :global([data-chat-kind="direct"] .thread-message-bubble):has(.formatted) {
   padding: 0;
   border: 0;
   border-radius: 0;
   background: transparent;
+  color: var(--text);
+}
+
+:root :global([data-chat-kind="group"] .message-row:not(.own) .message-bubble):has(.formatted),
+:root :global([data-chat-kind="group"] .thread-message-bubble):has(.formatted) {
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--panel-soft);
   color: var(--text);
 }
 
@@ -442,16 +451,10 @@
   overflow-wrap: anywhere;
 }
 
-/* Agent replies use the readable, transparent layout in every chat mode. Cards keep their own skin. */
-:root :global(.thread-message-bubble):has([data-agent-formatting]) {
+:global(.thread-message-bubble):has(.formatted) {
   position: relative;
   isolation: isolate;
   width: 100%;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--text);
 }
 
 .chatBody,

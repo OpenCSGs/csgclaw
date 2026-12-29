@@ -226,6 +226,7 @@ const MessageListContent = memo(function MessageListContent({
       <section
         ref={messageListRef}
         className={`messages ${messageLayoutStyles["messages"]}`}
+        data-chat-kind={collaboration ? "group" : "direct"}
         onScroll={(event) => {
           const top = event.currentTarget.scrollTop;
           if (top < lastScrollTop.current && top <= 48 && !historyError) onLoadOlder?.();

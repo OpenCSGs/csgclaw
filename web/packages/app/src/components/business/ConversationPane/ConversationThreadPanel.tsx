@@ -21,7 +21,7 @@ import type { SkillContinuation } from "@/models/slashCommands";
 import { scionFailure } from "@/models/scionProgress";
 import { scionAgentIDForUser } from "@/models/scion";
 import { emptyCompletedProgress } from "@/models/turnProgress";
-import { collaborationTranscript } from "@/models/collaborationTranscript";
+import { collaborationTranscript, usesCollaborationTranscript } from "@/models/collaborationTranscript";
 import { CollaborationStatus } from "./CollaborationStatus";
 import type { ConversationWorkingParticipant } from "./types";
 import { messageListScrollKey, useMessageListAutoScroll } from "@/hooks/workspace/useMessageListAutoScroll";
@@ -209,6 +209,7 @@ export function ConversationThreadPanel({
   const [mentionState, setMentionState] = useState<ThreadMentionState | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const root = thread?.root ?? null;
+  const groupChat = scionRoom ? usesCollaborationTranscript(scionRoom) : collaboration;
   const memory = useConversationMemory(memoryAgentID, thread?.room_id || "");
   const replies = useMemo(() => thread?.replies ?? [], [thread?.replies]);
   const transcript = useMemo(
@@ -431,7 +432,7 @@ export function ConversationThreadPanel({
           />
         </Tooltip>
       </div>
-      <div ref={threadBodyRef} className="thread-panel-body">
+      <div ref={threadBodyRef} className="thread-panel-body" data-chat-kind={groupChat ? "group" : "direct"}>
         {loading && !root ? <div className={conversationThreadsStyles["thread-empty"]}>{t("loading")}</div> : null}
         {error ? <InlineError>{error}</InlineError> : null}
         {visibleRoot ? (
