@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, RefreshCw, X } from "lucide-react";
+import { ArrowLeft, BookMarked, RefreshCw, X } from "lucide-react";
 import { fetchAppDefinitions, fetchAppResources } from "@/api/apps";
 import { apiErrorCode } from "@/api/client";
 import { CLIDialog } from "@/components/business/Apps";
@@ -77,16 +77,18 @@ export function ScionRepositoryPicker({
   const recent = readRecentScionRepositories(repos.data?.owner);
   const choices = scionRepositoryChoices(available, repos.data?.last_activity_ms, recent, query, showAll);
   const canExpand = !query.trim() && (showAll || choices.length < available.length);
+  function changeOpen(next: boolean) {
+    setOpen(next);
+    setQuery("");
+    setShowAll(false);
+    if (!next) onCancel?.();
+  }
+
   return (
     <div className={compact ? styles.compactRepository : styles.root}>
       <Combobox
         open={open}
-        onOpenChange={(next) => {
-          setOpen(next);
-          setQuery("");
-          setShowAll(false);
-          if (!next) onCancel?.();
-        }}
+        onOpenChange={changeOpen}
         onSearchChange={setQuery}
         disabled={disabled}
         size="sm"
@@ -176,7 +178,7 @@ export function ScionRepositoryPicker({
                 size="sm"
                 variant="tertiaryGray"
                 onClick={() => {
-                  setOpen(false);
+                  changeOpen(false);
                   if (!compact || value) onBack();
                 }}
               >

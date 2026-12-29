@@ -876,6 +876,7 @@ describe("StartTaskPage task preparation", () => {
       const user = userEvent.setup();
       const entry = screen.getByRole("button", { name: "scionTeamEntry" });
       const directory = screen.getByRole("combobox", { name: "iaWorkdirTitle" });
+      expect(screen.queryByRole("button", { name: "taskQuickScion" })).not.toBeInTheDocument();
       expect(entry.compareDocumentPosition(directory) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(screen.getByText("iaStartSubtitleRooms")).toBeVisible();
       expect(screen.queryByRole("combobox", { name: "collaborationMode" })).not.toBeInTheDocument();
@@ -1001,6 +1002,68 @@ describe("StartTaskPage task preparation", () => {
       }),
     );
   });
+  it("returns focus to the entry that opened the repository picker and keeps the squad open", async () => {
+    const user = userEvent.setup();
+    setup();
+    const quick = screen.getByRole("button", { name: "taskQuickScion" });
+    await user.click(quick);
+    await screen.findByRole("option", { name: "acme/demo" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(quick).toHaveFocus());
+    await user.click(screen.getByRole("button", { name: "taskQuickTeam" }));
+    const picker = screen.getByRole("combobox", { name: "scionRepo" });
+    await user.click(picker);
+    await screen.findByRole("option", { name: "acme/demo" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(picker).toHaveFocus());
+    expect(screen.getByRole("combobox", { name: "scionLeader" })).toHaveTextContent("Manager");
+    expect(screen.getByRole("checkbox", { name: "Worker" })).toBeVisible();
+  });
+
+  it("keeps the prompt and local leader when changing repositories after choosing a remote member", async () => {
+    const user = userEvent.setup();
+    const { create } = setup("/new", "test-model", {
+      historyState: {
+        draftSelection: {
+          target: 'squad:{"members":["u-manager","u-worker","scion_remote:remote-dev"],"leader":"u-worker"}',
+          scionRepo: "acme/demo",
+        },
+      },
+    });
+    await user.type(screen.getByRole("textbox", { name: "inputPlaceholder" }), "Keep the draft");
+    await user.click(screen.getByRole("combobox", { name: "scionRepo" }));
+    await user.click(await screen.findByRole("option", { name: "other/project" }));
+    expect(screen.getByRole("textbox", { name: "inputPlaceholder" })).toHaveValue("Keep the draft");
+    await user.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "scion",
+        scion_repository: "other/project",
+        coordinator_id: "worker",
+        member_ids: ["manager", "worker"],
+      }),
+    );
+    expect(create.mock.calls[0][0]).not.toHaveProperty("scion_remote_members");
+  });
+
+  it("uses the Manager for local collaboration even with a different saved leader", async () => {
+    const user = userEvent.setup();
+    const { create } = setup("/new", "test-model", {
+      historyState: { draftSelection: { target: 'squad:{"members":["u-manager","u-worker"],"leader":"u-worker"}' } },
+    });
+    expect(screen.getByText("scionLocalLeaderHint")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "on_demand",
+        manager_id: "manager",
+        member_ids: ["manager", "worker"],
+      }),
+    );
+    expect(create.mock.calls[0][0]).not.toHaveProperty("coordinator_id");
+    expect(create.mock.calls[0][0]).not.toHaveProperty("scion_repository");
+  });
+
   it("keeps local collaboration available after cancelling the Scion picker", async () => {
     vi.mocked(sendMessageRequest).mockResolvedValue({} as never);
     const { create, open } = setup("/new?team=team-1");
@@ -2073,7 +2136,7 @@ describe("start task targets", () => {
     const { create } = setup("/new", "test-model", {
       historyState: { draftSelection: { target: 'squad:["u-worker","u-missing"]' } },
     });
-    await user.click(screen.getByRole("button", { name: "taskQuickScion" }));
+    await user.click(screen.getByRole("button", { name: "scionTeamEntry" }));
     await user.click(await screen.findByRole("option", { name: "acme/demo" }));
     await user.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
     expect(await screen.findByText("iaSquadMembersMissing")).toBeVisible();
@@ -2140,7 +2203,7 @@ describe("start task targets", () => {
     });
     expect(await screen.findByRole("button", { name: /iaTargetLabel.*Review/ })).toBeVisible();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "taskQuickScion" }));
+    await user.click(screen.getByRole("button", { name: "scionTeamEntry" }));
     await user.click(await screen.findByRole("option", { name: "acme/demo" }));
     await user.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
     expect(create).toHaveBeenCalledWith(

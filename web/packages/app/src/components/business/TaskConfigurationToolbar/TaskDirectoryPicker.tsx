@@ -71,7 +71,7 @@ export function TaskDirectoryPicker({
   savedDriveID,
   repository,
   onRepositoryChange,
-  openScionRequest = 0,
+  openScionRequest,
   showTeamRepository = false,
   defaultDirectory,
   defaultLabel,
@@ -86,7 +86,7 @@ export function TaskDirectoryPicker({
   value: string;
   savedDriveID?: string;
   repository?: string;
-  openScionRequest?: number;
+  openScionRequest?: { trigger: HTMLButtonElement; revision: number };
   showTeamRepository?: boolean;
   onRepositoryChange?: (repo: string) => void;
   defaultDirectory: string;
@@ -99,13 +99,13 @@ export function TaskDirectoryPicker({
   onChoose: (path: string) => Promise<void>;
   t: TranslateFn;
 }) {
-  const [browseRepos, setBrowseRepos] = useState<"team" | "directory" | null>(null);
+  const [browseRepos, setBrowseRepos] = useState<"team" | "directory" | "quick" | null>(null);
   const teamTrigger = useRef<HTMLButtonElement>(null);
   const previousRequest = useRef(openScionRequest);
   useEffect(() => {
     if (previousRequest.current !== openScionRequest) {
       previousRequest.current = openScionRequest;
-      setBrowseRepos("directory");
+      setBrowseRepos("quick");
     }
   }, [openScionRequest]);
   const drive = cloudDrive?.account?.authenticated ? cloudDrive.personal.data : undefined;
@@ -262,9 +262,12 @@ export function TaskDirectoryPicker({
   if (onRepositoryChange && (browseRepos || repository))
     return (
       <ScionRepositoryPicker
-        key={openScionRequest}
+        key={openScionRequest?.revision}
         initiallyOpen={Boolean(browseRepos)}
-        onEscape={() => (browseRepos === "team" ? teamTrigger : trigger).current?.focus()}
+        onEscape={() => {
+          if (browseRepos === "quick") openScionRequest?.trigger.focus();
+          else (browseRepos === "team" ? teamTrigger : trigger).current?.focus();
+        }}
         onCancel={() => setBrowseRepos(null)}
         value={repository || ""}
         t={t}

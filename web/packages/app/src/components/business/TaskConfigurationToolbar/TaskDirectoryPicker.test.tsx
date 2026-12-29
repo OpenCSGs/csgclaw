@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
 import { listServerDirectories } from "@/api/agents";
 import type { usePersonalDrive } from "@/hooks/workspace/usePersonalDrive";
+import { cloudTaskDirectory, rememberCloudTaskDirectory } from "@/shared/storage/taskDirectories";
 import { TaskDirectoryPicker } from "./TaskDirectoryPicker";
 
 vi.mock("@/api/agents", () => ({ listServerDirectories: vi.fn() }));
@@ -76,12 +77,11 @@ it("applies the default directory selection without probing the server", async (
 });
 
 it("applies a cloud directory through the drive API without treating it as a local path", async () => {
-  vi.spyOn(Storage.prototype, "getItem").mockImplementation((key) =>
-    key === "csgclaw.taskEntry.driveFolders.drive-1" ? '["projects"]' : null,
-  );
   vi.spyOn(await import("@/api/driveWorkspace"), "getMissingDriveDirectories").mockResolvedValue([]);
   const onSelect = vi.fn().mockResolvedValue(undefined);
   const drive = { drive_id: "drive-1", user_id: "user", mount_point: "/cloud", can_open_locally: false };
+  const recent = cloudTaskDirectory(drive, "projects");
+  rememberCloudTaskDirectory(recent);
   const user = userEvent.setup();
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -107,8 +107,7 @@ it("applies a cloud directory through the drive API without treating it as a loc
   await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
   await user.click(await screen.findByRole("option", { name: /projects/ }));
 
-  await waitFor(() =>
-    expect(onSelect).toHaveBeenCalledWith({ id: "drive-1", directory: "/cloud/projects", path: "projects" }),
-  );
+  await waitFor(() => expect(onSelect).toHaveBeenCalledWith(recent));
+  expect(recent.directory).toBe("/cloud/projects");
   expect(listServerDirectories).not.toHaveBeenCalled();
 });

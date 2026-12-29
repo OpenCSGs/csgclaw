@@ -51,7 +51,7 @@ export function TaskConfigurationToolbar({
   disabled?: boolean;
   configuration?: TaskConfiguration;
   repository?: string;
-  openScionRequest?: number;
+  openScionRequest?: { trigger: HTMLButtonElement; revision: number };
   onRepositoryChange?: (repo: string) => void;
   directoryLocked?: boolean;
   directoryMode?: "agent" | "collaboration";
