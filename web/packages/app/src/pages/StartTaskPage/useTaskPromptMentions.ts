@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import type { MentionPickerUser } from "@/components/business/ConversationPane";
 import type { ScionReference } from "@/api/scionRooms";
-import { useScionReferenceSearch } from "@/hooks/workspace/useScionReferenceSearch";
+import { showScionReferenceResults, useScionReferenceSearch } from "@/hooks/workspace/useScionReferenceSearch";
 import { useWorkspaceDirectory, type WorkspaceAccess } from "@/hooks/workspace/useWorkspaceDirectory";
 import { fileReferenceKey, type ComposerFileReference } from "@/models/fileReferences";
 import {
@@ -51,6 +51,11 @@ export function useTaskPromptMentions({
     loading: scionLoading,
     error: scionError,
   } = useScionReferenceSearch(scionRepository, disabled ? null : (scionMention?.query ?? null));
+  const scionOpen = Boolean(
+    scionRepository &&
+    !disabled &&
+    showScionReferenceResults(scionMention?.query ?? null, scionLoading, scionCandidates.length, scionError),
+  );
   const [activeIndex, setActiveIndex] = useState(0);
   const [directory, setDirectory] = useState("");
   const pendingCaret = useRef<number | null>(null);
@@ -63,11 +68,11 @@ export function useTaskPromptMentions({
     Boolean(mention && !disabled),
   );
   const directAgentID = directFiles ? workspaceAgentID : undefined;
-  const scopedMentions = chosen.filter(
-    (item) =>
-      "scionReference" in item
-        ? item.scionReference.repository === scionRepository
-        : !("reference" in item) || (item.reference.source === "workspace" && item.reference.agent_id === workspaceAgentID),
+  const scopedMentions = chosen.filter((item) =>
+    "scionReference" in item
+      ? item.scionReference.repository === scionRepository
+      : !("reference" in item) ||
+        (item.reference.source === "workspace" && item.reference.agent_id === workspaceAgentID),
   );
   const candidates: MentionPickerUser[] =
     mention && !disabled
@@ -109,13 +114,19 @@ export function useTaskPromptMentions({
     const next =
       query === null ? null : { start: editor.selectionStart - query.length - 1, end: editor.selectionStart, query };
     const scionQuery = canSearch && scionRepository ? scionReferenceQueryBeforeCursor(beforeCursor) : null;
-    const nextScion = scionQuery !== null && (beforeCursor.match(/`/g)?.length ?? 0) % 2 === 0
-      ? { start: editor.selectionStart - scionQuery.length - 1, end: editor.selectionStart, query: scionQuery }
-      : null;
+    const nextScion =
+      scionQuery !== null && (beforeCursor.match(/`/g)?.length ?? 0) % 2 === 0
+        ? { start: editor.selectionStart - scionQuery.length - 1, end: editor.selectionStart, query: scionQuery }
+        : null;
     if (
-      next?.start === mention?.start && next?.end === mention?.end && next?.query === mention?.query &&
-      nextScion?.start === scionMention?.start && nextScion?.end === scionMention?.end && nextScion?.query === scionMention?.query
-    ) return;
+      next?.start === mention?.start &&
+      next?.end === mention?.end &&
+      next?.query === mention?.query &&
+      nextScion?.start === scionMention?.start &&
+      nextScion?.end === scionMention?.end &&
+      nextScion?.query === scionMention?.query
+    )
+      return;
     if (!next || next.start !== mention?.start) setDirectory("");
     setMention(next);
     setScionMention(nextScion);
@@ -160,11 +171,13 @@ export function useTaskPromptMentions({
 
   function insert(
     selection: { start: number; end: number },
-    item: { reference: ComposerFileReference } | { scionReference: ScionReference } | { userId: string; userName: string },
+    item:
+      | { reference: ComposerFileReference }
+      | { scionReference: ScionReference }
+      | { userId: string; userName: string },
   ) {
-    const name = "scionReference" in item
-      ? item.scionReference.label
-      : "reference" in item ? item.reference.label : item.userName;
+    const name =
+      "scionReference" in item ? item.scionReference.label : "reference" in item ? item.reference.label : item.userName;
     const prefix = selection.start > 0 && !/\s/u.test(value[selection.start - 1]) ? " " : "";
     const text = `${"scionReference" in item ? "#" : "@"}${name}`;
     const next = value.slice(0, selection.start) + prefix + text + " " + value.slice(selection.end);
@@ -226,7 +239,7 @@ export function useTaskPromptMentions({
         return true;
       }
     }
-    if (scionMention) {
+    if (scionOpen) {
       if (event.key === "Escape") {
         event.preventDefault();
         setScionMention(null);
@@ -239,8 +252,8 @@ export function useTaskPromptMentions({
       if (scionLoading) return false;
       if (scionCandidates.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
         event.preventDefault();
-        setActiveIndex((index) =>
-          (index + (event.key === "ArrowDown" ? 1 : -1) + scionCandidates.length) % scionCandidates.length,
+        setActiveIndex(
+          (index) => (index + (event.key === "ArrowDown" ? 1 : -1) + scionCandidates.length) % scionCandidates.length,
         );
         return true;
       }
@@ -294,7 +307,7 @@ export function useTaskPromptMentions({
   return {
     candidates,
     scionCandidates,
-    scionOpen: Boolean(scionMention && scionRepository && !disabled),
+    scionOpen,
     scionLoading,
     scionError,
     scionIndex: activeIndex,
@@ -315,9 +328,12 @@ export function useTaskPromptMentions({
         : null,
     mentionRanges: scopedMentions
       .filter((item) => {
-        const label = "scionReference" in item
-          ? `#${item.scionReference.label}`
-          : "reference" in item ? `@${item.reference.label}` : `@${item.userName}`;
+        const label =
+          "scionReference" in item
+            ? `#${item.scionReference.label}`
+            : "reference" in item
+              ? `@${item.reference.label}`
+              : `@${item.userName}`;
         return value.slice(item.start, item.end) === label;
       })
       .sort((a, b) => a.start - b.start),

@@ -9,7 +9,7 @@ import {
 import type { TranslateFn } from "@/models/conversations";
 import { scionRepositoryChoices } from "@/models/scion";
 import { localizeAPIError } from "@/shared/i18n";
-import { useScionReferenceSearch } from "./useScionReferenceSearch";
+import { showScionReferenceResults, useScionReferenceSearch } from "./useScionReferenceSearch";
 
 export function useScionReferencePicker({
   roomID,
@@ -48,6 +48,16 @@ export function useScionReferencePicker({
   const { references, loading, error } = useScionReferenceSearch(repository, open ? query : null, roomID);
   const choices =
     open && !repository ? scionRepositoryChoices(repos, undefined, [], "", true).map(({ repo }) => repo) : [];
+  const repositoryError = repositories.isError
+    ? localizeAPIError(repositories.error, t, t("scionReferenceUnavailable"))
+    : repositories.isSuccess && !repos.length
+      ? t("scionReferenceNoRepositories")
+      : "";
+  const visible =
+    open &&
+    (repository
+      ? showScionReferenceResults(query, loading, references.length, error)
+      : repositories.isFetching || Boolean(repositoryError) || choices.length > 0);
 
   useEffect(() => {
     setIndex(0);
@@ -77,13 +87,14 @@ export function useScionReferencePicker({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
-    if (!open) return false;
+    if (!visible) return false;
     const count = loading ? 0 : references.length || choices.length;
     if (event.key === "Escape") {
       setDismissed(true);
     } else if (count && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
       setIndex((current) => (current + (event.key === "ArrowDown" ? 1 : -1) + count) % count);
     } else if (event.key === "Enter" && !event.shiftKey) {
+      if (!loading && count === 0) return false;
       if (!loading && references[index]) apply(references[index]);
       else if (choices[index]) setChosenRepository(choices[index]);
     } else {
@@ -93,17 +104,12 @@ export function useScionReferencePicker({
     return true;
   }
 
-  const repositoryError = repositories.isError
-    ? localizeAPIError(repositories.error, t, t("scionReferenceUnavailable"))
-    : repositories.isSuccess && !repos.length
-      ? t("scionReferenceNoRepositories")
-      : "";
   return {
     sync,
     clear: () => setQuery(null),
     onKeyDown,
     props: {
-      scionReferenceOpen: open,
+      scionReferenceOpen: visible,
       scionReferences: references,
       scionReferenceRepositories: choices,
       scionReferenceRepository: repository,
