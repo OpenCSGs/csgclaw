@@ -37,8 +37,6 @@ import {
   BookOpen,
   ClipboardCheck,
   FileText,
-  ListTodo,
-  MessagesSquare,
   Presentation,
   Search,
   RotateCcw,
@@ -47,19 +45,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import {
-  Button,
-  DismissibleInlineError,
-  PopoverAnchor,
-  PopoverContent,
-  PopoverRoot,
-  SelectContent,
-  SelectItem,
-  SelectRoot,
-  SelectTrigger,
-  StatusBadge,
-  Tooltip,
-} from "@/components/ui";
+import { Button, DismissibleInlineError, PopoverAnchor, PopoverContent, PopoverRoot, Tooltip } from "@/components/ui";
 import { ChatSidePanel, useChatSidePanel } from "@/components/business/ChatSidePanel";
 import { closeChatSideTab } from "@/models/chatSidePanel";
 import { fileReferenceKey } from "@/models/fileReferences";
@@ -140,15 +126,6 @@ import { useWorkspaceDialogs } from "@/hooks/workspace/useWorkspaceDialogs";
 import { relativeDriveFolder } from "@/shared/storage/taskDirectories";
 import { TASK_EXAMPLES_HIDDEN_STORAGE_KEY } from "@/shared/storage/keys";
 import "@/components/business/ConversationPane/ConversationPane.css";
-
-const collaborationModes = {
-  [RoomTypes.onDemand]: { title: "onDemandCollaboration", hint: "onDemandCollaborationHint", icon: ListTodo },
-  [RoomTypes.autonomous]: {
-    title: "autonomousCollaboration",
-    hint: "autonomousCollaborationHint",
-    icon: MessagesSquare,
-  },
-} as const;
 
 function readStartDraft(stored: Record<string, unknown>) {
   return {
@@ -233,10 +210,7 @@ function StartTaskForm({
     savedTeam?: WorkspaceTeam;
   }>({ target: initialTarget, revision: 0 });
   const target = targetOverride || location.state?.draftSelection?.target || "";
-  const [collaborationMode, setCollaborationMode] = useState<keyof typeof collaborationModes>(RoomTypes.onDemand);
   const [scionRepo, setScionRepo] = useState("");
-  const collaborationModeID = useId();
-  const { title: modeTitle, hint: modeHint, icon: ModeIcon } = collaborationModes[collaborationMode];
   const [examplesHidden, setExamplesHidden] = useState(() => {
     try {
       return sessionStorage.getItem(TASK_EXAMPLES_HIDDEN_STORAGE_KEY) === "true";
@@ -301,8 +275,7 @@ function StartTaskForm({
     scion_repository: undefined,
   };
   const coordinator = agents.find((agent) => agent.id === selectedTeam?.lead_agent_id) ?? manager;
-  const groupMode = scion ? RoomTypes.scion : collaborationMode;
-  const peerRoom = !selectedAgent && !selectedCloud && groupMode !== RoomTypes.onDemand;
+  const peerRoom = isGroup && scion;
   const cloudTarget = selected.startsWith("cloud:");
   const speechAgentID = cloudTarget ? "" : (selectedAgent ?? coordinator)?.id || "";
   const cloudRecipientUnavailable = cloudTarget && !selectedCloud;
@@ -859,7 +832,7 @@ function StartTaskForm({
           cloud_agent: selectedCloud
             ? { agent_id: selectedCloud.id, connection_id: selectedCloud.connectionID }
             : undefined,
-          type: selectedAgent || selectedCloud ? RoomTypes.free : groupMode,
+          type: selectedAgent || selectedCloud ? RoomTypes.free : scion ? RoomTypes.scion : RoomTypes.onDemand,
           ...(scion ? { scion_repository: scionRepo } : {}),
           is_direct: Boolean(selectedAgent || selectedCloud),
           configuration:
@@ -979,7 +952,7 @@ function StartTaskForm({
                   ? t("scionStartCoordinator", {
                       name: coordinator?.display_name || coordinator?.name || t("managerRoleBadge"),
                     })
-                  : t(modeHint)}
+                  : t("iaStartSubtitleRooms")}
             </p>
           </header>
           <div className={styles.pane}>
@@ -1189,7 +1162,10 @@ function StartTaskForm({
                     }}
                   />
                 </div>
-                {promptMentions.scionOpen || promptMentions.candidates.length || promptMentions.directoryStatus || slashState.active ? (
+                {promptMentions.scionOpen ||
+                promptMentions.candidates.length ||
+                promptMentions.directoryStatus ||
+                slashState.active ? (
                   <PopoverRoot
                     open
                     onOpenChange={(open) => {
@@ -1207,7 +1183,9 @@ function StartTaskForm({
                       align="start"
                       role="presentation"
                       className={`${styles.mentionPopover} ${
-                        promptMentions.scionOpen || promptMentions.candidates.length || promptMentions.directoryStatus ? "" : styles.slashPopover
+                        promptMentions.scionOpen || promptMentions.candidates.length || promptMentions.directoryStatus
+                          ? ""
+                          : styles.slashPopover
                       }`}
                       onOpenAutoFocus={(event) => event.preventDefault()}
                       onCloseAutoFocus={(event) => event.preventDefault()}
@@ -1216,11 +1194,27 @@ function StartTaskForm({
                       }}
                     >
                       {promptMentions.scionOpen ? (
-                        <div className={`${styles.mentions} ${styles.scionReferenceList}`} role="listbox" aria-label={t("scionReferencePickerLabel")}>
-                          {promptMentions.scionLoading ? <div className={styles.mentionStatus} role="status">{t("loading")}</div> : null}
-                          {promptMentions.scionError ? <div className={styles.mentionStatus} role="alert">{t("scionReferenceUnavailable")}</div> : null}
-                          {!promptMentions.scionLoading && !promptMentions.scionError && !promptMentions.scionCandidates.length ? (
-                            <div className={styles.mentionStatus} role="status">{t("scionReferenceEmpty")}</div>
+                        <div
+                          className={`${styles.mentions} ${styles.scionReferenceList}`}
+                          role="listbox"
+                          aria-label={t("scionReferencePickerLabel")}
+                        >
+                          {promptMentions.scionLoading ? (
+                            <div className={styles.mentionStatus} role="status">
+                              {t("loading")}
+                            </div>
+                          ) : null}
+                          {promptMentions.scionError ? (
+                            <div className={styles.mentionStatus} role="alert">
+                              {t("scionReferenceUnavailable")}
+                            </div>
+                          ) : null}
+                          {!promptMentions.scionLoading &&
+                          !promptMentions.scionError &&
+                          !promptMentions.scionCandidates.length ? (
+                            <div className={styles.mentionStatus} role="status">
+                              {t("scionReferenceEmpty")}
+                            </div>
                           ) : null}
                           {promptMentions.scionCandidates.map((reference, index) => (
                             <button
@@ -1338,113 +1332,55 @@ function StartTaskForm({
                     onAddFiles={() => fileInput.current?.click()}
                   />
                   {!selectedCloud ? (
-                    <>
-                      <TaskConfigurationToolbar
-                        repository={scionRepo}
-                        onRepositoryChange={(value) => {
-                          if (created.current || inFlight.current) return;
+                    <TaskConfigurationToolbar
+                      repository={scionRepo}
+                      onRepositoryChange={(value) => {
+                        if (created.current || inFlight.current) return;
+                        promptMentions.reset();
+                        resetFilePanel(!!value, true);
+                        setRemoved(null);
+                        setAttachmentWarning("");
+                        setUploadFailed(false);
+                        setSlashQuery(null);
+                        if (value && draft.trim() && !draftFileCount) {
+                          const nextKey = startTaskDraftKey(userID, selected, "", "scion://" + value);
+                          const existing = getComposerDraft(nextKey);
+                          if (!readStartDraft(existing.content).text && !existing.attachments.length) {
+                            saveComposerDraft(nextKey, { ...emptyStartDraft, text: draft }, []);
+                          }
+                        }
+                        if (value) setConfiguration((current) => ({ ...current, scion_repository: undefined }));
+                        setScionRepo(value);
+                        requestID.current = createUUID();
+                      }}
+                      configuration={scion && !created.current ? scionConfiguration : configuration}
+                      onChange={async (value) => {
+                        if (targetRevision.current !== revision || inFlight.current) return;
+                        if (created.current) await entry.patch(created.current.id, { configuration: value });
+                        else requestID.current = createUUID();
+                        if (value.workspace_dir !== configuration.workspace_dir) {
+                          setError("");
+                          const nextDraftKey = draftKeyForWorkspace(value.workspace_dir);
+                          carryDraftTo(nextDraftKey);
                           promptMentions.reset();
-                          resetFilePanel(!!value, true);
+                          resetFilePanel(cloudTarget, true);
                           setRemoved(null);
                           setAttachmentWarning("");
                           setUploadFailed(false);
                           setSlashQuery(null);
-                          if (value && draft.trim() && !draftFileCount) {
-                            const nextKey = startTaskDraftKey(userID, selected, "", "scion://" + value);
-                            const existing = getComposerDraft(nextKey);
-                            if (!readStartDraft(existing.content).text && !existing.attachments.length) {
-                              saveComposerDraft(nextKey, { ...emptyStartDraft, text: draft }, []);
-                            }
-                          }
-                          if (value) setConfiguration((current) => ({ ...current, scion_repository: undefined }));
-                          setScionRepo(value);
-                          requestID.current = createUUID();
-                        }}
-                        configuration={scion && !created.current ? scionConfiguration : configuration}
-                        onChange={async (value) => {
-                          if (targetRevision.current !== revision || inFlight.current) return;
-                          if (created.current) await entry.patch(created.current.id, { configuration: value });
-                          else requestID.current = createUUID();
-                          if (value.workspace_dir !== configuration.workspace_dir) {
-                            setError("");
-                            const nextDraftKey = draftKeyForWorkspace(value.workspace_dir);
-                            carryDraftTo(nextDraftKey);
-                            promptMentions.reset();
-                            resetFilePanel(cloudTarget, true);
-                            setRemoved(null);
-                            setAttachmentWarning("");
-                            setUploadFailed(false);
-                            setSlashQuery(null);
-                          }
-                          setConfiguration(value);
-                          if (!created.current) rememberSelection(awaitingAgent ? target : selected, value);
-                        }}
-                        directoryLocked={Boolean(created.current)}
-                        directoryMode={selectedAgent ? "agent" : "collaboration"}
-                        agent={selectedAgent || manager}
-                        showModel={Boolean(selectedAgent)}
-                        showDirectory
-                        showScion={Boolean(selectedAgent)}
-                        personalDrive={personalDrive}
-                        disabled={busy}
-                      />
-                      {!selectedAgent && !scion ? (
-                        <SelectRoot
-                          value={collaborationMode}
-                          disabled={busy || Boolean(created.current)}
-                          onValueChange={(value) => {
-                            if (inFlight.current || created.current) return;
-                            if (value !== RoomTypes.onDemand && value !== RoomTypes.autonomous) return;
-                            setCollaborationMode(value);
-                            requestID.current = createUUID();
-                          }}
-                        >
-                          <Tooltip content={t(modeTitle)} contentProps={{ side: "top" }}>
-                            <SelectTrigger
-                              size="sm"
-                              className={styles.modeTrigger}
-                              aria-label={t("collaborationMode")}
-                              aria-describedby={collaborationModeID}
-                            >
-                              <span className={styles.modeLabel}>
-                                <ModeIcon size={15} aria-hidden="true" />
-                                <span id={collaborationModeID}>{t(modeTitle)}</span>
-                              </span>
-                            </SelectTrigger>
-                          </Tooltip>
-                          <SelectContent side="top" align="end" collisionPadding={12} className={styles.modeMenu}>
-                            {Object.entries(collaborationModes).map(([value, { title, hint, icon: Icon }]) => {
-                              const hintID = `${collaborationModeID}-${value}`;
-                              return (
-                                <SelectItem
-                                  key={value}
-                                  value={value}
-                                  className={styles.modeOption}
-                                  textValue={t(title)}
-                                  aria-describedby={hintID}
-                                  description={
-                                    <span id={hintID} className={styles.modeOptionHint}>
-                                      {t(hint)}
-                                    </span>
-                                  }
-                                >
-                                  <Icon className={styles.modeOptionIcon} size={15} aria-hidden="true" />
-                                  <span className={styles.modeOptionTitle}>
-                                    {t(title)}
-                                    {value === RoomTypes.autonomous ? (
-                                      <>
-                                        {" "}
-                                        <StatusBadge kind="compact">{t("collaborationExperimental")}</StatusBadge>
-                                      </>
-                                    ) : null}
-                                  </span>
-                                </SelectItem>
-                              );
-                            })}
-                          </SelectContent>
-                        </SelectRoot>
-                      ) : null}
-                    </>
+                        }
+                        setConfiguration(value);
+                        if (!created.current) rememberSelection(awaitingAgent ? target : selected, value);
+                      }}
+                      directoryLocked={Boolean(created.current)}
+                      directoryMode={selectedAgent ? "agent" : "collaboration"}
+                      agent={selectedAgent || manager}
+                      showModel={Boolean(selectedAgent)}
+                      showDirectory
+                      showScion={Boolean(selectedAgent)}
+                      personalDrive={personalDrive}
+                      disabled={busy}
+                    />
                   ) : null}
                   {busy ? (
                     <span role="status" aria-live="polite">

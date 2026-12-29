@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, BookMarked, RefreshCw } from "lucide-react";
 import { fetchAppDefinitions, fetchAppResources } from "@/api/apps";
@@ -12,6 +12,7 @@ import styles from "./TaskConfigurationToolbar.module.css";
 const noConnectorChanges = async () => {};
 
 export function ScionRepositoryPicker({
+  onEscape,
   value,
   onChange,
   onBack,
@@ -19,6 +20,7 @@ export function ScionRepositoryPicker({
   disabled,
   t,
 }: {
+  onEscape: () => void;
   value: string;
   onCancel: () => void;
   onBack: () => void;
@@ -26,6 +28,7 @@ export function ScionRepositoryPicker({
   disabled: boolean;
   t: TranslateFn;
 }) {
+  const restoreEntryFocus = useRef(false);
   const [open, setOpen] = useState(!value);
   const [prefix, setPrefix] = useState("");
   const [filter, setFilter] = useState("");
@@ -81,7 +84,18 @@ export function ScionRepositoryPicker({
         triggerClassName={styles.directoryTrigger}
         triggerProps={{ "aria-label": t("scionRepo") }}
         triggerTooltip={label}
-        contentProps={{ side: "top", align: "start" }}
+        contentProps={{
+          side: "top",
+          align: "start",
+          onEscapeKeyDown: () => {
+            restoreEntryFocus.current = !value;
+          },
+          onCloseAutoFocus: (event) => {
+            if (!restoreEntryFocus.current) return;
+            event.preventDefault();
+            onEscape();
+          },
+        }}
         contentClassName={styles.directoryMenu}
         searchPlaceholder={t("scionSearch")}
         loading={repos.isFetching || (needsConnection && connector.isFetching)}

@@ -219,6 +219,7 @@ function renderThreadPane({
   onPreserveMessageAnchor = vi.fn(),
   onPreviewUser = vi.fn(),
   onRemoveMember = vi.fn(),
+  onSendMessage = vi.fn(),
   replies = [],
   showToolCalls = false,
   mentionCandidates = [],
@@ -257,6 +258,7 @@ function renderThreadPane({
   onPreserveMessageAnchor?: NonNullable<ConversationPaneProps["onPreserveMessageAnchor"]>;
   onPreviewUser?: (user: IMUser) => void;
   onRemoveMember?: (memberID: string) => void;
+  onSendMessage?: ConversationPaneProps["onSendMessage"];
   memberActionBusyID?: string;
   memberActionError?: string;
   onClearMemberActionError?: () => void;
@@ -382,7 +384,7 @@ function renderThreadPane({
         onRemoveMember={onRemoveMember}
         onProviderLogin={() => {}}
         onPreviewUser={onPreviewUser}
-        onSendMessage={() => {}}
+        onSendMessage={onSendMessage}
         onSendThreadReply={() => {}}
         onSyncComposer={() => setDraftSegments(parseComposerSegments(editorRef.current))}
         onToggleChannelTools={setShowChannelTools}
@@ -451,6 +453,22 @@ describe("ConversationPane", () => {
       expect(container.querySelector(".chat-header")).not.toHaveTextContent("collaborationExperimental");
       expect(screen.getByRole("button", { name: "roomTasksOpen" })).toBeVisible();
     }
+  });
+
+  it.each(["on_demand", "autonomous"] as const)("keeps existing %s conversations usable", async (conversationType) => {
+    const user = userEvent.setup();
+    const onSendMessage = vi.fn();
+    const { container } = renderThreadPane({
+      isDirect: false,
+      conversationType,
+      initialThreadRootID: "",
+      onSendMessage,
+    });
+    expect(screen.getByText("Hi! How can I help you today?")).toBeVisible();
+    const composer = within(container.querySelector(".composer-box") as HTMLElement);
+    await user.type(composer.getByRole("textbox"), "Please continue");
+    await user.click(composer.getByRole("button", { name: "Send" }));
+    expect(onSendMessage).toHaveBeenCalledOnce();
   });
 
   it("separates thread execution from public replies only in collaboration rooms", () => {

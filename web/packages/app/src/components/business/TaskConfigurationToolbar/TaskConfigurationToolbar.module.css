@@ -413,6 +413,14 @@
   flex-shrink: 0;
 }
 
+.teamEntryShort,
+[data-compact="all"] .teamEntryLabel {
+  display: none;
+}
+[data-compact="all"] .teamEntryShort {
+  display: inline;
+}
+
 [data-compact="all"] .root,
 [data-compact="all"] .modelGroup {
   gap: 4px;

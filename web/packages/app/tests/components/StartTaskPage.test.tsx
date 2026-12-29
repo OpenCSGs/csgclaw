@@ -38,6 +38,10 @@ import {
 
 afterEach(clearTestComposerDrafts);
 
+vi.mock("@/api/agents", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/agents")>()),
+  listServerDirectories: vi.fn(async (path: string) => ({ path, parent: "", directories: [] })),
+}));
 vi.mock("@/api/chatFiles", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/chatFiles")>()),
   fetchWorkspaceDirectory: vi.fn().mockResolvedValue({ entries: [] }),
@@ -640,6 +644,7 @@ describe("StartTaskPage task preparation", () => {
       expect(screen.getByRole("combobox", { name: "scionSearch" })).toHaveFocus();
       expect(screen.getByRole("option", { name: "acme/demo" })).toBeVisible();
       await user.click(screen.getByRole("button", { name: "scionLocal" }));
+      expect(screen.getByRole("combobox", { name: "iaWorkdirSearch" })).toHaveFocus();
       await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
       expect(screen.getByRole("option", { name: "acme/demo" })).toBeVisible();
       expect(list).toHaveBeenCalledTimes(1);
@@ -712,7 +717,8 @@ describe("StartTaskPage task preparation", () => {
       expect(screen.queryByRole("combobox", { name: "flowPicker" })).not.toBeInTheDocument();
       await user.click(screen.getByRole("combobox", { name: "scionRepo" }));
       await user.click(screen.getByRole("button", { name: "scionLocal" }));
-      expect(screen.getByRole("combobox", { name: "collaborationMode" })).toHaveTextContent("onDemandCollaboration");
+      expect(screen.queryByRole("combobox", { name: "collaborationMode" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "scionTeamEntry" })).toBeVisible();
       await chooseRepo();
     }
     fireEvent.change(screen.getByRole("textbox", { name: direct ? "taskEntryPrompt" : "inputPlaceholder" }), {
@@ -800,14 +806,32 @@ describe("StartTaskPage task preparation", () => {
       openTab.mockRestore();
     }
   });
-  it("offers team Scion collaboration directly without opening the directory picker", async () => {
-    setup("/new?team=team-1", "test-model");
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "scionTeamEntry" }));
-    await user.click(await screen.findByRole("option", { name: "acme/demo" }));
-    expect(screen.getByRole("combobox", { name: "scionRepo" })).toHaveTextContent("acme/demo");
-    expect(screen.queryByRole("combobox", { name: "collaborationMode" })).not.toBeInTheDocument();
-  });
+  it.each(["team:team-1", 'squad:["u-worker"]', "solo"])(
+    "puts Scion first for %s without exposing legacy modes",
+    async (target) => {
+      const { create, open } = setup("/new", "test-model", { historyState: { draftSelection: { target } } });
+      const user = userEvent.setup();
+      const entry = screen.getByRole("button", { name: "scionTeamEntry" });
+      const directory = screen.getByRole("combobox", { name: "iaWorkdirTitle" });
+      expect(entry.compareDocumentPosition(directory) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(screen.getByText("iaStartSubtitleRooms")).toBeVisible();
+      expect(screen.queryByRole("combobox", { name: "collaborationMode" })).not.toBeInTheDocument();
+      expect(screen.queryByText(/onDemandCollaboration|autonomousCollaboration/)).not.toBeInTheDocument();
+      await user.click(entry);
+      await user.click(await screen.findByRole("option", { name: "acme/demo" }));
+      expect(screen.getByRole("combobox", { name: "scionRepo" })).toHaveTextContent("acme/demo");
+      await user.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
+      await waitFor(() => expect(open).toHaveBeenCalled());
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "scion",
+          scion_repository: "acme/demo",
+          is_direct: false,
+          member_ids: target === "solo" ? ["manager"] : ["manager", "worker"],
+        }),
+      );
+    },
+  );
 
   it.each([
     ["u-worker", "Please review"],
@@ -829,42 +853,32 @@ describe("StartTaskPage task preparation", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  it.each(["on_demand", "autonomous"])("creates %s collaboration using a team member snapshot", async (mode) => {
+  it("keeps local collaboration available after cancelling the Scion picker", async () => {
     vi.mocked(sendMessageRequest).mockResolvedValue({} as never);
     const { create, open } = setup("/new?team=team-1");
     expect(screen.getByLabelText("iaWorkdirTitle")).toBeInTheDocument();
     expect(screen.queryByLabelText("iaModelTitle")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("iaReasoningTitle")).not.toBeInTheDocument();
     const user = userEvent.setup();
-    const selector = screen.getByRole("combobox", { name: "collaborationMode" });
-    expect(selector).toHaveAccessibleDescription("onDemandCollaboration");
-    fireEvent.focus(selector);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent("onDemandCollaboration");
-    if (mode === "autonomous") {
-      selector.focus();
-      await user.keyboard("{Enter}");
-      expect(selector).toHaveAttribute("aria-expanded", "true");
-      const onDemand = screen.getByRole("option", { name: "onDemandCollaboration" });
-      const autonomous = screen.getByRole("option", { name: "autonomousCollaboration collaborationExperimental" });
-      expect(onDemand).toHaveAccessibleDescription("onDemandCollaborationHint");
-      expect(autonomous).toHaveAccessibleDescription("autonomousCollaborationHint");
-      await user.click(autonomous);
-      expect(selector).toHaveAccessibleDescription("autonomousCollaboration");
-      expect(selector).toHaveAttribute("aria-expanded", "false");
-    }
+    await user.click(screen.getByRole("button", { name: "scionTeamEntry" }));
+    await screen.findByRole("option", { name: "acme/demo" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "scionTeamEntry" })).toHaveFocus());
+    expect(screen.queryByRole("combobox", { name: "collaborationMode" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
     await waitFor(() => expect(open).toHaveBeenCalled());
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({
         auto_title: false,
         is_direct: false,
-        type: mode,
+        type: "on_demand",
         manager_id: "manager",
         member_ids: ["manager", "worker"],
         source_team_id: "team-1",
         configuration: { workspace_dir: undefined },
       }),
     );
+    expect(create.mock.calls[0][0]).not.toHaveProperty("scion_repository");
     expect(sendMessageRequest).not.toHaveBeenCalled();
   });
   it("keeps configuration failure in preparation without creating an unusable conversation", async () => {

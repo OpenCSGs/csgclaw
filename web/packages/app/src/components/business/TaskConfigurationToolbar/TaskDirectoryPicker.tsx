@@ -97,7 +97,8 @@ export function TaskDirectoryPicker({
   onChoose: (path: string) => Promise<void>;
   t: TranslateFn;
 }) {
-  const [browseRepos, setBrowseRepos] = useState(false);
+  const [browseRepos, setBrowseRepos] = useState<"team" | "directory" | null>(null);
+  const teamTrigger = useRef<HTMLButtonElement>(null);
   const drive = cloudDrive?.account?.authenticated ? cloudDrive.personal.data : undefined;
   const connection = drive && driveConnectionKey(drive);
   const { showHidden } = useDriveVisibility(workspaceAccess(cloudDrive?.account).accountKey);
@@ -252,17 +253,18 @@ export function TaskDirectoryPicker({
   if (onRepositoryChange && (browseRepos || repository))
     return (
       <ScionRepositoryPicker
-        onCancel={() => setBrowseRepos(false)}
+        onEscape={() => (browseRepos === "team" ? teamTrigger : trigger).current?.focus()}
+        onCancel={() => setBrowseRepos(null)}
         value={repository || ""}
         t={t}
         disabled={disabled}
         onBack={() => {
           if (repository) onRepositoryChange("");
-          setBrowseRepos(false);
+          setBrowseRepos(null);
           setOpen(true);
         }}
         onChange={(repo) => {
-          setBrowseRepos(false);
+          setBrowseRepos(null);
           onRepositoryChange(repo);
         }}
       />
@@ -271,6 +273,24 @@ export function TaskDirectoryPicker({
   const directories = [...new Set([cloudDrive?.id ? "" : value, defaultDirectory, ...paths].filter(Boolean))];
   return (
     <>
+      {canChooseWorkspaceRepo && showTeamRepository && (
+        <Button
+          size="sm"
+          variant="secondaryColor"
+          ref={teamTrigger}
+          aria-label={t("scionTeamEntry")}
+          disabled={disabled}
+          aria-haspopup="listbox"
+          onClick={() => {
+            setOpen(false);
+            setBrowseRepos("team");
+          }}
+        >
+          <TaskScionIcon />
+          <span className={styles.teamEntryLabel}>{t("scionTeamEntry")}</span>
+          <span className={styles.teamEntryShort}>{t("scionTeamEntryShort")}</span>
+        </Button>
+      )}
       <Combobox
         value={
           scionName
@@ -422,7 +442,7 @@ export function TaskDirectoryPicker({
           if (option === "scion" || option === "scion-current") {
             setOpen(false);
             if (canChooseWorkspaceRepo) {
-              setBrowseRepos(true);
+              setBrowseRepos("directory");
             } else {
               openingDialog.current = true;
               setScionOpen(true);
@@ -490,21 +510,6 @@ export function TaskDirectoryPicker({
           )
         }
       />
-      {canChooseWorkspaceRepo && showTeamRepository && (
-        <Button
-          size="sm"
-          variant="tertiaryGray"
-          disabled={disabled}
-          aria-haspopup="listbox"
-          onClick={() => {
-            setOpen(false);
-            setBrowseRepos(true);
-          }}
-        >
-          <TaskScionIcon />
-          {t("scionTeamEntry")}
-        </Button>
-      )}
       {scion && !canChooseWorkspaceRepo && (open || scionOpen) && (
         <TaskScionPicker
           key={scion.agentID}
