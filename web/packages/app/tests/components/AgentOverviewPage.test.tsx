@@ -1134,6 +1134,16 @@ describe("cloud agent plaza", () => {
   });
   afterEach(() => localStorage.removeItem(CLOUD_AGENTS_STORAGE_KEY));
 
+  it("reserves a single line for the cloud badge beside a long agent name", async () => {
+    const agent = { ...cloudAgentFixture[0], name: "agentichub/OpencsgSuperLongCloudAgentIdentifier" };
+    vi.mocked(fetchRelayCatalog).mockResolvedValue([agent]);
+    localStorage.setItem(CLOUD_AGENTS_STORAGE_KEY, JSON.stringify([agent]));
+    render(<Page route="/agents" />);
+
+    const row = await screen.findByRole("button", { name: /agentichub\// });
+    expect(within(row).getByText("云端")).toHaveClass("shrink-0", "whitespace-nowrap");
+  });
+
   it("keeps cloud profile sections in the URL and restores them with browser history", async () => {
     const cloud = { ...cloudAgentFixture[0], cloudReadAvailable: true, type: "csgclaw", publisher: "Agentichub" };
     vi.mocked(fetchRelayCatalog).mockResolvedValue([cloud]);

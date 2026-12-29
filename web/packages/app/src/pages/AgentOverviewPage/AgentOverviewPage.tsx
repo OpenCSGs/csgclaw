@@ -359,7 +359,7 @@ export function AgentOverviewPage() {
                             role="img"
                             aria-label={t(item.status === "online" ? "agentPlazaOnline" : "agentPlazaOffline")}
                           />
-                          <StatusBadge kind="tag" tone="primary">
+                          <StatusBadge kind="tag" tone="primary" className="shrink-0 whitespace-nowrap">
                             {t("agentPlazaCloud")}
                           </StatusBadge>
                         </span>
