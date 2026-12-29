@@ -34,7 +34,7 @@ export function OutdatedDataNotice({ closeLabel, t }: OutdatedDataNoticeProps) {
   };
 
   return (
-    <div className={styles.viewport} aria-live="polite" aria-atomic="true">
+    <div className={styles.viewport} data-app-top-notice="" aria-live="polite" aria-atomic="true">
       <div className={styles.card} role="alert">
         <div className={styles.body}>
           <span className={styles.icon} aria-hidden="true">

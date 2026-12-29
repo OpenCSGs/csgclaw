@@ -24,7 +24,7 @@ export function AuthLoginNotice({ closeLabel, notice, onDismiss }: AuthLoginNoti
   }
 
   return (
-    <div className={styles.toastViewport} aria-live="polite" aria-atomic="true">
+    <div className={styles.toastViewport} data-app-top-notice="" aria-live="polite" aria-atomic="true">
       <div key={notice.id} className={styles.toastRoot} role="status">
         <div className={styles.toastBody}>
           <span className={styles.toastAvatar} aria-hidden="true">

@@ -761,18 +761,22 @@
 :root {
   --notice-warning-border: var(--warning-300);
   --notice-warning-background: color-mix(in srgb, var(--warning-50) 82%, var(--panel));
-  /*
-   * Width kept clear on the right for right-aligned top notices (AuthLoginNotice
-   * ≤420px, OutdatedDataNotice ≤460px, plus 16px inset and 16px gap). GlobalNotice
-   * slides left by half of it only where the centered notice would reach the column;
-   * at 1504px and wider it is already clear and stays centered.
-   */
+}
+
+/*
+ * Reserve the right column while a right-aligned top notice is on screen
+ * (AuthLoginNotice ≤420px, OutdatedDataNotice ≤460px, plus 16px inset and 16px
+ * gap). GlobalNotice slides left by half of the reserve only where the centered
+ * box would reach the column; at 1504px and wider it stays centered, and with no
+ * right-aligned notice on screen it stays centered at every width.
+ */
+:root:has([data-app-top-notice]) {
   --app-notice-right-reserve: clamp(0px, calc(1504px - 100vw), 492px);
 }
 
 /* Narrow mobile layouts keep the previous centered, full-width notice. */
 @media (max-width: 720px) {
-  :root {
+  :root:has([data-app-top-notice]) {
     --app-notice-right-reserve: 0px;
   }
 }

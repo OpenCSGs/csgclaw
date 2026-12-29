@@ -61,6 +61,14 @@ describe("GlobalNotice", () => {
     expect(viewport?.style.getPropertyValue("transform")).toContain("--global-notice-right-reserve");
     expect(source).toMatch(/--global-notice-right-reserve:\s*var\(\s*--csgclaw-ui-app-notice-right-reserve,/);
     expect(source).toMatch(/var\(--app-notice-right-reserve,\s*0px\)/);
-    expect(tokens).toMatch(/--app-notice-right-reserve:\s*clamp\(0px,\s*calc\(1504px - 100vw\),\s*492px\)/);
+    expect(tokens).toMatch(
+      /:root:has\(\[data-app-top-notice\]\)\s*\{\s*--app-notice-right-reserve:\s*clamp\(0px,\s*calc\(1504px - 100vw\),\s*492px\)/,
+    );
+    expect(
+      readFileSync(resolve("src/pages/WorkspacePage/components/AuthLoginNotice/AuthLoginNotice.tsx"), "utf8"),
+    ).toContain("data-app-top-notice");
+    expect(
+      readFileSync(resolve("src/pages/WorkspacePage/components/OutdatedDataNotice/OutdatedDataNotice.tsx"), "utf8"),
+    ).toContain("data-app-top-notice");
   });
 });
