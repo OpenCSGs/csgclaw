@@ -1,4 +1,6 @@
 import { hasPendingCloudTask } from "@/models/cloudTasks";
+import { useScionAgents } from "@/hooks/useScionAgents";
+import { scionCloudAgent } from "@/models/scion";
 import { pathForNewAgentTask, pathForNewTeamTask } from "@/models/routing";
 import { bindAgentViews } from "./bindings/agent";
 import {
@@ -355,12 +357,22 @@ export function useWorkspaceController(): WorkspaceController {
   const cloudTarget = rooms.find((room) => room.id === (activePane.id || activeConversationId))?.cloud_agent;
   const roomPaneVisible =
     activePane.type === WorkspacePaneTypes.conversation && location.pathname !== "/" && location.pathname !== "/new";
-  const cloud = useCloudAgents(auth.status, roomPaneVisible && Boolean(cloudTarget), cloudTarget);
+  const scionTarget = cloudTarget?.provider === "scion";
+  const cloud = useCloudAgents(
+    auth.status,
+    roomPaneVisible && Boolean(cloudTarget) && !scionTarget,
+    scionTarget ? undefined : cloudTarget,
+  );
+  const remote = useScionAgents(cloudTarget?.repository ?? "", roomPaneVisible && scionTarget);
   const cloudAvatarMetadata = useCloudAgentAvatarMetadata(auth.status);
   const conversation = useConversationController({
     activeConversationId,
     activePane,
-    cloudCatalog: cloud.loading || cloud.error ? null : cloud.catalog,
+    cloudCatalog: scionTarget
+      ? (remote.data?.agents.map(scionCloudAgent) ?? null)
+      : cloud.loading || cloud.error
+        ? null
+        : cloud.catalog,
     cloudAvatarMetadata,
     addedCloudAgentIDs: cloud.addedIDs,
     autoSelectFallbackConversation: location.pathname !== "/" && location.pathname !== "/new",

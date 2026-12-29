@@ -12,7 +12,13 @@ export function ScionRemoteMembers({ room, t }: { room: IMConversation; t: Trans
   const [selected, setSelected] = useState("");
   const members = room.scion_remote_members ?? [];
   const available = registry.data?.agents ?? [];
-  const candidates = available.filter((a) => !a.local_id && !members.some((m) => m.agent_id === a.agent_id));
+  const replied = new Set(room.messages.map((message) => message.client_message_id));
+  const pending = new Set(
+    room.messages
+      .filter((message) => !replied.has("relay-reply:" + message.id))
+      .map((message) => message.metadata?.scion_chat_target),
+  );
+  const candidates = available.filter((a) => !members.some((m) => m.agent_id === a.agent_id));
   const change = useMutation({
     mutationFn: ({ id, remove }: { id: string; remove: boolean }) => changeScionMember(room.id, id, remove),
     onSuccess: () => setSelected(""),
@@ -20,12 +26,15 @@ export function ScionRemoteMembers({ room, t }: { room: IMConversation; t: Trans
   return (
     <section className={styles.section} aria-label={t("scionRemote")}>
       <h3>{t("scionRemote")}</h3>
+      {members.length > 0 && <p className={styles.hint}>{t("scionRemoteMentionHint")}</p>}
       <div className={styles.memberList}>
         {members.map((member) => {
           const agent = available.find((a) => a.agent_id === member.agent_id);
-          const busy = Object.values(room.scion_remote_tasks ?? {}).some(
-            (task) => task.member_id === member.id && ["working", "dispatching", "delivering"].includes(task.state),
-          );
+          const busy =
+            pending.has(member.agent_id) ||
+            Object.values(room.scion_remote_tasks ?? {}).some(
+              (task) => task.member_id === member.id && ["working", "dispatching", "delivering"].includes(task.state),
+            );
           return (
             <div className={styles.memberRow} key={member.id}>
               <span className={styles.memberCopy}>
@@ -61,7 +70,7 @@ export function ScionRemoteMembers({ room, t }: { room: IMConversation; t: Trans
             options={candidates.map((agent) => ({
               value: agent.agent_id,
               label: scionAgentName(agent),
-              description: agent.created_by + " · " + t(scionAgentStatus(agent)),
+              description: agent.created_by + " · " + t(scionAgentStatus(agent)) + " · Scion",
             }))}
             onValueChange={setSelected}
           />

@@ -1,6 +1,10 @@
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { pathForNewCloudTask } from "@/models/routing";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, Plus } from "lucide-react";
+import { Plus, MoreHorizontal } from "lucide-react";
+import { AgentProfileHeader } from "@/components/business/AgentDetails";
+import { EntityAvatar } from "@/components/business/EntityDetail";
 import { apiErrorCode } from "@/api/client";
 import { setScionFavorite, type ScionRegistryAgent } from "@/api/scionRegistry";
 import { AgentAvatarContent } from "@/components/business/AgentAvatar";
@@ -12,35 +16,57 @@ import {
   DialogHeader,
   DialogRoot,
   DialogTitle,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRoot,
+  DropdownMenuTrigger,
   InlineError,
   StatusBadge,
 } from "@/components/ui";
 import type { TranslateFn } from "@/models/conversations";
-import { scionAgentName, scionAgentStatus } from "@/models/scion";
+import { scionAgentName, scionAgentStatus, scionCloudAgent } from "@/models/scion";
 import gridStyles from "../AgentDiscoveryGrid.module.css";
 import styles from "./AgentPlaza.module.css";
 
 function ScionFavorite({ agent, t, onRemove }: { agent: ScionRegistryAgent; t: TranslateFn; onRemove?: () => void }) {
   const client = useQueryClient();
+  const navigate = useNavigate();
+  const openAgent = () =>
+    navigate({ pathname: "/agents", search: "?" + new URLSearchParams({ scion: agent.agent_id }) });
   const mutation = useMutation({
     mutationFn: () => setScionFavorite(agent.agent_id, !agent.favorite),
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: ["scion-agents"] });
       if (agent.favorite) onRemove?.();
+      else openAgent();
     },
   });
   return (
     <>
       {mutation.isError && <InlineError>{t("scionRegistryFailed")}</InlineError>}
-      <Button
-        size="sm"
-        variant={agent.favorite ? "secondaryGray" : "primary"}
-        loading={mutation.isPending}
-        onClick={() => mutation.mutate()}
-      >
-        {agent.favorite ? <Check size={14} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
-        {t(agent.favorite ? "scionFavoriteRemove" : "agentPlazaAdd")}
-      </Button>
+      {onRemove ? (
+        <DropdownMenuRoot>
+          <DropdownMenuTrigger asChild>
+            <Button size="md" variant="secondaryGray" disabled={mutation.isPending}>
+              <MoreHorizontal size={18} aria-hidden="true" />
+              {t("agentMoreActions")}
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent aria-label={t("agentMoreActions")}>
+            <DropdownMenuItem onSelect={() => mutation.mutate()}>{t("scionFavoriteRemove")}</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenuRoot>
+      ) : (
+        <Button
+          size="sm"
+          variant={agent.favorite ? "secondaryGray" : "primary"}
+          loading={mutation.isPending}
+          onClick={agent.favorite ? openAgent : () => mutation.mutate()}
+        >
+          {!agent.favorite && <Plus size={14} aria-hidden="true" />}
+          {t(agent.favorite ? "agentPlazaOpen" : "scionInstall")}
+        </Button>
+      )}
     </>
   );
 }
@@ -54,19 +80,52 @@ export function ScionProfile({
   t: TranslateFn;
   onRemove?: () => void;
 }) {
+  const navigate = useNavigate();
   const scope = agent.repo_scope_policy;
   const skills = agent.version_detail.skills ?? [];
   return (
     <section className={styles.scionProfile}>
-      <h2>{scionAgentName(agent)}</h2>
+      <AgentProfileHeader
+        avatar={
+          <EntityAvatar>
+            <AgentAvatarContent avatar="/icons/csgscion.svg" fallback={scionAgentName(agent).slice(0, 1)} />
+          </EntityAvatar>
+        }
+        title={
+          <>
+            <h1 className={styles.profileTitle}>{scionAgentName(agent)}</h1>
+            <StatusBadge tone={scionAgentStatus(agent) === "scionAvailable" ? "positive" : "neutral"}>
+              {t(scionAgentStatus(agent))}
+            </StatusBadge>
+            <StatusBadge kind="tag" tone="primary">
+              Scion
+            </StatusBadge>
+          </>
+        }
+        description={agent.description}
+        actions={
+          <>
+            {agent.favorite && (
+              <Button
+                size="md"
+                variant="primary"
+                disabled={scionAgentStatus(agent) !== "scionAvailable"}
+                onClick={() => navigate(pathForNewCloudTask(scionCloudAgent(agent).id))}
+              >
+                {t("taskEntryNew")}
+              </Button>
+            )}
+            <ScionFavorite agent={agent} t={t} onRemove={onRemove} />
+          </>
+        }
+      />
+      <div className="agent-profile-section-nav">
+        <h2 className={`agent-profile-section-tab active ${styles.profileLabel}`}>{t("agentProfileTab")}</h2>
+      </div>
       <span>
         {agent.canonical_name} · {agent.created_by}
       </span>
-      <p>{agent.description}</p>
-      <div className={styles.tags}>
-        <StatusBadge>{t(scionAgentStatus(agent))}</StatusBadge>
-        <StatusBadge kind="tag">{t("scionSlots", { count: agent.capacity.schedulable_slots })}</StatusBadge>
-      </div>
+      <span>{t("scionSlots", { count: agent.capacity.schedulable_slots })}</span>
       <strong>{t("scionRemoteRepository")}</strong>
       {scope.mode === "selected_repos" ? (
         scope.repos?.map(({ repo }) => <span key={repo}>{repo}</span>)
@@ -79,7 +138,6 @@ export function ScionProfile({
           <span>{skills.map((skill) => skill.name || skill.id).join(" · ")}</span>
         </>
       )}
-      <ScionFavorite agent={agent} t={t} onRemove={onRemove} />
     </section>
   );
 }

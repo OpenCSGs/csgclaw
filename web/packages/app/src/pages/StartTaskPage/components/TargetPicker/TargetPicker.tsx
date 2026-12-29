@@ -33,7 +33,7 @@ export type TargetPickerProps = {
   repository?: string;
   openSquadRequest?: number;
   t: TranslateFn;
-  onChange: (next: TaskTarget, savedTeam?: WorkspaceTeam) => void;
+  onChange: (next: TaskTarget, savedTeam?: WorkspaceTeam, repository?: string) => void;
   onCreateWithManager: (kind: "agent" | "team") => boolean;
   onCreateTeam: (payload: CreateTeamPayload) => Promise<WorkspaceTeam | undefined>;
   teamActionBusy: boolean;
@@ -119,8 +119,8 @@ export function TargetPicker({
     setMode("targets");
   }
 
-  function pick(next: TaskTarget, savedTeam?: WorkspaceTeam) {
-    onChange(next, savedTeam);
+  function pick(next: TaskTarget, savedTeam?: WorkspaceTeam, selectedRepo?: string) {
+    onChange(next, savedTeam, selectedRepo);
     close();
   }
 
@@ -207,7 +207,9 @@ export function TargetPicker({
             )}
           </span>
           <span className={styles.triggerLabel}>{triggerLabel}</span>
-          {selectedCloud ? <span className={styles.rowBadge}>{t("agentPlazaCloud")}</span> : null}
+          {selectedCloud ? (
+            <span className={styles.rowBadge}>{selectedCloud.scion ? "Scion" : t("agentPlazaCloud")}</span>
+          ) : null}
           <ChevronDown aria-hidden="true" className={styles.triggerChevron} size={14} strokeWidth={2.2} />
         </button>
       </PopoverTrigger>

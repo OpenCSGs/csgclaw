@@ -15,7 +15,7 @@ import (
 // Archive and delete share the same work guard. Neither operation stops a turn.
 func (h *Handler) allowRoomManagement(w http.ResponseWriter, roomID string) bool {
 	if h.im != nil {
-		if room, found := h.im.Room(roomID); found && room.CloudAgent != nil {
+		if room, found := h.im.Room(roomID); found && (room.CloudAgent != nil || len(room.ScionRemoteMembers) > 0) {
 			if _, _, pending := cloudTaskPending(room); pending {
 				writeCodedAPIError(w, http.StatusConflict, "room_has_active_work", "This cloud task is still executing or awaiting confirmation.")
 				return false

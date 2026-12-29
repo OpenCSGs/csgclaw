@@ -52,6 +52,7 @@ vi.mock("@/api/scionRegistry", () => ({
     agents: [
       {
         agent_id: "remote-dev",
+        local_id: "worker",
         canonical_name: "acme/dev",
         display_name: "Remote Developer",
         created_by: "bob",
@@ -59,7 +60,7 @@ vi.mock("@/api/scionRegistry", () => ({
         version_detail: {},
         intake: { state: "accepting" },
         capacity: { online_workers: 1, schedulable_slots: 1 },
-        repo_scope_policy: { mode: "selected_repos" },
+        repo_scope_policy: { mode: "selected_repos", repos: [{ repo: "acme/demo" }] },
       },
     ],
   }),
@@ -871,6 +872,24 @@ describe("StartTaskPage task preparation", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
+  it("invites a Scion registration of a local agent from the room member picker", async () => {
+    const { create } = setup();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "taskQuickTeam" }));
+    await user.click(screen.getByRole("button", { name: "scionChoose" }));
+    await user.click(await screen.findByRole("option", { name: "acme/demo" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Remote Developer" }));
+    await user.click(screen.getByRole("button", { name: "iaSquadStart" }));
+    await user.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "scion",
+        scion_repository: "acme/demo",
+        member_ids: ["manager"],
+        scion_remote_members: [{ agent_id: "remote-dev" }],
+      }),
+    );
+  });
   it("keeps the selected repository and sends remote IDs separately from local members", async () => {
     const { create } = setup();
     const user = userEvent.setup();
@@ -1357,6 +1376,25 @@ describe("collaboration directory selection", () => {
 });
 
 describe("cloud task targets", () => {
+  it("starts a text task through the selected Scion registration", async () => {
+    const { create, open } = setup("/new?cloud=scion_remote%3Aremote-dev", "");
+    const user = userEvent.setup();
+    vi.mocked(sendMessageRequest).mockResolvedValue({} as never);
+    expect(await screen.findByText("scionRepo · acme/demo")).toBeVisible();
+    expect(screen.queryByLabelText("addAttachment")).not.toBeInTheDocument();
+    await user.type(screen.getByRole("textbox", { name: "taskEntryPrompt" }), "hello");
+    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+    await user.click(await screen.findByRole("button", { name: "cloudPrivacyContinue" }));
+    await waitFor(() => expect(open).toHaveBeenCalledWith(room));
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "free",
+        is_direct: true,
+        member_ids: [],
+        cloud_agent: { provider: "scion", repository: "acme/demo", agent_id: "remote-dev", connection_id: "" },
+      }),
+    );
+  });
   it("offers only attachments for a CSGClaw-published cloud agent", async () => {
     const agent = { ...cloudAgentFixture[0], publisher: "CSGClaw", type: "csgclaw", cloudReadAvailable: true };
     localStorage.setItem(CLOUD_AGENTS_STORAGE_KEY, JSON.stringify([agent]));

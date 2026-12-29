@@ -1,5 +1,30 @@
 import type { ScionRegistryAgent } from "@/api/scionRegistry";
 
+import type { CloudAgent } from "./cloudAgents";
+
+export function scionCloudAgent(agent: ScionRegistryAgent): CloudAgent {
+  return {
+    id: "scion_remote:" + agent.agent_id,
+    connectionID: "scion",
+    relayURL: "",
+    name: scionAgentName(agent),
+    description: agent.description,
+    owner: agent.created_by,
+    publisher: "scion",
+    sourceAgentID: "",
+    visibility: "private",
+    lastSeenAt: null,
+    status: agent.capacity.online_workers && agent.intake.state === "accepting" ? "online" : "offline",
+    avatar: "/icons/csgscion.svg",
+    type: "scion",
+    scion: agent,
+  };
+}
+
+export function scionChatUserID(agentID: string) {
+  return "user-scion-" + agentID;
+}
+
 export function scionAgentStatus(agent: ScionRegistryAgent) {
   if (agent.intake.state === "paused") return "scionPaused";
   if (!agent.capacity.online_workers) return "scionOffline";

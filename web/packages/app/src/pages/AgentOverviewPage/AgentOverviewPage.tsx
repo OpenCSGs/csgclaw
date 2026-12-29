@@ -216,9 +216,9 @@ export function AgentOverviewPage() {
   const teams = props.teams.filter((team) => matches(team.title));
   const templateUsername = authed ? props.authStatus?.user_id : "";
   const filterCounts: Record<string, number> = {
-    all: props.workerAgentItems.length + props.teams.length + plaza.agents.length,
+    all: props.workerAgentItems.length + props.teams.length + plaza.agents.length + favorites.length,
     cloud: plaza.agents.length + favorites.length,
-    agents: props.workerAgentItems.length,
+    agents: props.workerAgentItems.length + favorites.length,
     teams: props.teams.length,
   };
   const templatesURL = agenticHubTemplatesURL(
@@ -360,7 +360,7 @@ export function AgentOverviewPage() {
                 }),
               )
             : []),
-          ...(filter === "all" || filter === "cloud"
+          ...(filter === "all" || filter === "cloud" || filter === "agents"
             ? favorites
                 .filter((item) => matchesScionAgent(item, query))
                 .map(
@@ -382,7 +382,10 @@ export function AgentOverviewPage() {
                         }}
                       >
                         <span className={styles.avatar}>
-                          <AgentAvatarContent fallback={scionAgentName(item).slice(0, 1)} />
+                          <AgentAvatarContent
+                            avatar="/icons/csgscion.svg"
+                            fallback={scionAgentName(item).slice(0, 1)}
+                          />
                         </span>
                         <span className={styles.identity}>
                           <span className={styles.rowName}>

@@ -286,6 +286,20 @@ type scionDispatchResult struct {
 	Task       *scionDispatchResult `json:"task"`
 }
 
+func (result scionDispatchResult) resolved() scionDispatchResult {
+	if result.Task != nil {
+		nested := *result.Task
+		if len(nested.Output) == 0 {
+			nested.Output = result.Output
+		}
+		if len(nested.OutputJSON) == 0 {
+			nested.OutputJSON = result.OutputJSON
+		}
+		result = nested
+	}
+	return result
+}
+
 func (r scionDispatchResult) taskID() string {
 	if r.Task != nil {
 		return r.Task.ID
@@ -382,16 +396,7 @@ func (h *Handler) pollScionRemoteTask(ctx context.Context, id string, n int, tas
 	if err = c.Call(ctx, "agent_task_get", map[string]any{"task_id": task.ID}, &result); err != nil {
 		return false
 	}
-	if result.Task != nil {
-		nested := *result.Task
-		if len(nested.Output) == 0 {
-			nested.Output = result.Output
-		}
-		if len(nested.OutputJSON) == 0 {
-			nested.OutputJSON = result.OutputJSON
-		}
-		result = nested
-	}
+	result = result.resolved()
 	if result.ID != task.ID {
 		return false
 	}

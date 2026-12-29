@@ -314,8 +314,11 @@ type UnreadAck struct {
 	Token         string `json:"ack_token"`
 }
 
-// CloudAgentReference identifies a server-owned Relay connection, never credentials.
+// CloudAgentReference binds a direct conversation to a server-validated target.
 type CloudAgentReference struct {
+	Provider     string `json:"provider,omitempty"`
+	Repository   string `json:"repository,omitempty"`
+	Owner        string `json:"owner,omitempty"`
 	AgentID      string `json:"agent_id"`
 	ConnectionID string `json:"connection_id"`
 	UserID       string `json:"user_id,omitempty"`

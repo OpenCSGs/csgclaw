@@ -174,7 +174,7 @@ export type IMConversation = {
   context_usage_epoch?: number;
   context_usage?: Record<string, ContextUsage>;
   created_by?: string;
-  cloud_agent?: { agent_id: string; connection_id: string; user_id: string };
+  cloud_agent?: { agent_id: string; connection_id: string; user_id: string; provider?: "scion"; repository?: string };
   configuration?: TaskConfiguration;
   scion_remote_members?: import("@/api/scionRegistry").ScionRemoteMember[];
   scion_remote_tasks?: Record<number, import("@/api/scionRegistry").ScionRemoteTask>;

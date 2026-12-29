@@ -94,7 +94,11 @@ export function TaskConversationControls({
       />
       {conversation.cloud_agent && hasChatMessages ? (
         <NewCloudTaskButton
-          agentID={conversation.cloud_agent.agent_id}
+          agentID={
+            conversation.cloud_agent.provider === "scion"
+              ? "scion_remote:" + conversation.cloud_agent.agent_id
+              : conversation.cloud_agent.agent_id
+          }
           disabled={cloudPending || cloudSendDisabled}
           t={t}
         />

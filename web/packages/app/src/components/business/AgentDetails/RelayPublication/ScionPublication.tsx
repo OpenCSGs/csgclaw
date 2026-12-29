@@ -193,6 +193,7 @@ export function ScionPublication({
                   </>
                 )}
                 <p>{t("scionPublishHint")}</p>
+                {agent && <p>{t("scionIntakeHint")}</p>}
               </>
             )
           )}

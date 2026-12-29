@@ -609,6 +609,7 @@ function ConversationPaneContent({
       {taskDialog}
       {conversation.cloud_agent && cloudSendConfirmation ? (
         <CloudPrivacyDialog
+          scion={conversation.cloud_agent.provider === "scion"}
           agentName={usersById.get(conversation.cloud_agent.user_id)?.name || t("agentPlazaCloud")}
           confirmation={cloudSendConfirmation}
           t={t}

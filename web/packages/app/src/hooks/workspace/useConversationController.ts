@@ -1,6 +1,6 @@
 import { matchAgentSkillShorthand } from "@/api/agentResources";
 import type { QueuedRestoreDraft, QueuedRestorePlan } from "@/components/business/ConversationPane/types";
-import { scionRecipientIDs } from "@/models/scion";
+import { scionRecipientIDs, scionChatUserID } from "@/models/scion";
 import { createUUID } from "@/shared/lib/uuid";
 import { CANONICAL_MANAGER_AGENT_ID } from "@/shared/constants/agents";
 import { ACTION_RETRY_COMPUTER_USE } from "@/shared/constants/messages";
@@ -792,8 +792,9 @@ export function useConversationController({
     cloudTask && cloudCatalog
       ? cloudCatalog.some(
           (agent) =>
-            agent.id === cloudTask.agent_id &&
-            agent.connectionID === cloudTask.connection_id &&
+            (cloudTask.provider === "scion"
+              ? agent.scion?.agent_id === cloudTask.agent_id
+              : agent.id === cloudTask.agent_id && agent.connectionID === cloudTask.connection_id) &&
             agent.status === "online",
         )
       : null;
@@ -801,7 +802,7 @@ export function useConversationController({
     ? cloudAgentOnline === null
       ? t("cloudChatStatusUnavailable")
       : cloudAgentOnline
-        ? addedCloudAgentIDs?.includes(cloudTask.agent_id)
+        ? cloudTask.provider === "scion" || addedCloudAgentIDs?.includes(cloudTask.agent_id)
           ? ""
           : t("cloudChatRemoved")
         : t("cloudChatOffline")
@@ -1031,6 +1032,19 @@ export function useConversationController({
   const inviteCandidates = roomInviteCandidates(activeConversation, displayUsers, agents);
   const inviteActionLabel = t("memberManagement");
 
+  const scionMentions = useMemo(
+    () =>
+      (activeConversation?.scion_remote_members ?? []).map(
+        (member): IMUser => ({
+          id: scionChatUserID(member.agent_id),
+          name: member.name,
+          display_name: member.name + " · Scion",
+          role: "cloud",
+          avatar: "/icons/csgscion.svg",
+        }),
+      ),
+    [activeConversation?.scion_remote_members],
+  );
   const mentionCandidates = useMemo(() => {
     if (!data || !composerMentionState || activeConversation?.cloud_agent) {
       return [];
@@ -1039,24 +1053,27 @@ export function useConversationController({
     return getMentionCandidates(
       data.users
         .filter((user) => !user.agent_state && allowed.has(participantIDForLocalIdentity(user.id)))
-        .map((user) => resolveUserByLocalIdentity(user.id, usersById) ?? user),
+        .map((user) => resolveUserByLocalIdentity(user.id, usersById) ?? user)
+        .concat(scionMentions),
       composerMentionState.query,
     ).map((user) => ({
       ...user,
       avatar:
         resolveUserByLocalIdentity(user.id, usersById)?.avatar ||
-        conversationAgentForMember(user.id, agents, usersById)?.avatar,
+        conversationAgentForMember(user.id, agents, usersById)?.avatar ||
+        scionMentions.find((item) => item.id === user.id)?.avatar,
     }));
-  }, [data, activeConversation, composerMentionState, agents, usersById]);
+  }, [data, activeConversation, composerMentionState, agents, usersById, scionMentions]);
   const mentionableUsersByName = useMemo(() => {
     if (!data || activeConversation?.cloud_agent) return new Map();
     const allowed = conversationMemberParticipantIDs(activeConversation);
     return indexComposerMentionNames(
       data.users
         .filter((user) => !user.agent_state && allowed.has(participantIDForLocalIdentity(user.id)))
-        .map((user) => resolveUserByLocalIdentity(user.id, usersById) ?? user),
+        .map((user) => resolveUserByLocalIdentity(user.id, usersById) ?? user)
+        .concat(scionMentions),
     );
-  }, [data, activeConversation, usersById]);
+  }, [data, activeConversation, usersById, scionMentions]);
 
   const draftSegments = useMemo(() => normalizeComposerSegmentsForDisplay(roomDraft.content), [roomDraft.content]);
   const draftText = useMemo(() => segmentsToPlainText(draftSegments), [draftSegments]);
@@ -1493,6 +1510,13 @@ export function useConversationController({
       return;
     }
     if (cloudDisabledReason) return;
+    if (
+      cloudTask?.provider === "scion" &&
+      (attachmentDrafts.length || draftSegments.some((segment) => segment.type === "resource"))
+    ) {
+      setComposerError(t("scionChatTextOnly"));
+      return;
+    }
     const eligibilityError = cloudTask
       ? ""
       : recipientConfigurationError(draftSegments) || recipientAuthenticationError(draftSegments);
@@ -2733,7 +2757,7 @@ export function useConversationController({
       onStopWorkingTurn: stopWorkingTurn,
       selectedMessageCount,
       logAgent,
-      conversationMembers: activeConversationMembers,
+      conversationMembers: [...activeConversationMembers, ...scionMentions],
       showMemberList,
       onToggleMemberList: setShowMemberList,
       showChannelTools,

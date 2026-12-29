@@ -83,6 +83,7 @@ export function TargetList({
         badge: (
           <>
             <span className={styles.statusDot} data-online={item.status === "online"} aria-hidden="true" />
+            {item.scion && "Scion · "}
             {t(item.status === "online" ? "agentPlazaOnline" : "agentPlazaOffline")}
           </>
         ),
@@ -101,13 +102,22 @@ export function TargetList({
     ),
   ];
   const groups = [
-    { value: "agent", label: t("iaTargetGroupAgents"), count: visibleAgents.length },
+    {
+      value: "agent",
+      label: t("iaTargetGroupAgents"),
+      count: visibleAgents.length + cloudAgents.filter((agent) => agent.scion).length,
+    },
     { value: "cloud", label: t("agentPlazaCloud"), count: cloudAgents.length },
     { value: "team", label: t("iaTargetGroupTeams"), count: teams.length },
   ] as const;
   const options = [{ value: "all" as const, label: t("iaTargetFilterAll"), count: rows.length }, ...groups];
   const { pinned, rest } = partitionPinned(
-    rows.filter((row) => filter === "all" || row.kind === filter),
+    rows.filter(
+      (row) =>
+        filter === "all" ||
+        row.kind === filter ||
+        (filter === "agent" && row.kind === "cloud" && row.id.startsWith("scion_remote:")),
+    ),
     pins.order,
   );
   const extras = showShortcuts && (filter === "all" || filter === "team");

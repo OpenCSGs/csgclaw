@@ -311,6 +311,8 @@
 
 .scionProfile {
   display: grid;
+  align-content: start;
+  overflow: auto;
   gap: var(--space-3);
   padding: var(--space-4);
   overflow-wrap: anywhere;
@@ -322,7 +324,4 @@
 }
 .scionProfile > span {
   color: var(--muted);
-}
-.scionProfile .tags {
-  margin-top: 0;
 }

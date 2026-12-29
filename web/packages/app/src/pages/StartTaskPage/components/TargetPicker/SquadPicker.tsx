@@ -1,3 +1,4 @@
+import { ScionRepositoryPicker } from "@/components/business/TaskConfigurationToolbar/ScionRepositoryPicker";
 import { useScionAgents } from "@/hooks/useScionAgents";
 import { scionAgentStatus, scionAgentName, matchesScionAgent } from "@/models/scion";
 import { useRef, useState, type ReactNode } from "react";
@@ -47,8 +48,10 @@ export function SquadPicker({
   const formRef = useRef<HTMLFormElement>(null);
   const candidates = visibleAgents.filter((item) => !isManagerAgent(item.agent));
   const selected = agents.filter((item) => !isManagerAgent(item.agent) && draft.includes(item.id));
-  const remote = useScionAgents(repository, Boolean(repository));
-  const candidatesRemote = (remote.data?.agents ?? []).filter((a) => !a.local_id && matchesScionAgent(a, query));
+  const [selectedRepo, setSelectedRepo] = useState(repository || "");
+  const [chooseRepo, setChooseRepo] = useState(false);
+  const remote = useScionAgents(selectedRepo, Boolean(selectedRepo));
+  const candidatesRemote = (remote.data?.agents ?? []).filter((a) => matchesScionAgent(a, query));
   const remoteIDs = draft.filter((id) => id.startsWith("scion_remote:"));
   const members = [...selected.map((item) => item.id), ...remoteIDs];
   const canSave = Boolean(members.length && name.trim() && !saving && !teamActionBusy);
@@ -65,7 +68,7 @@ export function SquadPicker({
       });
       // A late response must not change the target after the picker was dismissed.
       if (!formRef.current) return;
-      if (created?.id) onChange({ kind: "team", id: created.id }, created);
+      if (created?.id) onChange({ kind: "team", id: created.id }, created, selectedRepo);
       else setError(new Error());
     } catch (cause) {
       setError(cause);
@@ -88,6 +91,25 @@ export function SquadPicker({
         <strong>{t("iaSquadEntry")}</strong>
       </div>
       {children}
+      {chooseRepo ? (
+        <ScionRepositoryPicker
+          value={selectedRepo}
+          initiallyOpen
+          onCancel={() => setChooseRepo(false)}
+          onBack={() => setChooseRepo(false)}
+          onChange={(repo) => {
+            if (repo !== selectedRepo) setDraft((current) => current.filter((id) => !id.startsWith("scion_remote:")));
+            setSelectedRepo(repo);
+            setChooseRepo(false);
+          }}
+          disabled={saving}
+          t={t}
+        />
+      ) : (
+        <Button size="sm" variant="secondaryGray" disabled={saving} onClick={() => setChooseRepo(true)}>
+          {selectedRepo ? "Scion · " + selectedRepo : t("scionChoose")}
+        </Button>
+      )}
       <div className={styles.list}>
         <ul className={styles.items}>
           <li className={classNames(styles.row, styles.squadHostRow)}>
@@ -98,7 +120,7 @@ export function SquadPicker({
             <span className={styles.rowName} title={manager.name}>
               {manager.name}
             </span>
-            <span className={styles.rowBadge}>{t(repository ? "scionLeader" : "iaSquadHost")}</span>
+            <span className={styles.rowBadge}>{t(selectedRepo ? "scionLeader" : "iaSquadHost")}</span>
           </li>
           {candidates.map(({ id, name, avatar }) => (
             <li key={id}>
@@ -119,8 +141,8 @@ export function SquadPicker({
               </label>
             </li>
           ))}
-          {repository && candidatesRemote.length > 0 && <li className={styles.remoteHeading}>{t("scionRemote")}</li>}
-          {repository &&
+          {selectedRepo && candidatesRemote.length > 0 && <li className={styles.remoteHeading}>{t("scionRemote")}</li>}
+          {selectedRepo &&
             candidatesRemote.map((agent) => {
               const id = "scion_remote:" + agent.agent_id;
               return (
@@ -129,13 +151,17 @@ export function SquadPicker({
                     <Checkbox
                       checked={draft.includes(id)}
                       disabled={saving}
-                      aria-label={scionAgentName(agent)}
+                      aria-label={
+                        agent.local_id && candidates.some((item) => item.id === agent.local_id)
+                          ? scionAgentName(agent) + " · Scion"
+                          : scionAgentName(agent)
+                      }
                       onCheckedChange={(checked) =>
                         setDraft((current) => (checked ? [...current, id] : current.filter((item) => item !== id)))
                       }
                     />
                     <span className={styles.rowName}>
-                      {scionAgentName(agent)} · {agent.created_by}
+                      {scionAgentName(agent)} · {agent.created_by} · Scion
                     </span>
                     <span className={styles.rowBadge}>{t(scionAgentStatus(agent))}</span>
                   </label>
@@ -143,7 +169,7 @@ export function SquadPicker({
               );
             })}
         </ul>
-        {!repository ? (
+        {!selectedRepo ? (
           <p className={styles.empty}>{t("scionChooseFirst")}</p>
         ) : remote.isError ? (
           <InlineError>{t("scionRegistryFailed")}</InlineError>
@@ -240,7 +266,7 @@ export function SquadPicker({
                 !members.length ||
                 remoteIDs.some((id) => !remote.data?.agents.some((agent) => "scion_remote:" + agent.agent_id === id))
               }
-              onClick={() => onChange({ kind: "squad", members })}
+              onClick={() => onChange({ kind: "squad", members }, undefined, selectedRepo)}
             >
               {t("iaSquadStart")}
             </Button>

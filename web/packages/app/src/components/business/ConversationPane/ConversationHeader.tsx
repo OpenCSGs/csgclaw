@@ -171,7 +171,13 @@ export const ConversationHeader = memo(function ConversationHeader({
                             <div className={conversationHeaderStyles["member-row-main"]}>
                               <div className={conversationHeaderStyles["member-row-name"]}>{user.name}</div>
                               <div className={conversationHeaderStyles["member-row-meta"]}>
-                                {user.id} · {localizeRole(user.role || "", t)}
+                                {user.id.startsWith("user-scion-") ? (
+                                  "Scion"
+                                ) : (
+                                  <>
+                                    {user.id} · {localizeRole(user.role || "", t)}
+                                  </>
+                                )}
                               </div>
                             </div>
                           </div>

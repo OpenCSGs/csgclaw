@@ -3608,6 +3608,12 @@ func (h *Handler) handleCreateMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if h.im != nil {
+		delete(serviceReq.Metadata, scionChatTargetKey)
+		delete(serviceReq.Metadata, scionChatOwnerKey)
+		delete(serviceReq.Metadata, scionChatTaskKey)
+		if room, found := h.im.RoomHeader(serviceReq.RoomID); found && room.IsScion() && h.handleScionMention(w, r, room, serviceReq, len(req.ResourceRefs) > 0 || len(req.FileReferences) > 0) {
+			return
+		}
 		if room, found := h.im.RoomHeader(serviceReq.RoomID); found && room.CloudAgent != nil {
 			serviceReq.SenderID = h.im.ResolveUserID(serviceReq.SenderID)
 			if len(req.FileReferences) > 0 || serviceReq.RelatesTo != nil || serviceReq.SenderID != room.CreatedBy {
@@ -3616,6 +3622,13 @@ func (h *Handler) handleCreateMessage(w http.ResponseWriter, r *http.Request) {
 			}
 			if existing, found := h.im.MessageByClientID(room.ID, serviceReq.SenderID, serviceReq.ClientMessageID); found {
 				writeJSON(w, http.StatusCreated, existing)
+				return
+			}
+			if room.CloudAgent.Provider == "scion" && !scionRegistryUser(w, r) {
+				return
+			}
+			if room.CloudAgent.Provider == "scion" && (len(serviceReq.Attachments) > 0 || len(req.ResourceRefs) > 0 || serviceReq.ResolveAttachments != nil || strings.TrimSpace(serviceReq.Content) == "") {
+				writeAgentSessionError(w, 400, "relay_task_text_only", "Scion chat accepts text only", nil)
 				return
 			}
 			if len(serviceReq.Attachments) > 0 {
@@ -3784,6 +3797,15 @@ func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.CloudAgent != nil {
+		if req.CloudAgent.Provider == "scion" {
+			if !scionRegistryUser(w, r) {
+				return
+			}
+			if h.im == nil || req.CreatorID != "" && h.im.ResolveUserID(req.CreatorID) != h.im.CurrentUserID() {
+				http.Error(w, "user access required", 403)
+				return
+			}
+		}
 		if req.Configuration != nil {
 			if _, err := agent.ResolveTaskDrive(*req.Configuration, false); err != nil {
 				writeAPIError(w, err, http.StatusBadRequest)

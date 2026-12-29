@@ -22,9 +22,11 @@ export type CloudSendConfirmation = {
 export function CloudPrivacyDialog({
   agentName,
   confirmation,
+  scion,
   t,
 }: {
   agentName: string;
+  scion?: boolean;
   confirmation: CloudSendConfirmation;
   t: TranslateFn;
 }) {
@@ -40,7 +42,7 @@ export function CloudPrivacyDialog({
         <DialogBody className={styles.body}>
           <p className={styles.agent}>{t("cloudPrivacyAgent", { name: agentName })}</p>
           <DialogDescription size="md" className={styles.message}>
-            {t("cloudPrivacyMessage")}
+            {t(scion ? "scionChatPrivacy" : "cloudPrivacyMessage")}
           </DialogDescription>
           <label className={styles.remember} htmlFor={checkboxID}>
             <Checkbox id={checkboxID} checked={remember} onCheckedChange={(checked) => setRemember(checked === true)} />

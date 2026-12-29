@@ -452,3 +452,10 @@
 [data-compact="all"] .actions {
   gap: 2px;
 }
+
+.scionChatScope {
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}

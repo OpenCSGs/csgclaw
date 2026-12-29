@@ -21,7 +21,10 @@ import (
 )
 
 func (h *Handler) prepareCloudTask(ctx context.Context, req *apitypes.CreateRoomRequest) error {
-	if h.relayManager == nil || h.im == nil {
+	if req.CloudAgent.Provider == "scion" {
+		return h.prepareScionChat(ctx, req)
+	}
+	if req.CloudAgent.Provider != "" || h.relayManager == nil || h.im == nil {
 		return relay.ErrChatReference
 	}
 	entry, err := h.relayManager.DiscoverAgent(ctx, req.CloudAgent.AgentID, req.CloudAgent.ConnectionID)
@@ -31,9 +34,19 @@ func (h *Handler) prepareCloudTask(ctx context.Context, req *apitypes.CreateRoom
 	if entry.Agent.Status != "online" {
 		return fmt.Errorf("cloud agent is offline")
 	}
+	ref := apitypes.CloudAgentReference{AgentID: entry.Agent.ID, ConnectionID: entry.ConnectionID}
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(entry.ConnectionID+":"+entry.Agent.ID)))[:16]
+	user, err := h.ensureCloudChatUser("relay-"+digest, entry.Agent.Name, "-cloud-"+digest[:8], entry.Agent.Description, entry.Avatar)
+	if err != nil {
+		return err
+	}
+	prepareCloudRoom(req, ref, user)
+	return nil
+}
+
+func (h *Handler) ensureCloudChatUser(id, name, suffix, description, avatar string) (im.User, error) {
 	display := []rune{}
-	for _, r := range entry.Agent.Name {
+	for _, r := range name {
 		if unicode.IsLetter(r) || unicode.IsNumber(r) || (len(display) > 0 && (r == '-' || r == '_' || r == '.')) {
 			display = append(display, r)
 			if len(display) == 16 {
@@ -44,16 +57,20 @@ func (h *Handler) prepareCloudTask(ctx context.Context, req *apitypes.CreateRoom
 	if len(display) == 0 {
 		display = []rune("agent")
 	}
-	user, _, err := h.im.EnsureAgentUser(im.EnsureAgentUserRequest{ID: "relay-" + digest, Name: string(display) + "-cloud-" + digest[:8], Description: entry.Agent.Description, Avatar: entry.Avatar, Role: "cloud", SkipDirectRoom: true})
+	user, _, err := h.im.EnsureAgentUser(im.EnsureAgentUserRequest{ID: id, Name: string(display) + suffix, Description: description, Avatar: avatar, Role: "cloud", SkipDirectRoom: true})
 	if err != nil {
-		return err
+		return im.User{}, err
 	}
 	h.publishUserEvent(im.EventTypeUserCreated, user)
-	req.CloudAgent = &apitypes.CloudAgentReference{AgentID: entry.Agent.ID, ConnectionID: entry.ConnectionID, UserID: user.ID}
+	return user, nil
+}
+
+func prepareCloudRoom(req *apitypes.CreateRoomRequest, ref apitypes.CloudAgentReference, user im.User) {
+	ref.UserID = user.ID
+	req.CloudAgent = &ref
 	req.MemberIDs = []string{user.ID}
 	req.Type, req.IsDirect, req.TaskSession = apitypes.RoomTypeFree, true, true
 	req.Configuration, req.ManagerID, req.SourceTeamID, req.CollaborationGuide = nil, "", "", ""
-	return nil
 }
 
 // The persisted user message is the job. A deterministic reply ID and Relay key
@@ -69,7 +86,7 @@ func (h *Handler) startCloudTaskLocked(roomID string) {
 	if h.cloudTasks == nil {
 		h.cloudTasks = map[string]bool{}
 	}
-	if h.cloudTasks[roomID] || h.relayManager == nil || (h.relayContext != nil && h.relayContext.Err() != nil) {
+	if h.cloudTasks[roomID] || (h.relayManager == nil && h.relayContext == nil) || (h.relayContext != nil && h.relayContext.Err() != nil) {
 		return
 	}
 	h.cloudTasks[roomID] = true
@@ -78,6 +95,10 @@ func (h *Handler) startCloudTaskLocked(roomID string) {
 }
 
 func cloudTaskPending(room im.Room) (im.Message, string, bool) {
+	if room.CloudAgent == nil {
+		message, _, pending := pendingScionMention(room)
+		return message, "", pending
+	}
 	previous := ""
 	replied := map[string]bool{}
 	for _, message := range room.Messages {
@@ -132,6 +153,8 @@ func (h *Handler) runCloudTask(roomID string) {
 		pending := false
 		if found && room.CloudAgent != nil {
 			message, previous, pending = cloudTaskPending(room)
+		} else if found {
+			message, room.CloudAgent, pending = pendingScionMention(room)
 		}
 		if !pending {
 			delete(h.cloudTasks, roomID)
@@ -228,7 +251,7 @@ func (h *Handler) runCloudTask(roomID string) {
 			return
 		}
 		if created {
-			h.publishMessageCreated(roomID, reply.SenderID, reply)
+			h.publishMessageCreatedEvent(roomID, reply.SenderID, reply, room.CloudAgent.Provider == "scion")
 		}
 	}
 }
@@ -387,6 +410,9 @@ func cloudTaskRejectedBeforeExecution(result relay.Response) bool {
 // Poll known requests by ID and reuse the current key until Relay confirms
 // that the attempt did not execute.
 func (h *Handler) awaitCloudTask(ctx context.Context, room im.Room, message im.Message, previous string) (relay.Response, error) {
+	if room.CloudAgent.Provider == "scion" {
+		return h.awaitScionChat(ctx, room, message)
+	}
 	anchorResponseID := cloudTaskTranscriptAnchor(room, message.ID)
 	metadata := maps.Clone(message.Metadata)
 	if metadata == nil {

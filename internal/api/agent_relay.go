@@ -40,7 +40,7 @@ func (h *Handler) EnableRelay(ctx context.Context) error {
 		}
 		if h.im != nil {
 			for _, room := range h.im.Bootstrap().Rooms {
-				if room.CloudAgent != nil {
+				if room.CloudAgent != nil && room.CloudAgent.Provider != "scion" {
 					h.startCloudTask(room.ID)
 				}
 			}

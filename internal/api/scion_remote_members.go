@@ -73,9 +73,21 @@ func (h *Handler) handleScionRemoteMembers(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "agent_id required", 400)
 		return
 	}
+	h.cloudTaskMu.Lock()
+	defer h.cloudTaskMu.Unlock()
+	// A message could have arrived while the membership request was waiting.
+	room, ok = h.im.Room(room.ID)
+	if !ok || room.Archived {
+		http.Error(w, "room unavailable", 409)
+		return
+	}
 	members := room.ScionRemoteMembers
 	index := slices.IndexFunc(members, func(m apitypes.ScionRemoteMember) bool { return m.AgentID == input.AgentID })
 	if input.Remove && index >= 0 {
+		if scionChatPendingFor(room, input.AgentID) {
+			http.Error(w, "wait for the remote agent to finish responding", 409)
+			return
+		}
 		members = slices.Delete(members, index, index+1)
 	}
 	if !input.Remove && index < 0 {

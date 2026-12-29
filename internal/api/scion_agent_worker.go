@@ -254,6 +254,11 @@ func (h *Handler) resumeScionServices() {
 			c.Close()
 		}
 		for _, room := range h.im.Bootstrap().Rooms {
+			if room.CloudAgent != nil && room.CloudAgent.Provider == "scion" || room.CloudAgent == nil && len(room.ScionRemoteMembers) > 0 {
+				if _, _, pending := cloudTaskPending(room); pending {
+					h.startCloudTask(room.ID)
+				}
+			}
 			for n, task := range room.ScionRemoteTasks {
 				if task.Active() && task.Owner == state.Owner {
 					h.watchScionRemoteTask(room.ID, n, task)

@@ -23,6 +23,12 @@ export function withCloudAgentAvatars(
   );
   return users.map((user) => {
     const reference = references.get(user.id);
+    if (user.role === "cloud" && user.id.startsWith("user-scion-"))
+      return {
+        ...user,
+        display_name: user.name?.replace(/-Scion-[a-f0-9]{8}$/, " · Scion"),
+        avatar: "/icons/csgscion.svg",
+      };
     if (!reference) return user;
     const agent = catalog?.find(
       (entry) => entry.id === reference.agent_id && entry.connectionID === reference.connection_id,
@@ -32,6 +38,7 @@ export function withCloudAgentAvatars(
 }
 
 export type CloudAgent = {
+  scion?: import("@/api/scionRegistry").ScionRegistryAgent;
   cloudReadAvailable?: boolean;
   relayResourceQuery?: boolean;
   recommended?: boolean;
