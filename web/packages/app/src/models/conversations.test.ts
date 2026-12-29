@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { hasPendingCloudTask, scionRoomWork } from "./cloudTasks";
 import {
   appendMessageToData,
+  applyIMEvent,
   indexVideoMessagesByTurn,
   type IMData,
   mergeRoomMetadataUpdateInData,
@@ -30,6 +32,38 @@ describe("indexVideoMessagesByTurn", () => {
     };
     expect(indexVideoMessagesByTurn([message]).get("turn-1")).toEqual([message]);
   });
+});
+
+it("tracks Scion dispatches from room updates without a local work lease or a transcript refresh", () => {
+  const member = { id: "scion_remote:dev", agent_id: "dev", name: "dev-1", created_by: "alice" };
+  const room: IMConversation = {
+    id: "room",
+    type: "scion",
+    scion_repository: "acme/demo",
+    members: ["user-manager"],
+    scion_remote_members: [member],
+    messages: [{ id: "reply", content: "Dispatched" }],
+  };
+  let data: IMData = { rooms: [room], users: [] };
+  function update(state: string) {
+    data = applyIMEvent(data, {
+      type: "room.updated",
+      room_id: room.id,
+      room: {
+        ...room,
+        messages: [],
+        scion_remote_tasks: { 33: { member_id: member.id, state, revision: "base", task_id: "remote-job" } },
+      },
+    });
+    expect(data.rooms[0].messages).toBe(room.messages);
+    return data.rooms[0];
+  }
+  expect(scionRoomWork(update("dispatching")).get(member)).toBe("scionRemoteDispatching");
+  expect(scionRoomWork(update("working")).get(member)).toBe("scionRemoteWorking");
+  expect(hasPendingCloudTask(data.rooms[0])).toBe(true);
+  expect(scionRoomWork(update("delivering")).get(member)).toBe("scionRemoteDelivering");
+  expect(hasPendingCloudTask(update("review"))).toBe(false);
+  expect(data.rooms[0].scion_remote_tasks?.[33].state).toBe("review");
 });
 
 describe("autonomous room metadata", () => {

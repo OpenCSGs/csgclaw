@@ -1706,6 +1706,11 @@ export function mergeRoomMetadataUpdateInData<T extends IMData | null | undefine
           archived: Boolean(conversation.archived),
           pinned: Boolean(conversation.pinned),
           flow: conversation.flow ?? item.flow,
+          // Scion dispatches and member changes arrive as room snapshots, independently of local work leases.
+          ...(conversation.scion_repository && {
+            scion_remote_members: conversation.scion_remote_members,
+            scion_remote_tasks: conversation.scion_remote_tasks,
+          }),
           coordinator_id: conversation.coordinator_id ?? item.coordinator_id,
           coordinator_instructions: conversation.coordinator_instructions,
           coordinator_default_instructions:
