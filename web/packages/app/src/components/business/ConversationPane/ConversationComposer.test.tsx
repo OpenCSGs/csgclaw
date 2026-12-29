@@ -87,6 +87,7 @@ describe("ConversationComposer working activity", () => {
       t: (key: string) => (key === "roles.worker" ? "执行智能体" : key),
     });
     const option = screen.getByRole("option", { name: /@产品经理 1.0/ });
+    expect(screen.getByRole("listbox").parentElement).toContainElement(screen.getByRole("textbox"));
     expect(option).toHaveTextContent("执行智能体");
     expect(option).not.toHaveTextContent(person.id);
   });
@@ -117,12 +118,19 @@ describe("ConversationComposer working activity", () => {
       label: "review · #32 · 2 · release · landed",
       url: "https://scion.opencsg.com/demo/project/reviews/32?revision=2",
     };
-    renderConversationComposer({
+    const { rerenderComposer } = renderConversationComposer({
       scionReferenceOpen: true,
       scionReferences: [reference],
       onApplyScionReference,
       t: createTranslator("zh"),
     });
+    expect(screen.getByRole("listbox").parentElement).toContainElement(screen.getByRole("textbox"));
+    rerenderComposer({ scionReferenceLoading: true });
+    expect(screen.getByRole("option")).toBeDisabled();
+    expect(screen.queryByText("正在搜索…")).toBeNull();
+    await user.click(screen.getByRole("option"));
+    expect(onApplyScionReference).not.toHaveBeenCalled();
+    rerenderComposer({ scionReferenceLoading: false });
     await user.click(screen.getByRole("option", { name: /release 评审 · #32 · v2 · 已合入/ }));
     expect(onApplyScionReference).toHaveBeenCalledWith(reference);
     expect(screen.getByRole("option", { name: /release 评审 · #32/ })).not.toHaveTextContent("demo/project");

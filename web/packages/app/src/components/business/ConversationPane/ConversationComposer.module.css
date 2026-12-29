@@ -2,9 +2,14 @@
   position: relative;
 }
 
-.scionPicker:global(.mention-picker) {
+.composer-box > :global(.mention-picker) {
   left: 0;
-  width: 100%;
+  max-width: 100%;
+  --slash-picker-available-width: 100%;
+}
+
+.scionPicker:global(.mention-picker) {
+  width: min(360px, 100%);
   animation: none;
 }
 

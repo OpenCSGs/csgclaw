@@ -536,32 +536,30 @@ export function ConversationThreadPanel({
           handleFiles(files);
         }}
       >
-        {!resourcePicker.active && threadSlashPickerOpen ? (
-          <SlashPicker
-            candidates={threadSlashCandidates}
-            activeIndex={threadSlashIndex}
-            continuation={threadSlashContinuation}
-            loading={threadSlashPickerLoading}
-            className={conversationThreadsStyles["thread-slash-picker"]}
-            t={t}
-            onSelect={(name) => onApplyThreadSlashCandidate(name)}
-          />
-        ) : null}
-        {resourcePicker.active ? null : fileScope ? (
-          fileMentions.picker
-        ) : threadMentionCandidates.length > 0 ? (
-          <MentionPicker
-            users={threadMentionCandidates}
-            activeIndex={mentionIndex}
-            className={conversationThreadsStyles["thread-mention-picker"]}
-            showRole={false}
-            t={t}
-            onSelect={insertThreadMention}
-          />
-        ) : null}
         {pendingQueue}
         {status}
         <div className={conversationThreadsStyles["thread-composer-box"]}>
+          {!resourcePicker.active && threadSlashPickerOpen ? (
+            <SlashPicker
+              candidates={threadSlashCandidates}
+              activeIndex={threadSlashIndex}
+              continuation={threadSlashContinuation}
+              loading={threadSlashPickerLoading}
+              t={t}
+              onSelect={(name) => onApplyThreadSlashCandidate(name)}
+            />
+          ) : null}
+          {resourcePicker.active ? null : fileScope ? (
+            fileMentions.picker
+          ) : threadMentionCandidates.length > 0 ? (
+            <MentionPicker
+              users={threadMentionCandidates}
+              activeIndex={mentionIndex}
+              showRole={false}
+              t={t}
+              onSelect={insertThreadMention}
+            />
+          ) : null}
           <AttachmentDraftStrip
             drafts={attachmentDrafts}
             t={t}

@@ -152,12 +152,9 @@
   gap: 8px;
 }
 
-.thread-mention-picker,
-.thread-slash-picker {
-  left: 14px;
-  right: 14px;
-  bottom: calc(100% - 4px);
-  width: auto;
+.thread-composer-box > :global(.mention-picker) {
+  left: 0;
+  width: 100%;
   z-index: 5;
 }
 

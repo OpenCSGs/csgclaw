@@ -89,7 +89,7 @@ export function ScionReferencePicker({
           <div className={styles.scionHint}>{t("scionReferenceSearchHint")}</div>
         </div>
       )}
-      {loading ? (
+      {loading && !references.length ? (
         <div className={styles.scionStatus} role="status">
           <LoaderCircle size={16} className="motion-safe:animate-spin" aria-hidden="true" />
           {t("scionReferenceSearching")}
@@ -128,6 +128,7 @@ export function ScionReferencePicker({
                 ref={index === activeIndex ? activeOption : null}
                 type="button"
                 role="option"
+                disabled={loading}
                 aria-selected={index === activeIndex}
                 aria-label={metadata ? `${title} ${metadata}` : title}
                 className={styles["mention-option"]}

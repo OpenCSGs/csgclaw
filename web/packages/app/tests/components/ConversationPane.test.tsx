@@ -1794,6 +1794,9 @@ describe("ConversationPane", () => {
     await user.type(threadComposer, "@");
 
     expect(screen.getByText("@manager")).toBeInTheDocument();
+    expect(screen.getByRole("listbox").parentElement).toContainElement(threadComposer);
+    await user.keyboard("manager more");
+    expect(screen.queryByRole("listbox")).toBeNull();
   });
 
   it("renders main composer mention choices as clickable options", async () => {

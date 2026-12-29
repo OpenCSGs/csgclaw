@@ -869,6 +869,60 @@ describe("useConversationController", () => {
     editor.remove();
   });
 
+  it("debounces # searches, keeps the previous list visible and cancels on space", async () => {
+    const room = { ...directConversation, scion_repository: "acme/demo" };
+    const reference: scionRooms.ScionReference = {
+      repository: "acme/demo",
+      object_type: "issue",
+      object_id: "44",
+      label: "issue · #44 · Search",
+      url: "https://scion.opencsg.com/acme/demo/issues/44",
+    };
+    const pending = deferred<{ references: scionRooms.ScionReference[] }>();
+    const search = vi
+      .spyOn(scionRooms, "searchScionReferences")
+      .mockResolvedValueOnce({ references: [reference] })
+      .mockReturnValueOnce(pending.promise);
+    const { result } = renderConversationController({ data: groupConversationData(room) });
+    const view = () => result.current.conversationViewProps;
+    const editor = document.createElement("div");
+    document.body.append(editor);
+    const type = (value: string) => {
+      editor.textContent = value;
+      act(() => {
+        view().editorRef.current = editor;
+        window.getSelection()!.collapse(editor.firstChild, value.length);
+        view().onSyncComposer();
+      });
+    };
+    vi.useFakeTimers();
+    try {
+      type("#");
+      await act(() => vi.advanceTimersByTimeAsync(250));
+      type("#4");
+      await act(() => vi.advanceTimersByTimeAsync(150));
+      type("#44");
+      expect(view().scionReferencePicker.scionReferences).toEqual([reference]);
+      expect(view().scionReferencePicker.scionReferenceLoading).toBe(true);
+      act(() => view().scionReferencePicker.onApplyScionReference(reference));
+      expect(editor.textContent).toBe("#44");
+      await act(() => vi.advanceTimersByTimeAsync(250));
+      expect(search.mock.calls.map(([, query]) => query)).toEqual(["", "44"]);
+      type("#44 ");
+      expect(view().scionReferencePicker.scionReferenceOpen).toBe(false);
+      expect(search.mock.calls[1][2].aborted).toBe(true);
+      type("#44 more");
+      await act(async () => pending.resolve({ references: [reference] }));
+      expect(view().scionReferencePicker.scionReferences).toEqual([]);
+      expect(view().scionReferencePicker.scionReferenceOpen).toBe(false);
+      expect(editor.textContent).toBe("#44 more");
+    } finally {
+      vi.useRealTimers();
+      search.mockRestore();
+      editor.remove();
+    }
+  });
+
   it("lets an unbound room choose a repository and dismiss # without reopening on keyup", async () => {
     const repositories = vi.spyOn(scionRooms, "scionRepositories").mockResolvedValue({
       repos: ["acme/zeta", "acme/demo"],

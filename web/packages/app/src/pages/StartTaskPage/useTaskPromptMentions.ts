@@ -1,12 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import type { MentionPickerUser } from "@/components/business/ConversationPane";
-import { searchScionReferences, type ScionReference } from "@/api/scionRooms";
+import type { ScionReference } from "@/api/scionRooms";
+import { useScionReferenceSearch } from "@/hooks/workspace/useScionReferenceSearch";
 import { useWorkspaceDirectory, type WorkspaceAccess } from "@/hooks/workspace/useWorkspaceDirectory";
 import { fileReferenceKey, type ComposerFileReference } from "@/models/fileReferences";
 import {
   getMentionCandidates,
   indexComposerMentionNames,
   mentionQueryBeforeCursor,
+  scionReferenceQueryBeforeCursor,
   splitTextSegmentByMentions,
 } from "@/models/composer";
 import {
@@ -44,9 +46,11 @@ export function useTaskPromptMentions({
 }) {
   const [mention, setMention] = useState<{ start: number; end: number; query: string } | null>(null);
   const [scionMention, setScionMention] = useState<{ start: number; end: number; query: string } | null>(null);
-  const [scionCandidates, setScionCandidates] = useState<ScionReference[]>([]);
-  const [scionLoading, setScionLoading] = useState(false);
-  const [scionError, setScionError] = useState("");
+  const {
+    references: scionCandidates,
+    loading: scionLoading,
+    error: scionError,
+  } = useScionReferenceSearch(scionRepository, disabled ? null : (scionMention?.query ?? null));
   const [activeIndex, setActiveIndex] = useState(0);
   const [directory, setDirectory] = useState("");
   const pendingCaret = useRef<number | null>(null);
@@ -88,35 +92,6 @@ export function useTaskPromptMentions({
             : []),
         ]
       : [];
-  useEffect(() => {
-    if (!scionRepository || !scionMention || disabled) {
-      setScionCandidates([]);
-      setScionLoading(false);
-      setScionError("");
-      return;
-    }
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      setScionLoading(true);
-      setScionError("");
-      void searchScionReferences(scionRepository, scionMention.query, controller.signal)
-        .then((result) => {
-          if (!controller.signal.aborted) setScionCandidates(result.references ?? []);
-        })
-        .catch(() => {
-          if (controller.signal.aborted) return;
-          setScionCandidates([]);
-          setScionError("unavailable");
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setScionLoading(false);
-        });
-    }, 120);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [scionMention?.query, scionRepository, disabled]);
   useLayoutEffect(() => {
     latestDraft.current = { value, chosen };
   }, [value, chosen]);
@@ -128,18 +103,14 @@ export function useTaskPromptMentions({
   }, [value, editorRef]);
 
   function sync(editor: HTMLTextAreaElement) {
-    const query =
-      !disabled && !composing.current && editor.selectionStart === editor.selectionEnd
-        ? mentionQueryBeforeCursor(editor.value.slice(0, editor.selectionStart))
-        : null;
+    const beforeCursor = editor.value.slice(0, editor.selectionStart);
+    const canSearch = !disabled && !composing.current && editor.selectionStart === editor.selectionEnd;
+    const query = canSearch ? mentionQueryBeforeCursor(beforeCursor) : null;
     const next =
       query === null ? null : { start: editor.selectionStart - query.length - 1, end: editor.selectionStart, query };
-    const beforeCursor = editor.value.slice(0, editor.selectionStart);
-    const scionMatch = !disabled && !composing.current && editor.selectionStart === editor.selectionEnd && scionRepository
-      ? /(?:^|\s)#(?!#)([^\s#]*)$/u.exec(beforeCursor)
-      : null;
-    const nextScion = scionMatch && (beforeCursor.match(/`/g)?.length ?? 0) % 2 === 0
-      ? { start: editor.selectionStart - scionMatch[1].length - 1, end: editor.selectionStart, query: scionMatch[1] }
+    const scionQuery = canSearch && scionRepository ? scionReferenceQueryBeforeCursor(beforeCursor) : null;
+    const nextScion = scionQuery !== null && (beforeCursor.match(/`/g)?.length ?? 0) % 2 === 0
+      ? { start: editor.selectionStart - scionQuery.length - 1, end: editor.selectionStart, query: scionQuery }
       : null;
     if (
       next?.start === mention?.start && next?.end === mention?.end && next?.query === mention?.query &&
@@ -148,7 +119,6 @@ export function useTaskPromptMentions({
     if (!next || next.start !== mention?.start) setDirectory("");
     setMention(next);
     setScionMention(nextScion);
-    if (nextScion) setScionLoading(true);
     setActiveIndex(0);
   }
 
@@ -217,7 +187,7 @@ export function useTaskPromptMentions({
   }
 
   function chooseScion(reference: ScionReference) {
-    if (!scionMention || disabled || reference.repository !== scionRepository) return;
+    if (!scionMention || scionLoading || disabled || reference.repository !== scionRepository) return;
     insert(scionMention, { scionReference: reference });
   }
 
@@ -262,6 +232,11 @@ export function useTaskPromptMentions({
         setScionMention(null);
         return true;
       }
+      if (scionLoading && event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        return true;
+      }
+      if (scionLoading) return false;
       if (scionCandidates.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
         event.preventDefault();
         setActiveIndex((index) =>
@@ -319,7 +294,7 @@ export function useTaskPromptMentions({
   return {
     candidates,
     scionCandidates,
-    scionOpen: Boolean(scionMention),
+    scionOpen: Boolean(scionMention && scionRepository && !disabled),
     scionLoading,
     scionError,
     scionIndex: activeIndex,

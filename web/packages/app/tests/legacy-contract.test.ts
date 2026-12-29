@@ -137,7 +137,7 @@ describe("legacy UI contract", () => {
     expect(source).toContain("message-thread-actions has-thread-summary");
     expect(source).toContain("const threadBodyRef = useRef<HTMLDivElement | null>(null);");
     expect(source).toContain("mentionableUsers={conversationMembers}");
-    expect(source).toContain("thread-mention-picker");
+    expect(styles).toContain(".thread-composer-box > .mention-picker");
   });
 
   it("keeps the message timeline from exposing horizontal scroll", () => {

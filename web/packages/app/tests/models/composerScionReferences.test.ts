@@ -85,12 +85,33 @@ it("opens the picker for a bare hash with an empty query", () => {
   window.getSelection()!.removeAllRanges();
   window.getSelection()!.addRange(range);
   expect(getComposerScionReferenceState(editor)?.query).toBe("");
-  editor.textContent = "#32 branch:v3-lightgbm";
+  editor.textContent = "#branch:v3-lightgbm";
   range.setStart(editor.firstChild!, editor.textContent.length);
   range.collapse(true);
   window.getSelection()!.removeAllRanges();
   window.getSelection()!.addRange(range);
-  expect(getComposerScionReferenceState(editor)?.query).toBe("32 branch:v3-lightgbm");
+  expect(getComposerScionReferenceState(editor)?.query).toBe("branch:v3-lightgbm");
+  editor.remove();
+});
+
+it.each(["# ", "#32 ", "#32 branch:v3", "#关键词 后续", "#32\u00a0more", "#32\u3000后续", "#32\tmore", "#32\nmore"])(
+  "ends the Scion query at whitespace in %s",
+  (text) => {
+    const editor = document.createElement("div");
+    editor.textContent = text;
+    document.body.append(editor);
+    window.getSelection()!.collapse(editor.firstChild, text.length);
+    expect(getComposerScionReferenceState(editor)).toBeNull();
+    editor.remove();
+  },
+);
+
+it("only matches a new hash after the previous query has ended", () => {
+  const editor = document.createElement("div");
+  editor.textContent = "#32 more #44";
+  document.body.append(editor);
+  window.getSelection()!.collapse(editor.firstChild, editor.textContent.length);
+  expect(getComposerScionReferenceState(editor)).toMatchObject({ query: "44", startOffset: 9, endOffset: 12 });
   editor.remove();
 });
 

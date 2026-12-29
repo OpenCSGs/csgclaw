@@ -708,6 +708,10 @@ export function mentionQueryBeforeCursor(textBeforeCursor: string): string | nul
   return match ? (match[1] ?? "") : null;
 }
 
+export function scionReferenceQueryBeforeCursor(textBeforeCursor: string): string | null {
+  return /(?:^|\s)#([^\s#]*)$/u.exec(textBeforeCursor)?.[1] ?? null;
+}
+
 // Plain-text mention parsing needs a non-word character right before "@", so an inserted mention
 // keeps a separating space whenever the text before it would otherwise block the parser.
 export function mentionTokenSeparator(textBefore: string): string {
@@ -750,7 +754,7 @@ function getComposerTextQueryState(root: HTMLElement | null | undefined, marker:
     return null;
   }
   const selection = window.getSelection();
-  if (!selection || selection.rangeCount === 0) {
+  if (!selection?.isCollapsed || selection.rangeCount === 0) {
     return null;
   }
   const range = selection.getRangeAt(0);
@@ -761,6 +765,10 @@ function getComposerTextQueryState(root: HTMLElement | null | undefined, marker:
   if (!context) {
     return null;
   }
+  const query = marker === "#"
+    ? scionReferenceQueryBeforeCursor(context.textBeforeCursor)
+    : mentionQueryBeforeCursor(context.textBeforeCursor);
+  if (query === null) return null;
   if (marker === "#") {
     if (context.textNode.parentElement?.closest("a, code, pre")) return null;
     const prefix = range.cloneRange();
@@ -770,12 +778,6 @@ function getComposerTextQueryState(root: HTMLElement | null | undefined, marker:
     const fenceCount = beforeCaret.match(/```/g)?.length ?? 0;
     const inlineCodeCount = beforeCaret.replace(/```/g, "").match(/`/g)?.length ?? 0;
     if (fenceCount % 2 === 1 || inlineCodeCount % 2 === 1) return null;
-  }
-  const query = marker === "#"
-    ? (/(?:^|\s)#(?!#)([^\n#]*)$/u.exec(context.textBeforeCursor)?.[1] ?? null)
-    : mentionQueryBeforeCursor(context.textBeforeCursor);
-  if (query === null) {
-    return null;
   }
   return {
     query,
@@ -797,7 +799,7 @@ export function getActiveTextQueryContext(node: Node, offset: number): ComposerT
     return null;
   }
   const child = node.childNodes[offset - 1];
-  if (!child) {
+  if (!child || isComposerTokenNode(child)) {
     return null;
   }
   let textNode: Text | null = child.nodeType === Node.TEXT_NODE ? (child as Text) : null;

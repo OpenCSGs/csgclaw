@@ -277,21 +277,6 @@ export const ConversationComposer = memo(function ConversationComposer({
     <footer
       className={`composer ${conversationComposerStyles["composer"]}${workingParticipants.length > 0 ? " has-working-status" : ""}`}
     >
-      {!resourcePicker.active && slashPickerOpen ? (
-        <SlashPicker
-          candidates={slashCandidates}
-          activeIndex={slashIndex}
-          continuation={slashContinuation}
-          loading={slashPickerLoading}
-          t={t}
-          onSelect={(name) => onApplySlashCandidate(name)}
-        />
-      ) : null}
-      {resourcePicker.active || scionReferenceOpen ? null : fileScope ? (
-        fileMentions.picker
-      ) : mentionCandidates.length > 0 ? (
-        <MentionPicker users={mentionCandidates} activeIndex={mentionIndex} t={t} onSelect={onApplyMention} />
-      ) : null}
       {!textOnly &&
       managerProfile &&
       providerNeedsAuth(managerProfile.provider) &&
@@ -344,6 +329,21 @@ export const ConversationComposer = memo(function ConversationComposer({
           handleFiles(files);
         }}
       >
+        {!resourcePicker.active && slashPickerOpen ? (
+          <SlashPicker
+            candidates={slashCandidates}
+            activeIndex={slashIndex}
+            continuation={slashContinuation}
+            loading={slashPickerLoading}
+            t={t}
+            onSelect={(name) => onApplySlashCandidate(name)}
+          />
+        ) : null}
+        {resourcePicker.active || scionReferenceOpen ? null : fileScope ? (
+          fileMentions.picker
+        ) : mentionCandidates.length > 0 ? (
+          <MentionPicker users={mentionCandidates} activeIndex={mentionIndex} t={t} onSelect={onApplyMention} />
+        ) : null}
         {!resourcePicker.active && scionReferenceOpen ? (
           <ScionReferencePicker
             className={conversationComposerStyles.scionPicker}

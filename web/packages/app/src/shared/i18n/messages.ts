@@ -4208,7 +4208,7 @@ export const messages = {
     scionReferenceUnavailable: "Scion 对象查询失败，请稍后重试",
     scionReferenceNoRepositories: "没有可用的 Scion 仓库，请先连接 Scion 账号",
     scionReferenceSwitchRepository: "切换仓库",
-    scionReferenceSearchHint: "输入编号或关键词，可用 branch:分支名筛选",
+    scionReferenceSearchHint: "输入编号、关键词或 branch:分支名，空格结束搜索",
     scionReferenceNoLongerAvailable: "引用对象已删除或当前账号无权访问，请移除后重新选择",
     scionReferenceRevisionChanged: "选中的评审版本已不可用，请重新选择版本后发送",
     scionReferenceValidationFailed: "无法验证 Scion 引用，请检查连接后重试",
@@ -9334,7 +9334,7 @@ export const messages = {
     scionReferenceUnavailable: "Unable to search Scion objects. Try again.",
     scionReferenceNoRepositories: "No Scion repositories are available. Connect a Scion account first.",
     scionReferenceSwitchRepository: "Switch repository",
-    scionReferenceSearchHint: "Search by number or keyword. Add branch:<name> to filter by branch.",
+    scionReferenceSearchHint: "Enter a number, keyword or branch:<name>. Space ends the search.",
     scionReferenceNoLongerAvailable:
       "This referenced object was deleted or is no longer accessible. Remove and select it again.",
     scionReferenceRevisionChanged:

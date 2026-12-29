@@ -354,6 +354,7 @@ describe("composer model helpers", () => {
     ["a.@Dev", "Dev"],
     ["a-@Dev", "Dev"],
     ["@src/models/composer.ts", "src/models/composer.ts"],
+    ["@Dev hello @QA", "QA"],
   ])("opens a mention query for %s without a leading space", (textBeforeCursor, query) => {
     const root = createComposerRoot();
     const text = document.createTextNode(textBeforeCursor);
@@ -369,6 +370,10 @@ describe("composer model helpers", () => {
   });
 
   it.each([
+    "@ ",
+    "@Dev hello",
+    "@张三\u3000请看",
+    "$skill next",
     "a@b",
     "foo@bar",
     "mail@example.com",
