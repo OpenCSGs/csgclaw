@@ -35,6 +35,29 @@ import { vi } from "vitest";
 
 const t = (key: string) => key;
 
+it("only resolves a placeholder from a unique local binding, including a direct and channel binding for one agent", () => {
+  const users = [
+    { id: "user-qa", name: "qa", role: "worker" },
+    { id: "user-shared", name: "shared", role: "worker" },
+    { id: "user-archived", name: "archived", role: "worker" },
+  ];
+  const agents = [
+    {
+      id: "agent-qa",
+      user_id: "user-qa",
+      name: "QA",
+      participants: [{ type: "agent", channel: "csgclaw", user_id: "user-qa" }],
+    },
+    { id: "agent-a", user_id: "user-shared", name: "Reviewer" },
+    { id: "agent-b", user_id: "user-shared", name: "Developer" },
+    { id: "agent-archived", user_id: "user-archived", name: "Old", archived_at: "2026-12-01" },
+  ];
+  const display = buildUsersById(withAgentDisplayNames(users, agents));
+  expect(userDisplayName("user-qa", display)).toBe("QA");
+  expect(userDisplayName("user-shared", display)).toBe("shared");
+  expect(userDisplayName("user-archived", display)).toBe("archived");
+});
+
 it("uses bound agent names for placeholder chat handles in Scion events and preserves aliases", () => {
   const users = [
     { id: "user-qa", name: "qa", role: "worker" },

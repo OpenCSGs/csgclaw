@@ -17,7 +17,7 @@ import type { ChatFileScope } from "@/components/business/ChatSidePanel/types";
 import { useFileMentions } from "./FileMentionPicker";
 import type { SkillContinuation } from "@/models/slashCommands";
 import { WorkingTurnStatus } from "./WorkingTurnStatus";
-import { memo, useId, useMemo, useRef, useState } from "react";
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject, ReactNode } from "react";
 import { ArrowUp, Eraser, Navigation, RotateCcw, Square, Undo2 } from "lucide-react";
 import { CLIProxyAuthControl } from "@/components/business/ProfileControls";
@@ -217,6 +217,10 @@ export const ConversationComposer = memo(function ConversationComposer({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const composerBoxRef = useRef<HTMLDivElement>(null);
   const composerRowRef = useRef<HTMLDivElement>(null);
+  const activeScionOption = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    activeScionOption.current?.scrollIntoView({ block: "nearest" });
+  }, [scionReferenceOpen, scionReferenceIndex, scionReferences.length, scionReferenceRepositories.length]);
   useComposerCompact(composerBoxRef, composerRowRef);
   const composerHelpId = useId();
   const isSending = sendStatus === "sending";
@@ -305,6 +309,7 @@ export const ConversationComposer = memo(function ConversationComposer({
             scionReferenceRepositories.map((repository, index) => (
               <button
                 key={repository}
+                ref={index === scionReferenceIndex ? activeScionOption : undefined}
                 type="button"
                 role="option"
                 aria-selected={index === scionReferenceIndex}
@@ -322,6 +327,7 @@ export const ConversationComposer = memo(function ConversationComposer({
           {scionReferences.map((reference, index) => (
             <button
               key={`${reference.repository}:${reference.object_type}:${reference.object_id}:${reference.revision ?? ""}`}
+              ref={index === scionReferenceIndex ? activeScionOption : undefined}
               type="button"
               role="option"
               aria-selected={index === scionReferenceIndex}

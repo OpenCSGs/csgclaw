@@ -307,6 +307,10 @@ export function withAgentDisplayNames(users: IMUser[], agents: readonly AgentLik
   const names = new Map<string, string>();
   for (const agent of agents) {
     if (agent.archived_at) continue;
+    // A local agent can be bound directly, without a channel participant.
+    const bindings = new Map<string, string>();
+    const agentName = agent.display_name?.trim() || agent.name?.trim();
+    if (agent.user_id && agentName) bindings.set(agent.user_id, agentName);
     for (const participant of agent.participants ?? []) {
       if (
         participant.channel !== "csgclaw" ||
@@ -315,8 +319,11 @@ export function withAgentDisplayNames(users: IMUser[], agents: readonly AgentLik
       )
         continue;
       const userID = participant.user_id || participant.channel_user_ref;
-      const name = participant.name?.trim() || agent.name?.trim();
+      const name = participant.name?.trim() || agentName;
       if (!userID || !name) continue;
+      bindings.set(userID, name);
+    }
+    for (const [userID, name] of bindings) {
       // A shared chat identity cannot safely inherit either worker's name.
       names.set(userID, names.has(userID) ? "" : name);
     }

@@ -59,12 +59,14 @@ import {
 import { type ParticipantQueueItem } from "@/api/participantQueue";
 import { announcePendingQueueItem } from "@/shared/pendingQueueEvents";
 import { useInfiniteAgentSkills } from "./useInfiniteAgentSkills";
+import { useScionReferencePicker, validateScionReferences } from "./useScionReferencePicker";
 import {
   agentMatchesUser,
   appendMessageToData,
   appendReplyToThreadView,
   removeAttachmentFromThreadView,
   buildUsersById,
+  withAgentDisplayNames,
   applyThreadToData,
   conversationThreadViews,
   isDirectConversation,
@@ -797,7 +799,6 @@ export function useConversationController({
     return { users, candidates };
   }, [activeConversation, scionRegistry?.data, showInvite]);
   const scionMentions = scionMembers.users;
-  const managerDisplayName = agents.find((agent) => agent.id === CANONICAL_MANAGER_AGENT_ID)?.display_name;
   const displayUsers = useMemo(() => {
     const users = withCloudAgentAvatars(
       data?.users,
@@ -809,19 +810,13 @@ export function useConversationController({
       if (index < 0) users.push(member);
       else users[index] = { ...users[index], ...member };
     }
-    return managerDisplayName
-      ? users.map((user) =>
-          localIdentitiesMatch(user.id, CANONICAL_MANAGER_AGENT_ID)
-            ? { ...user, display_name: managerDisplayName }
-            : user,
-        )
-      : users;
+    return withAgentDisplayNames(users, agents);
   }, [
     data?.users,
     rooms,
     cloudAvatarMetadata,
     cloudCatalog,
-    managerDisplayName,
+    agents,
     activeConversation?.cloud_agent?.provider,
     scionMentions,
   ]);
@@ -1096,6 +1091,14 @@ export function useConversationController({
     ...scionMembers.candidates,
   ];
   const inviteActionLabel = t("memberManagement");
+
+  const scionPicker = useScionReferencePicker({
+    roomID: activeConversation?.cloud_agent ? "" : (activeConversation?.id ?? ""),
+    roomRepository: activeConversation?.scion_repository,
+    editorRef,
+    onSync: syncComposerFromEditor,
+    t,
+  });
 
   const mentionCandidates = useMemo(() => {
     if (!data || !composerMentionState || activeConversation?.cloud_agent) {
@@ -1492,9 +1495,11 @@ export function useConversationController({
     updateComposerResourceLabels(editor, t("remove"));
     if (!areComposerSegmentsEqual(parseComposerSegments(editor), draftSegments)) {
       renderComposerSegments(editor, draftSegments, t("remove"));
+      setComposerMentionState(null);
     }
-    setComposerMentionState(null);
   }, [activeConversationId, draftSegments, t]);
+
+  useEffect(() => setComposerMentionState(null), [activeConversationId]);
 
   useEffect(() => {
     if (!activeConversationId || showInvite) {
@@ -1671,6 +1676,14 @@ export function useConversationController({
     }));
     const releaseDraft = subscribeToComposerDraft(roomDraftKey, () => {});
     try {
+      if (outgoingSegments.some((segment) => segment.type === "scion-reference")) {
+        const error = await validateScionReferences(outgoingSegments, abortController.signal, t);
+        if (error || abortController.signal.aborted) {
+          setComposerError(abortController.signal.aborted ? t("sendStopped") : error, roomID);
+          setComposerSendStatesByConversationId((current) => ({ ...current, [roomID]: idleComposerSendState }));
+          return;
+        }
+      }
       const created = await sendMessageRequest(
         {
           room_id: roomID,
@@ -2442,6 +2455,8 @@ export function useConversationController({
       }
     }
 
+    if (scionPicker.onKeyDown(event)) return;
+
     if (mentionCandidates.length > 0) {
       if (event.key === "ArrowDown") {
         event.preventDefault();
@@ -2509,6 +2524,7 @@ export function useConversationController({
       areComposerSegmentsEqual(current.content, segments) ? current : { ...current, content: segments },
     );
     setComposerMentionState(getComposerMentionState(editor) as ComposerMentionState | null);
+    scionPicker.sync();
     setComposerSlashQuery(getComposerSlashQueryAtSelection(editor));
   }
 
@@ -2589,6 +2605,7 @@ export function useConversationController({
     // not to the text that was just sent.
     if (conversationID === activeRoomIDRef.current && expectedDraftMatches) {
       setComposerMentionState(null);
+      scionPicker.clear();
       setComposerSlashQuery(null);
     }
     if (conversationID && clearQuotes) {
@@ -2843,6 +2860,7 @@ export function useConversationController({
       mentionCandidates,
       mentionIndex,
       onApplyMention: applyMention,
+      scionReferencePicker: scionPicker.props,
       slashCandidates,
       slashIndex,
       slashPickerLoading,

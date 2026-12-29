@@ -23,15 +23,31 @@ export function MentionPersonAvatar({ user }: { user: MentionPickerUser }) {
   );
 }
 
+export function MentionPersonText({
+  user,
+  t,
+  showRole = true,
+}: {
+  user: MentionPickerUser;
+  t: TranslateFn;
+  showRole?: boolean;
+}) {
+  const manager = user.role === "manager" && user.display_name;
+  const description = manager ? t("managerRoleBadge") : showRole ? localizeRole(user.role || "", t) : "";
+  return <MentionOptionText label={user.display_name || user.name || user.id} description={description} />;
+}
+
 export function MentionOptionText({ label, description }: { label: string; description: string }) {
   return (
     <span className={mentionPickerStyles["mention-text"]}>
       <span className={`message-author ${messageLayoutStyles["message-author"]}`} title={`@${label}`}>
         @{label}
       </span>
-      <span className={`conversation-preview ${messageLayoutStyles["conversation-preview"]}`} title={description}>
-        {description}
-      </span>
+      {description && (
+        <span className={`conversation-preview ${messageLayoutStyles["conversation-preview"]}`} title={description}>
+          {description}
+        </span>
+      )}
     </span>
   );
 }
@@ -99,14 +115,14 @@ export function MentionPicker({
                   <FileTypeIcon name={file.name} />
                 </span>
               )}
-              <MentionOptionText
-                label={file && directory && groupPeopleAndFiles ? file.label : mentionLabel}
-                description={
-                  directory && groupPeopleAndFiles
-                    ? t("chatDirectoryCompletionHint")
-                    : `${file?.label ?? user.id}${(showRole || (user.role === "manager" && user.display_name)) && !file ? ` · ${user.role === "manager" && user.display_name ? t("managerRoleBadge") : localizeRole(user.role || "", t)}` : ""}`
-                }
-              />
+              {file ? (
+                <MentionOptionText
+                  label={directory && groupPeopleAndFiles ? file.label : mentionLabel}
+                  description={directory && groupPeopleAndFiles ? t("chatDirectoryCompletionHint") : file.label}
+                />
+              ) : (
+                <MentionPersonText user={user} t={t} showRole={showRole} />
+              )}
             </button>
           </Fragment>
         );

@@ -9,6 +9,7 @@ import { renderHook, act, waitFor } from "@testing-library/react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { vi } from "vitest";
 import { useConversationController } from "@/hooks/workspace/useConversationController";
+import * as scionRooms from "@/api/scionRooms";
 import { WorkspacePaneTypes } from "@/models/routing";
 import { openCSGAuthGuardStub } from "../helpers/openCSGAuthGuard";
 import { MAX_ATTACHMENT_FILE_BYTES } from "@/models/attachments";
@@ -751,6 +752,156 @@ describe("useConversationController", () => {
     apiMocks.inviteRoomUsersRequest.mockReset();
     apiMocks.removeRoomUserRequest.mockReset();
     apiMocks.sendMessageRequest.mockReset();
+  });
+
+  it("mentions local agents by their bound names and keeps the recipient ID and remote member", () => {
+    const room: IMConversation = {
+      ...directConversation,
+      type: RoomTypes.scion,
+      is_direct: false,
+      scion_repository: "acme/demo",
+      members: ["u-admin", "user-bgsd5a", "user-r2rpxp"],
+      scion_remote_members: [{ id: "remote", agent_id: "dev", name: "dev-1", created_by: "alice" }],
+    };
+    const data = groupConversationData(room);
+    data.users.push(
+      { id: "user-bgsd5a", name: "bgsd5a", role: "worker" },
+      { id: "user-r2rpxp", name: "r2rpxp", role: "worker" },
+    );
+    const { result } = renderConversationController({
+      activeConversationId: room.id,
+      data,
+      agents: [
+        { id: "agent-bgsd5a", user_id: "user-bgsd5a", name: "产品经理 1.0", role: "worker" },
+        { id: "agent-r2rpxp", user_id: "user-r2rpxp", name: "后端工程师 1.0", role: "worker" },
+      ],
+    });
+    const editor = document.createElement("div");
+    editor.textContent = "@";
+    document.body.append(editor);
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      window.getSelection()!.collapse(editor.firstChild, 1);
+      result.current.conversationViewProps.onSyncComposer();
+    });
+    const { mentionCandidates, onApplyMention, mentionableUsersByName } = result.current.conversationViewProps;
+    expect(mentionCandidates).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "user-bgsd5a", display_name: "产品经理 1.0" }),
+        expect.objectContaining({ id: "user-r2rpxp", display_name: "后端工程师 1.0" }),
+        expect.objectContaining({ id: "user-scion-dev", display_name: "dev-1 · Scion" }),
+      ]),
+    );
+    expect(mentionableUsersByName.get("产品经理 1.0")?.id).toBe("user-bgsd5a");
+    act(() => onApplyMention(mentionCandidates.find((user) => user.id === "user-bgsd5a")!));
+    expect(result.current.conversationViewProps.draftSegments[0]).toEqual({
+      type: "mention",
+      userId: "user-bgsd5a",
+      userName: "产品经理 1.0",
+    });
+    editor.remove();
+  });
+
+  it("opens # in the bound room, inserts the selected review and checks its revision before sending", async () => {
+    const room: IMConversation = {
+      ...directConversation,
+      type: RoomTypes.scion,
+      is_direct: false,
+      scion_repository: "acme/demo",
+      members: ["u-admin", "u-dev"],
+      coordinator_id: "u-dev",
+    };
+    const review = {
+      repository: "acme/demo",
+      object_type: "review" as const,
+      object_id: "32",
+      revision: "2",
+      label: "review · #32 · v2",
+      url: "https://scion.opencsg.com/acme/demo/reviews/32?revision=2",
+    };
+    const search = vi
+      .spyOn(scionRooms, "searchScionReferences")
+      .mockResolvedValueOnce({ references: [{ ...review, object_type: "issue" }, review] })
+      .mockResolvedValueOnce({ references: [{ ...review, revision: "3" }] })
+      .mockResolvedValueOnce({ references: [review] });
+    apiMocks.sendMessageRequest.mockResolvedValue(successfulMessage());
+    const { result } = renderConversationController({
+      activeConversationId: room.id,
+      data: groupConversationData(room),
+      agents: [{ id: "u-dev", name: "dev", role: "worker", status: "running" }],
+    });
+    const editor = document.createElement("div");
+    editor.textContent = "#";
+    document.body.append(editor);
+    const view = () => result.current.conversationViewProps;
+    act(() => {
+      view().editorRef.current = editor;
+      window.getSelection()!.collapse(editor.firstChild, 1);
+      view().onSyncComposer();
+    });
+    expect(view().scionReferencePicker.scionReferenceOpen).toBe(true);
+    const key = (key: string) =>
+      act(() =>
+        view().onComposerKeyDown({ key, preventDefault: vi.fn() } as unknown as ReactKeyboardEvent<HTMLElement>),
+      );
+    key("Enter");
+    expect(apiMocks.sendMessageRequest).not.toHaveBeenCalled();
+    await waitFor(() => expect(view().scionReferencePicker.scionReferences).toHaveLength(2));
+    expect(search).toHaveBeenCalledWith("acme/demo", "", expect.any(AbortSignal));
+    key("ArrowDown");
+    key("Enter");
+    expect(view().draftSegments[0]).toMatchObject({
+      type: "scion-reference",
+      objectType: "review",
+      objectID: "32",
+      revision: "2",
+    });
+    expect(view().scionReferencePicker.scionReferenceOpen).toBe(false);
+    await act(async () => view().onSendMessage());
+    expect(view().composerError).toBe("scionReferenceRevisionChanged");
+    expect(apiMocks.sendMessageRequest).not.toHaveBeenCalled();
+    await act(async () => view().onSendMessage());
+    expect(apiMocks.sendMessageRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ content: expect.stringContaining("<scion_ref>") }),
+      expect.anything(),
+    );
+    search.mockRestore();
+    editor.remove();
+  });
+
+  it("lets an unbound room choose a repository and dismiss # without reopening on keyup", async () => {
+    const repositories = vi.spyOn(scionRooms, "scionRepositories").mockResolvedValue({
+      repos: ["acme/zeta", "acme/demo"],
+      truncated: false,
+    });
+    const search = vi.spyOn(scionRooms, "searchScionReferences").mockResolvedValue({ references: [] });
+    const { result } = renderConversationController();
+    const view = () => result.current.conversationViewProps;
+    const editor = document.createElement("div");
+    editor.textContent = "#32";
+    document.body.append(editor);
+    act(() => {
+      view().editorRef.current = editor;
+      window.getSelection()!.collapse(editor.firstChild, 3);
+      view().onSyncComposer();
+    });
+    await waitFor(() =>
+      expect(view().scionReferencePicker.scionReferenceRepositories).toEqual(["acme/demo", "acme/zeta"]),
+    );
+    act(() => view().scionReferencePicker.onSelectScionReferenceRepository("acme/demo"));
+    await waitFor(() => expect(search).toHaveBeenCalledWith("acme/demo", "32", expect.any(AbortSignal)));
+    act(() =>
+      view().onComposerKeyDown({
+        key: "Escape",
+        preventDefault: vi.fn(),
+      } as unknown as ReactKeyboardEvent<HTMLElement>),
+    );
+    act(() => view().onSyncComposer());
+    expect(view().scionReferencePicker.scionReferenceOpen).toBe(false);
+    expect(editor.textContent).toBe("#32");
+    repositories.mockRestore();
+    search.mockRestore();
+    editor.remove();
   });
 
   it.each([false, undefined])("hides cloud resource selection without a read capability (%s)", (cloudReadAvailable) => {

@@ -65,6 +65,18 @@ function renderConversationComposer(overrideProps: Partial<React.ComponentProps<
 }
 
 describe("ConversationComposer working activity", () => {
+  it("shows a person's name and role in the room picker without exposing the routing ID", () => {
+    const person = { id: "user-bgsd5a", name: "bgsd5a", display_name: "产品经理 1.0", role: "worker" };
+    renderConversationComposer({
+      mentionCandidates: [person],
+      fileScope: { roomID: "room", userID: "user-admin", agents: [], defaultAgentID: "", scionRepository: "acme/demo" },
+      t: (key: string) => (key === "roles.worker" ? "执行智能体" : key),
+    });
+    const option = screen.getByRole("option", { name: /@产品经理 1.0/ });
+    expect(option).toHaveTextContent("执行智能体");
+    expect(option).not.toHaveTextContent(person.id);
+  });
+
   it("shows Scion reference results and applies the selected object", async () => {
     const user = userEvent.setup();
     const onApplyScionReference = vi.fn();
@@ -131,7 +143,12 @@ describe("ConversationComposer working activity", () => {
     rerenderComposer({ draftText: "先修失败的测试", workingParticipants: [worker], steerTarget: undefined });
     expect(screen.queryByRole("button", { name: "引导当前回合" })).not.toBeInTheDocument();
 
-    rerenderComposer({ draftText: "先修失败的测试", workingParticipants: [worker], steerTarget: worker, onSteerMessage });
+    rerenderComposer({
+      draftText: "先修失败的测试",
+      workingParticipants: [worker],
+      steerTarget: worker,
+      onSteerMessage,
+    });
     expect(screen.getByRole("button", { name: "引导当前回合" })).toBeInTheDocument();
   });
 

@@ -14,7 +14,7 @@ import { useWorkspaceDirectory } from "@/hooks/workspace/useWorkspaceDirectory";
 import type { TranslateFn } from "@/models/conversations";
 import type { ChatFileScope } from "@/components/business/ChatSidePanel/types";
 import { useChatSidePanel } from "@/components/business/ChatSidePanel/useChatSidePanel";
-import { MentionOptionText, MentionPersonAvatar } from "../MentionPicker";
+import { MentionOptionText, MentionPersonAvatar, MentionPersonText } from "../MentionPicker";
 import type { MentionPickerUser } from "../types";
 
 type Candidate =
@@ -55,7 +55,7 @@ export function useFileMentions({
   const roomID = scope?.roomID;
   const { read: readFiles } = useRoomFileReader(scope);
   const hasQuery = queryText !== undefined;
-  const automaticWorkspace = scope?.automaticWorkspace || Boolean(scope?.scionRepository && !scope.workspaceDir);
+  const automaticWorkspace = scope?.automaticWorkspace || Boolean(scope?.scionRepository);
   const listing = useWorkspaceDirectory(scope, agentID, directory, Boolean(roomID && hasQuery && !automaticWorkspace));
   const entries = listing.data?.entries;
   useEffect(() => {
@@ -206,11 +206,6 @@ export function useFileMentions({
     >
       {candidates.map((candidate, i) => {
         const person = candidate.kind === "person";
-        const label = person
-          ? candidate.user.display_name || candidate.user.name || candidate.user.id
-          : candidate.kind === "directory"
-            ? candidate.path + "/"
-            : candidate.reference.label;
         const Icon = candidate.kind === "directory" ? Folder : File;
         return (
           <div
@@ -245,18 +240,14 @@ export function useFileMentions({
                   <Icon size={16} />
                 </span>
               )}
-              <MentionOptionText
-                label={label}
-                description={
-                  person
-                    ? candidate.user.role === "manager" && candidate.user.display_name
-                      ? `${candidate.user.id} · ${t("managerRoleBadge")}`
-                      : candidate.user.id
-                    : candidate.kind === "file"
-                      ? candidate.sourceLabel
-                      : t("chatDirectoryCompletionHint")
-                }
-              />
+              {person ? (
+                <MentionPersonText user={candidate.user} t={t} />
+              ) : (
+                <MentionOptionText
+                  label={candidate.kind === "directory" ? candidate.path + "/" : candidate.reference.label}
+                  description={candidate.kind === "file" ? candidate.sourceLabel : t("chatDirectoryCompletionHint")}
+                />
+              )}
             </button>
           </div>
         );
