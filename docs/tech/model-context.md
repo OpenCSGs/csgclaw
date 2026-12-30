@@ -80,6 +80,30 @@ previous generic response. Tests must cover both transports, successful
 responses, input and combined token boundaries, unrelated validation errors,
 and the absence of provider diagnostics in the new error responses.
 
+### Streaming model bridge
+
+Codex treats an isolated SSE `error` followed by EOF as a disconnected
+stream. It may retry the same request and eventually report `runtime_failed`.
+For a confirmed context overflow, both the Responses proxy and the Chat
+Completions adapter must emit a terminal `response.failed` event with
+`response.status = failed`, `response.error.code = context_length_exceeded`
+and a safe message. Discard the upstream diagnostic. Direct bridge consumers
+that handle only `error` must also handle this event.
+
+Only the model bridge changes. Keep the outer session SSE protocol, HTTP
+errors, WebSockets, other error categories and successful streams unchanged.
+The runtime owns compaction and recovery. A recovered turn still succeeds.
+For a terminal failure the Worker copies the turn code into the existing
+receipt and completion frame for the same run. The control plane publishes
+that code as `error_code`. No credentials, identity or authorization change.
+
+Use the existing per-stream writer and cancellation path. Add no shared
+state, retries, persistence or migration. Rolling back the bridge restores
+the former disconnected-stream behavior for new requests. Verify both
+adapters, including data-only errors, a stream already in progress, ordinary
+failures and redaction. Exercise the managed Worker with a local model and
+bundled Codex to check successful output and the terminal code after recovery.
+
 ## Context usage
 
 The existing participant work status carries `context_usage` separately from tools and thoughts.
