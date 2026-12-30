@@ -53,11 +53,12 @@ pnpm --dir web/packages/app design:check --all --summary
 
 ## 4. 前端 MR 模板
 
-标题遵循 Conventional Commits，例如 `fix(web): 修正搜索框重复焦点样式`。复制下方正文，按实际结果填写。
+标题遵循 Conventional Commits，例如 `fix(web): 修正搜索框重复焦点样式`。复制下方正文，按实际结果填写。涉及前端代码时，建议邀请 `jiuling` 和 `jialu` 参与评审。作者本人不列为自己的评审人。
 
 ```md
 ## 变更与影响
 - 关联 Issue、目标分支、验证版本
+- 建议评审人及需要重点检查的页面、组件或流程
 - 用户任务、入口及受影响调用方
 - 复用控件和语义 Token，功能行为是否变化
 

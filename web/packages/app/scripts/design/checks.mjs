@@ -7,6 +7,7 @@ import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "nod
 import { test } from "node:test";
 
 import { scan } from "./rules.mjs";
+import { scionChanges } from "./incremental.mjs";
 
 const page = "web/packages/app/src/pages/NewPage/Example.tsx";
 const css = page.replace(".tsx", ".module.css");
@@ -263,4 +264,79 @@ test("unresolved targets and contradictory modes cannot report a clean increment
       (error) => error.status === 2 && error.stderr.includes("Design check incomplete"),
     );
   }
+});
+
+test("local variables with the same name in different components cannot cancel a new control", (t) => {
+  const { git, write, report } = reviewWorkspace(t);
+  const view = (login, help) =>
+    [
+      `function Login() { const action = <${login}/>; return action; }`,
+      `const Help = () => { const action = <${help}/>; return action; };`,
+    ].join("\n");
+  write(page, view("button", "Button"));
+  git("commit", "-qam", "two components");
+  write(page, view("Button", "button"));
+  const { findings } = report("HEAD");
+  assert.deepEqual(
+    findings.map(({ rule, line }) => [rule, line]),
+    [["native", 2]],
+  );
+});
+
+test("mixed CRLF and LF in selectors do not change the identity of an existing color", (t) => {
+  const { git, write, report } = reviewWorkspace(t);
+  const before = ".row,\n.label {\n  color: #123;\n}\n";
+  write(css, before);
+  git("commit", "-qam", "multiline selector");
+  write(css, before.replaceAll("\n", "\r\n") + ".other { color: var(--text); }\n.next { color: #456; }");
+  assert.deepEqual(
+    report("HEAD").findings.map(({ value, line }) => [value, line]),
+    [["#456", 6]],
+  );
+});
+
+test("Scion combines committed and local edits by final file ID and mode", () => {
+  const entry = (path, old_id, new_id, new_mode = "file") => ({
+    path,
+    old_id,
+    new_id,
+    old_mode: old_id ? "file" : null,
+    new_mode: new_id ? new_mode : null,
+    status: !old_id ? "A" : !new_id ? "D" : "M",
+  });
+  const changed = scionChanges(
+    [entry("restored", "a", "b"), entry("mode", "a", "b"), entry("removed", "a", null), entry("new", null, "b")],
+    [
+      entry("restored", "b", "a"),
+      entry("mode", "b", "a", "executable"),
+      entry("removed", null, "c"),
+      entry("new", "b", "c"),
+      entry("local", null, "d"),
+    ],
+  );
+  assert.deepEqual(
+    changed,
+    new Map([
+      ["mode", true],
+      ["removed", true],
+      ["new", false],
+      ["local", false],
+    ]),
+  );
+});
+
+test("Git skips ignored files after untracking and compares non-ignored copies against their base", (t) => {
+  const { git, write, report } = reviewWorkspace(t);
+  git("rm", "--cached", css);
+  write(".gitignore", "/" + css + "\n");
+  git("add", ".gitignore");
+  git("commit", "-qm", "stop tracking styles");
+  write(css, ".broken {");
+  assert.deepEqual(report("main").files, []);
+  write(".gitignore", "");
+  write(css, ".row { color: #123; }\n.new { color: #456; }");
+  assert.deepEqual(
+    report("main").findings.map((f) => f.value),
+    ["#456"],
+  );
 });

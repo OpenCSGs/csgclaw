@@ -167,9 +167,13 @@ export function scan(file, source, { includeContext = false } = {}) {
       for (let parent = node; parent; parent = parent.parent) {
         if (ts.isJsxElement(parent)) context.push(parent.openingElement.tagName.getText(tree));
         else if (ts.isJsxSelfClosingElement(parent)) context.push(parent.tagName.getText(tree));
-        else if (ts.isFunctionDeclaration(parent) || ts.isVariableDeclaration(parent)) {
-          context.push(parent.name?.getText(tree));
-          break;
+        else if (
+          ts.isFunctionDeclaration(parent) ||
+          ts.isVariableDeclaration(parent) ||
+          ts.isClassDeclaration(parent)
+        ) {
+          // A local binding such as "action" can recur in different components.
+          if (parent.name) context.push(parent.name.getText(tree));
         }
       }
       return context.reverse();
