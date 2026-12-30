@@ -149,6 +149,7 @@ func (s *Service) SetCLIEnabled(_ context.Context, agentID, id string, enabled b
 	}
 	next.CLIApply.Pending = true
 	next.CLIApply.Remove = false
+	next.CLIApply.RefreshRetries = 0
 	next.UpdatedAt = time.Now().UTC()
 	if err = s.persistLocked(id, &next); err != nil {
 		s.mu.Unlock()
@@ -425,11 +426,11 @@ func (s *Service) scheduleConnectorWork() {
 }
 func (s *Service) runConnectorWork(scion bool, wake <-chan struct{}, drain <-chan chan struct{}) {
 	defer s.cliWG.Done()
-	var cleanup <-chan time.Time
-	{
-		ticker := time.NewTicker(30 * time.Second)
-		defer ticker.Stop()
-		cleanup = ticker.C
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	var refresh <-chan struct{}
+	if !scion {
+		refresh = s.cliRefresh
 	}
 	for {
 		var done chan struct{}
@@ -438,12 +439,16 @@ func (s *Service) runConnectorWork(scion bool, wake <-chan struct{}, drain <-cha
 		case <-s.ctx.Done():
 			return
 		case <-wake:
-		case <-cleanup:
+		case <-refresh:
+			s.refreshCLIResourceStatuses(s.ctx)
+			continue
+		case <-ticker.C:
 			if scion {
 				break
 			}
 			s.cliWorkMu.Lock()
 			_ = s.cleanupMigration(s.ctx)
+			s.retryCLIRefreshes()
 			s.cliWorkMu.Unlock()
 			s.refreshCLIResourceStatuses(s.ctx)
 			continue
@@ -464,65 +469,108 @@ func (s *Service) runConnectorWork(scion bool, wake <-chan struct{}, drain <-cha
 	}
 }
 
-// refreshCLIResourceStatuses verifies the global CLI authorization against the
-// installed CLI. The saved status is only a snapshot; it must not keep a
-// connector looking ready after the official CLI can no longer use its tokens.
+const cliRefreshRetryLimit = 3
+
+// Only the service worker refreshes authorization. A caller can leave the
+// connectors page while the CLI or a bound Agent is still busy.
 func (s *Service) refreshCLIResourceStatuses(ctx context.Context) {
-	const statusRefreshInterval = 5 * time.Minute
+	s.cliWorkMu.Lock()
+	defer s.cliWorkMu.Unlock()
 	s.mu.Lock()
-	var ids []string
-	now := time.Now()
+	var resources []record
 	for id, e := range s.entries {
 		r := e.record
-		if r.AgentID != "" || r.ScionAgent != "" || r.AppID != "feishu" || r.CLI == nil ||
-			r.Disconnected || activeCLI(r.CLI.Operation) || (!r.CLI.Ready && r.AuthStatus == nil) ||
-			(!r.CheckedAt.IsZero() && now.Sub(r.CheckedAt) < statusRefreshInterval) {
+		if r.AppID != "feishu" || r.AgentID != "" || r.ScionAgent != "" || r.CLI == nil ||
+			r.Disconnected || (!r.CLI.Ready && r.AuthStatus == nil) || r.CLI.Queued != nil ||
+			!s.cliResourceSettledLocked(id) || time.Since(r.CheckedAt) < 5*time.Minute {
 			continue
 		}
-		ids = append(ids, id)
+		resources = append(resources, copyJSON(r))
 	}
 	s.mu.Unlock()
-	sort.Strings(ids)
-	for _, id := range ids {
+	for _, r := range resources {
 		if ctx.Err() != nil {
 			return
 		}
-		s.cliWorkMu.Lock()
-		r, err := s.cliSnapshot(id)
-		if err == nil && r.CLI != nil && !activeCLI(r.CLI.Operation) && !r.Disconnected &&
-			(r.CheckedAt.IsZero() || time.Since(r.CheckedAt) >= statusRefreshInterval) {
-			ready, status, checkErr := s.checkCLIStatus(ctx, id, r)
-			if checkErr == nil {
-				changed := false
-				s.mu.Lock()
-				current, findErr := s.findLocked("", id)
-				if findErr == nil {
-					next := copyJSON(current.record)
-					changed = next.CLI.Ready != ready || !bytes.Equal(next.AuthStatus, status)
-					next.CLI.Ready = ready
-					next.AuthStatus = status
-					next.CheckedAt = time.Now().UTC()
-					if changed {
-						next.Revision++
-					}
-					findErr = s.persistLocked(id, &next)
-					if findErr == nil {
-						current.record = next
-						for _, binding := range s.entries {
-							if binding.record.ResourceID == id {
-								hydrateBinding(&binding.record, next)
-							}
-						}
-					}
-				}
-				s.mu.Unlock()
-				err = findErr
-				if err == nil && changed {
-					_ = s.applyCLIWorkers(ctx, id)
-				}
-			}
+		probe, cancel := context.WithTimeout(ctx, 30*time.Second)
+		ready, status, err := s.checkCLIStatus(probe, r.InstallationID, r)
+		cancel()
+		if err != nil || ctx.Err() != nil {
+			continue
 		}
-		s.cliWorkMu.Unlock()
+		if err := s.saveCLIRefresh(r, ready, status); err != nil {
+			slog.Warn("Failed to save CLI authorization refresh", "app_id", r.AppID, "installation_id", r.InstallationID)
+		}
+	}
+}
+
+func (s *Service) saveCLIRefresh(snapshot record, ready bool, status []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := snapshot.InstallationID
+	e := s.entries[id]
+	// A user can start an authorization or disconnect during the probe.
+	if e == nil || e.record.Revision != snapshot.Revision || !s.cliResourceSettledLocked(id) || e.record.CLI.Queued != nil {
+		return nil
+	}
+	next := copyJSON(e.record)
+	next.CheckedAt = time.Now().UTC()
+	if next.CLI.Ready == ready && bytes.Equal(next.AuthStatus, status) {
+		if err := s.persistLocked(id, &next); err != nil {
+			return err
+		}
+		e.record = next
+		return nil
+	}
+	next.CLI.Ready = ready
+	next.AuthStatus = status
+	next.Revision++
+	// Commit the new authorization and pending bindings together. A restart
+	// must not lose work after the resource revision has advanced.
+	previous := map[*entry]record{e: e.record}
+	e.record = next
+	for _, b := range s.entries {
+		if b.record.ResourceID != id {
+			continue
+		}
+		previous[b] = b.record
+		hydrateBinding(&b.record, next)
+		if !b.record.Enabled {
+			continue
+		}
+		b.record.CLIApply = copyJSON(b.record.CLIApply)
+		if b.record.CLIApply == nil {
+			b.record.CLIApply = &cliBinding{}
+		}
+		b.record.CLIApply.Pending = true
+		b.record.CLIApply.RefreshRetries = cliRefreshRetryLimit
+		b.record.LastErrorCode, b.record.LastError = "", ""
+	}
+	if err := s.persistAllLocked(); err != nil {
+		for b, old := range previous {
+			b.record = old
+		}
+		return err
+	}
+	s.scheduleConnectorWork()
+	return nil
+}
+
+// Retry only failed refreshes on the maintenance tick, even if authorization
+// expired completely and the resource no longer qualifies for a status probe.
+func (s *Service) retryCLIRefreshes() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range s.entries {
+		r := &e.record
+		op := r.CLIApply
+		if op == nil || !op.Pending || op.RefreshRetries <= 0 || r.LastErrorCode != "configuration_failed" ||
+			!r.Enabled || op.Remove || r.AppliedRevision == r.Revision || !s.cliResourceSettledLocked(r.ResourceID) {
+			continue
+		}
+		op.RefreshRetries--
+		r.LastErrorCode, r.LastError = "", ""
+		s.scheduleConnectorWork()
 	}
 }
 
@@ -576,8 +624,20 @@ func (s *Service) processConnectorWork(scion bool) {
 		s.executeCLI(id)
 	}
 	for _, id := range bindings {
-		if s.ctx.Err() == nil {
-			_ = s.applyBinding(s.ctx, id)
+		if s.ctx.Err() != nil {
+			return
+		}
+		if err := s.applyBinding(s.ctx, id); err != nil && s.ctx.Err() == nil {
+			var r record
+			s.mu.Lock()
+			if e := s.entries[id]; e != nil {
+				r = e.record
+			}
+			s.mu.Unlock()
+			if r.AppID == "feishu" && r.LastErrorCode == "configuration_failed" {
+				slog.Warn("Feishu connector configuration failed", "agent_id", r.AgentID,
+					"installation_id", id, "revision", r.Revision, "applied_revision", r.AppliedRevision)
+			}
 		}
 	}
 }
@@ -993,6 +1053,7 @@ func (s *Service) applyCLIWorkers(ctx context.Context, id string) error {
 			next.CLIApply = &cliBinding{}
 		}
 		next.CLIApply.Pending = true
+		next.CLIApply.RefreshRetries = 0
 		resource := s.entries[id]
 		if resource != nil && resource.record.CLI.Operation != nil {
 			if running, ok := resource.record.CLI.Operation.Workers[next.AgentID]; ok {

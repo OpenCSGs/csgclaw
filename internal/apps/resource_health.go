@@ -127,15 +127,16 @@ func (s *Service) ListResources(ctx context.Context) ([]Installation, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	// The UI polls this snapshot. Refresh an aged CLI status once per interval
-	// so expired authorization is visible promptly without probing on every poll.
-	s.refreshCLIResourceStatuses(ctx)
 	items, err := s.List(ctx, "")
 	if err != nil {
 		return nil, err
 	}
 	select {
 	case s.healthWake <- struct{}{}:
+	default:
+	}
+	select {
+	case s.cliRefresh <- struct{}{}:
 	default:
 	}
 	return items, nil

@@ -80,5 +80,6 @@ type cliBinding struct {
 	Pending         bool             `json:"pending"`
 	Resume          bool             `json:"resume"`
 	ResumeRecorded  bool             `json:"resume_recorded"`
+	RefreshRetries  int              `json:"refresh_retries,omitempty"`
 	Plan            *skill.SkillPlan `json:"skill_plan,omitempty"`
 }

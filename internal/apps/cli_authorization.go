@@ -25,11 +25,15 @@ func cliPayload(agentID string, r record) *CLIProjection {
 }
 func (s *Service) cliClient(id string, r record) connectorcli.Client {
 	spec := r.Package.CLI
-	client := connectorcli.Client{Executable: r.CLI.Executable, ConfigDir: r.CLI.ConfigDir, OperationID: r.CLI.Operation.ID, Env: spec.Env(r.CLI.ConfigDir), AuthorizationDomains: spec.AuthorizationDomains, ExcludeEnv: spec.ExcludesEnvironment,
-		Process: func(ref connectorcli.ProcessRef) error {
+	client := connectorcli.Client{Executable: r.CLI.Executable, ConfigDir: r.CLI.ConfigDir, Env: spec.Env(r.CLI.ConfigDir), AuthorizationDomains: spec.AuthorizationDomains, ExcludeEnv: spec.ExcludesEnvironment}
+	// A background status probe has no active operation, including after migration.
+	if op := r.CLI.Operation; activeCLI(op) {
+		client.OperationID = op.ID
+		client.Process = func(ref connectorcli.ProcessRef) error {
 			return s.editCLI(id, func(r *record) error { r.CLI.Operation.Process = ref; return nil })
-		},
-		URL: func(url string) { _ = s.editCLI(id, func(r *record) error { r.CLI.Operation.URL = url; return nil }) }}
+		}
+		client.URL = func(url string) { _ = s.editCLI(id, func(r *record) error { r.CLI.Operation.URL = url; return nil }) }
+	}
 	if s.options.CLI != nil {
 		client.Runner = s.options.CLI.Run
 	}

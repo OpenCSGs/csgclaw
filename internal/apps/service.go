@@ -67,6 +67,7 @@ type Service struct {
 	cliTokens            map[string]string // Pending authorization input, indexed by session and never persisted.
 	healthWake           chan struct{}
 	cliWake              chan struct{}
+	cliRefresh           chan struct{}
 	cliDrain             chan chan struct{}
 	cliWG                sync.WaitGroup
 	mu                   sync.Mutex
@@ -110,7 +111,7 @@ func NewService(statePath string, options Options) (*Service, error) {
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Service{path: statePath, options: options, packages: packages, healthWake: make(chan struct{}, 1), cliWake: make(chan struct{}, 1), cliDrain: make(chan chan struct{}), scionWake: make(chan struct{}, 1), scionDrain: make(chan chan struct{}), cliCancel: make(map[string]context.CancelFunc), entries: map[string]*entry{}, gateways: map[string]*gateway{}, oauthFlows: map[string]*oauthFlow{}, oauthByResource: map[string]*oauthFlow{}, ctx: ctx, cancel: cancel}
+	s := &Service{path: statePath, options: options, packages: packages, healthWake: make(chan struct{}, 1), cliWake: make(chan struct{}, 1), cliRefresh: make(chan struct{}, 1), cliDrain: make(chan chan struct{}), scionWake: make(chan struct{}, 1), scionDrain: make(chan chan struct{}), cliCancel: make(map[string]context.CancelFunc), entries: map[string]*entry{}, gateways: map[string]*gateway{}, oauthFlows: map[string]*oauthFlow{}, oauthByResource: map[string]*oauthFlow{}, ctx: ctx, cancel: cancel}
 	if statePath != "" {
 		s.dataRoot, err = filepath.Abs(filepath.Join(filepath.Dir(statePath), "apps"))
 	} else {
