@@ -69,6 +69,7 @@ import {
   MessageTimeline,
   buildMessageTimelineItems,
   isAgentAuthoredMessage,
+  isHumanAuthoredMessage,
   mergeTimelineOutline,
   projectTimelineOutline,
   resolveMessageAgent,
@@ -430,7 +431,7 @@ const MessageListContent = memo(function MessageListContent({
                           message={message}
                           allowLegacyToolFormat={Boolean(messageAgent)}
                           agentFormatting={agentFormatting}
-                          collapsible={own || collaboration}
+                          collapsible={isHumanAuthoredMessage(messageAgent, user)}
                           agentReport={agentReport}
                           chatTypography
                           copyContent={copyContent}

@@ -116,15 +116,13 @@ describe("legacy UI contract", () => {
     expect(source).not.toContain('t("threadContext")');
     expect(styles).toContain(".message-row:hover .message-hover-actions");
     expect(messageActionControlsRule).toContain("gap: 0 8px;");
-    expect(messageHoverActionsRule).toContain("top: 100%;");
-    expect(messageHoverActionsRule).toContain("left: 0;");
-    expect(messageHoverActionsRule).toContain("padding-top: 8px;");
-    expect(messageHoverActionsRule).toContain("pointer-events: auto;");
-    expect(threadMessageActionsRule).toContain("top: 100%;");
-    expect(threadMessageActionsRule).toContain("left: 0;");
-    expect(threadMessageActionsRule).toContain("padding-top: var(--space-2);");
+    for (const toolbar of [messageHoverActionsRule, threadMessageActionsRule]) {
+      expect(toolbar).not.toContain("position: absolute;");
+      expect(toolbar).toContain("padding-top: var(--space-2);");
+      expect(toolbar).toContain("pointer-events: none;");
+    }
+    expect(styleRule(".message-hover-actions:hover")).toContain("pointer-events: auto;");
     expect(styles).toContain("--space-2: 8px;");
-    expect(threadMessageActionsRule).toContain("pointer-events: none;");
     expect(styleRule(".thread-message-actions:hover")).toContain("pointer-events: auto;");
     expect(styles).toContain(".thread-message:focus-within .thread-message-actions");
     expect(styles).toContain(".message-hover-actions:hover");

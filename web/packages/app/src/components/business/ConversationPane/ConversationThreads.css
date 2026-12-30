@@ -62,16 +62,12 @@
   position: relative;
 }
 
+/* Keep the toolbar in flow so a following activity remains clickable. */
 .message-hover-actions {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  right: 0;
-  bottom: auto;
-  z-index: 2;
-  padding-top: 8px;
+  width: 100%;
+  padding-top: var(--space-2);
   opacity: 0;
-  pointer-events: auto;
+  pointer-events: none;
   transition: opacity 140ms ease;
 }
 
@@ -79,6 +75,7 @@
 .message-row:focus-within .message-hover-actions,
 .message-hover-actions:hover {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .message-action-controls {
@@ -90,24 +87,8 @@
   max-width: 100%;
 }
 
-.message-action-controls.has-token-usage {
-  position: static;
-  opacity: 0;
-  pointer-events: none;
-  width: 100%;
-  box-sizing: border-box;
-  flex-wrap: nowrap;
+.message-hover-actions.has-token-usage {
   margin-top: 6px;
-}
-
-.message-row:hover .message-hover-actions.has-token-usage,
-.message-row:focus-within .message-hover-actions.has-token-usage {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.message-row:not(.own) .message-hover-actions {
-  justify-content: flex-start;
 }
 
 .message-row:not(.own) .message-action-controls {
@@ -198,7 +179,6 @@
   grid-template-columns: 30px minmax(0, 1fr);
   gap: calc(var(--space-2) + var(--space-0-5));
   align-items: start;
-  padding-bottom: calc(var(--space-6) + var(--space-1));
 }
 
 .thread-message.compact {
@@ -437,16 +417,10 @@ button.thread-message-avatar:focus-visible {
   }
 }
 
-/* Keep task references in the shared action strip and reserve enough room so
-   the following message cannot overlap it. */
-
 .message-hover-actions.has-leading {
-  position: static;
-  inset: auto;
-  width: 100%;
-  box-sizing: border-box;
   padding-block: var(--space-1);
   opacity: 1;
+  pointer-events: auto;
 }
 
 .message-action-leading {
@@ -467,8 +441,9 @@ button.thread-message-avatar:focus-visible {
 }
 
 @media (hover: none) {
-  .message-hover-actions.has-memory-action,
-  .thread-message .message-action-controls.has-memory-action {
+  .message-hover-actions,
+  .message-hover-actions.has-leading > .message-action-button,
+  .thread-message .message-action-controls {
     opacity: 1;
     pointer-events: auto;
   }

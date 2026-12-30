@@ -443,6 +443,39 @@ function renderThreadPane({
 }
 
 describe("ConversationPane", () => {
+  it.each([false, true])("folds only human messages in the transcript and thread (direct=%s)", (isDirect) => {
+    const colleague = { id: "u-colleague", name: "Colleague", role: "human" };
+    const root = { id: "msg-root", content: "User request", sender_id: "u-admin" };
+    const replies = [
+      { id: "reply", content: "Agent report", sender_id: "u-manager" },
+      { id: "follow-up", content: "Colleague request", sender_id: colleague.id },
+    ];
+    const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(420);
+    try {
+      const { container } = renderThreadPane({
+        isDirect,
+        conversationType: isDirect ? undefined : "scion",
+        usersByIdOverride: new Map(usersById).set(colleague.id, colleague),
+        messages: [root, ...replies],
+        replies,
+      });
+      for (const selector of [".messages", ".thread-panel-body"]) {
+        const pane = within(container.querySelector<HTMLElement>(selector)!);
+        for (const message of [root, ...replies]) {
+          const row = pane.getByText(message.content).closest<HTMLElement>("[data-message-id]")!;
+          const toggle = within(row).queryByRole("button", { name: "messageLongExpand" });
+          if (message.sender_id === "u-manager") {
+            expect(toggle).toBeNull();
+          } else {
+            expect(toggle).toHaveAttribute("aria-expanded", "false");
+          }
+        }
+      }
+    } finally {
+      height.mockRestore();
+    }
+  });
+
   it.each([
     ["autonomous", "autonomousCollaboration"],
     ["on_demand", "onDemandCollaboration"],

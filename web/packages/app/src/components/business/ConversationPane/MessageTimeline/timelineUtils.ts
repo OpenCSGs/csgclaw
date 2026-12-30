@@ -37,6 +37,15 @@ export function isAgentAuthoredMessage(agent: AgentLike | null | undefined, user
   );
 }
 
+export function isHumanAuthoredMessage(agent: AgentLike | null | undefined, user: IMUser | null | undefined) {
+  return Boolean(
+    user &&
+    (!user.role || ["admin", "human", "user"].includes(user.role)) &&
+    !user.agent_id &&
+    !isAgentAuthoredMessage(agent, user),
+  );
+}
+
 function isTimelineAgent(agents: readonly AgentLike[], user: IMUser, senderID: string | null | undefined) {
   return isAgentAuthoredMessage(resolveMessageAgent(agents, user, senderID), user);
 }

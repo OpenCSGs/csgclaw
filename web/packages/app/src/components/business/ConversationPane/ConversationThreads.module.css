@@ -86,23 +86,11 @@
 
 .thread-message-actions {
   justify-content: flex-start;
-  position: absolute;
-  top: 100%;
-  left: 0;
-  right: 0;
-  bottom: auto;
-  z-index: 2;
+  width: 100%;
   padding-top: var(--space-2);
   opacity: 0;
   pointer-events: none;
   transition: opacity 140ms ease;
-}
-
-.thread-message-actions:global(.has-token-usage) {
-  position: absolute;
-  margin-top: 0;
-  opacity: 0;
-  pointer-events: none;
 }
 
 :global(.thread-message):global(.own) .thread-message-actions {

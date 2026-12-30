@@ -33,7 +33,7 @@ import { avatarFallbackText } from "@/shared/avatar";
 import { AgentAvatarContent } from "@/components/business/AgentAvatar";
 import { ImageGenerationStatus } from "./ImageGenerationStatus";
 import { MessageContent, MessagePreviewText } from "@/components/business/MessageContent";
-import { isAgentAuthoredMessage, resolveMessageAgent } from "./MessageTimeline";
+import { isAgentAuthoredMessage, isHumanAuthoredMessage, resolveMessageAgent } from "./MessageTimeline";
 import type { CitationSelectHandler, ProgressControlSlots } from "@/components/business/MessageContent/types";
 import type { DocumentPreviewRequest } from "@/components/business/DocumentPreviewPanel";
 import { IconButton, InlineError, Button, Tooltip } from "@/components/ui";
@@ -852,7 +852,7 @@ function ThreadMessage({
                 message={message}
                 allowLegacyToolFormat={Boolean(messageAgent)}
                 agentFormatting={agentFormatting}
-                collapsible={!showTurnProgress}
+                collapsible={isHumanAuthoredMessage(messageAgent, user)}
                 chatTypography
                 showTurnProgress={showTurnProgress}
                 progressControls={progressControls}
