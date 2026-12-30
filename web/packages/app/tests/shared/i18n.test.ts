@@ -30,6 +30,19 @@ describe("i18n messages", () => {
     expect(createTranslator("zh")("resourcesSkillRemoteReplaceAction")).toBe("替换");
   });
 
+  it.each([
+    ["driveMountReady", "云盘已挂载", "Drive mounted"],
+    ["driveMountNotMounted", "未挂载", "Not mounted"],
+    ["driveMountFailed", "挂载失败", "Mount failed"],
+    ["driveMountAction", "挂载云盘", "Mount drive"],
+    ["driveRetryMount", "重试挂载", "Retry mount"],
+    ["driveMountChecking", "正在检查云盘挂载…", "Checking drive mount…"],
+    ["driveMountUnavailable", "云盘暂不可用", "Drive unavailable"],
+  ])("localizes %s in both languages", (key, zh, en) => {
+    expect(createTranslator("zh")(key)).toBe(zh);
+    expect(createTranslator("en")(key)).toBe(en);
+  });
+
   it("localizes personal Hub source tags", () => {
     expect(localizeTemplateSourceTag("personal", "zh")).toBe("个人");
     expect(localizeTemplateSourceTag("personal", "en")).toBe("personal");
