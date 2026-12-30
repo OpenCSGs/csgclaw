@@ -302,25 +302,7 @@ func preparePoint(point string) error {
 	if err != nil {
 		return err
 	}
-	if runtime.GOOS == "windows" {
-		return errors.New("WinFsp requires a new directory under an existing parent")
-	}
-	if !info.IsDir() {
-		return errors.New("mount point must be an empty directory")
-	}
-	if mounted, err := alreadyMounted(point); err != nil {
-		return err
-	} else if mounted {
-		return errors.New("mount point is already in use")
-	}
-	entries, err := os.ReadDir(point)
-	if err != nil {
-		return err
-	}
-	if len(entries) != 0 {
-		return errors.New("choose an empty mount directory")
-	}
-	return nil
+	return prepareExistingPoint(point, info)
 }
 
 func start(ctx context.Context, s PersonalDrive, a account) (*mount, error) {
