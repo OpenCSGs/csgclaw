@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"csgclaw/internal/processgroup"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/url"
@@ -14,24 +15,105 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // OperationError carries a stable error code for clients. Detail is a
 // sanitized diagnostic for logs only and is never returned to API callers.
+// Message is an explicitly trusted user-facing diagnostic from a structured CLI error.
 type OperationError struct {
-	Code   string
-	Detail string
+	Code    string
+	Detail  string
+	Message string
+}
+
+const (
+	maxTrustedCLIMessageRunes    = 300
+	maxStructuredErrorCandidates = 64
+	maxStructuredErrorScanBytes  = 64 << 10
+)
+
+// trustedCLIErrorMessages is the allowlist of reviewed CLI messages that may be
+// persisted in resource state and returned by the API. CLI output is untrusted,
+// so redaction patterns are not enough: any message not listed here fails
+// closed and falls back to the generic operation error.
+var trustedCLIErrorMessages = map[string]struct{}{
+	// Observed from `dws auth login --device --no-browser --yes` (dws 1.0.73)
+	// when the DingTalk organization has not enabled CLI data access.
+	"device authorization failed: 您暂无 CLI 数据访问权限，请联系管理员开启": {},
 }
 
 func (e *OperationError) Error() string { return e.Code }
 func OperationFailure(output []byte) error {
 	value := strings.ToLower(string(output))
+	message := structuredErrorMessage(output)
+	// Classify from raw output only, preserving base behavior. A structured
+	// message is a display detail, not an input to error-code precedence.
 	for _, item := range []struct{ match, code string }{{"access_denied", "authorization_denied"}, {"authorization was denied", "authorization_denied"}, {"authorization denied", "authorization_denied"}, {"user denied", "authorization_denied"}, {"expired_token", "authorization_expired"}, {"device code has expired", "authorization_expired"}, {"device code expired", "authorization_expired"}, {"authorization expired", "authorization_expired"}, {"permission denied", "permission_denied"}, {"insufficient_scope", "permission_denied"}} {
 		if strings.Contains(value, item.match) {
 			return &OperationError{Code: item.code}
 		}
 	}
+	if message != "" {
+		return &OperationError{Code: "cli_command_failed", Message: message}
+	}
 	return &OperationError{Code: "cli_operation_failed"}
+}
+
+// structuredErrorMessage extracts a reviewed error.message from any JSON
+// object in the combined CLI output. CLI output may have log lines before the
+// JSON and trailing warnings or events after it, so a single whole-output
+// decode is not enough. Untrusted messages are ignored so a later trusted
+// object can still be found. Candidate count and per-candidate bytes are
+// bounded so malformed output cannot force unbounded repeated decoding.
+func structuredErrorMessage(output []byte) string {
+	for offset, candidates := 0, 0; offset < len(output) && candidates < maxStructuredErrorCandidates; {
+		relative := bytes.IndexByte(output[offset:], '{')
+		if relative < 0 {
+			break
+		}
+		start := offset + relative
+		candidates++
+		candidate := output[start:]
+		if len(candidate) > maxStructuredErrorScanBytes {
+			candidate = candidate[:maxStructuredErrorScanBytes]
+		}
+		decoder := json.NewDecoder(bytes.NewReader(candidate))
+		var object map[string]any
+		if err := decoder.Decode(&object); err != nil {
+			offset = start + 1
+			continue
+		}
+		if raw, ok := JSONValue(object, "/error/message"); ok {
+			if text, ok := raw.(string); ok {
+				if message := trustedCLIMessage(text); message != "" {
+					return message
+				}
+			}
+		}
+		consumed := int(decoder.InputOffset())
+		if consumed <= 0 {
+			consumed = 1
+		}
+		offset = start + consumed
+	}
+	return ""
+}
+
+// trustedCLIMessage normalizes whitespace and control characters, then returns
+// the message only when it exactly matches the reviewed allowlist. Everything
+// else fails closed to the generic operation error.
+func trustedCLIMessage(text string) string {
+	message := strings.Join(strings.FieldsFunc(text, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+	}), " ")
+	if len([]rune(message)) > maxTrustedCLIMessageRunes {
+		return ""
+	}
+	if _, ok := trustedCLIErrorMessages[message]; !ok {
+		return ""
+	}
+	return message
 }
 
 type ProcessRef struct {

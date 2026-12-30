@@ -123,6 +123,42 @@ func TestCLIStatusCheckDoesNotAuthorize(t *testing.T) {
 		}
 	}
 }
+func TestCLICommandFailureExposesStructuredMessage(t *testing.T) {
+	s, f, id := newCLIFixture(t)
+	const message = "device authorization failed: 您暂无 CLI 数据访问权限，请联系管理员开启"
+	f.wait = func(context.Context) error {
+		return &connectorcli.OperationError{Code: "cli_command_failed", Message: message}
+	}
+	op := startCLITest(t, s, id, "connect", "structured-message")
+	if got := waitCLIOperation(t, s, id, op); got.Status != "failed" || got.ErrorCode != "cli_command_failed" {
+		t.Fatalf("operation=%+v", got)
+	}
+	item, err := s.Get(context.Background(), "", id)
+	if err != nil || item.LastErrorCode != "cli_command_failed" || item.LastError != message {
+		t.Fatalf("resource=%+v err=%v", item, err)
+	}
+}
+
+func TestCLIOperationFailureOnlyPersistsMatchingCommandMessage(t *testing.T) {
+	newRecord := func(code string) record {
+		return record{CLI: &cliRecord{Operation: &cliOperation{CLIOperation: CLIOperation{ErrorCode: code}}}}
+	}
+	matched := newRecord("cli_command_failed")
+	setCLIOperationFailure(&matched, &connectorcli.OperationError{Code: "cli_command_failed", Message: "safe cause"})
+	if matched.LastErrorCode != "cli_command_failed" || matched.LastError != "safe cause" {
+		t.Fatalf("matched code=%q message=%q", matched.LastErrorCode, matched.LastError)
+	}
+	empty := newRecord("cli_command_failed")
+	setCLIOperationFailure(&empty, &connectorcli.OperationError{Code: "cli_command_failed"})
+	if empty.LastErrorCode != "cli_command_failed" || empty.LastError != "" {
+		t.Fatalf("empty code=%q message=%q", empty.LastErrorCode, empty.LastError)
+	}
+	overridden := newRecord("cleanup_pending")
+	setCLIOperationFailure(&overridden, &connectorcli.OperationError{Code: "cli_command_failed", Message: "stale command text"})
+	if overridden.LastErrorCode != "cleanup_pending" || overridden.LastError == "" || overridden.LastError == "stale command text" {
+		t.Fatalf("overridden code=%q message=%q", overridden.LastErrorCode, overridden.LastError)
+	}
+}
 func TestCLIConfiguredUserStillAppliesIdentityPolicy(t *testing.T) {
 	s, f, id := newCLIFixture(t)
 	if got := waitCLIOperation(t, s, id, startCLITest(t, s, id, "connect", "first")); got.Status != "completed" {

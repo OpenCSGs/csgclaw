@@ -41,6 +41,9 @@ export function appConnectionError(app: AppInstallation, t: TranslateFn): string
   ) {
     return "";
   }
+  if (app.kind === "cli" && app.last_error_code === "cli_command_failed" && app.last_error?.trim()) {
+    return app.last_error.trim();
+  }
   const message = localizeAPIError(
     { code: app.last_error_code, message: app.last_error },
     t,

@@ -678,6 +678,14 @@ func (s *Service) cliSnapshot(id string) (record, error) {
 	return copyJSON(e.record), nil
 }
 
+func setCLIOperationFailure(r *record, commandErr *connectorcli.OperationError) {
+	setCLIOperationError(r)
+	if commandErr == nil || commandErr.Code != "cli_command_failed" || r.LastErrorCode != commandErr.Code {
+		return
+	}
+	r.LastError = commandErr.Message
+}
+
 func setCLIOperationError(r *record) {
 	r.LastErrorCode = r.CLI.Operation.ErrorCode
 	r.LastErrorHTTPStatus = 0
@@ -810,7 +818,7 @@ func (s *Service) executeCLI(id string) {
 			}
 			op.URL = ""
 			op.Device = nil
-			setCLIOperationError(r)
+			setCLIOperationFailure(r, commandErr)
 			if r.CLI.Completed == nil {
 				r.CLI.Completed = map[string]CLIOperation{}
 			}

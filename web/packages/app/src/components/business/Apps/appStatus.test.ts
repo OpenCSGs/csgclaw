@@ -74,6 +74,16 @@ describe("connector errors", () => {
     }
   });
 
+  it("shows structured CLI command failure messages directly", () => {
+    const message = "device authorization failed: 您暂无 CLI 数据访问权限，请联系管理员开启";
+    const item = { ...resource, status: "error" as const, last_error_code: "cli_command_failed", last_error: message };
+    for (const locale of ["en", "zh"] as const) {
+      const t = createTranslator(locale);
+      expect(appConnectionError(item, t)).toBe(message);
+      expect(appConnectionError({ ...item, last_error: "" }, t)).toBe(t("errors.cli_operation_failed"));
+    }
+  });
+
   it("preserves errors when cancellation requires recovery", () => {
     const t = createTranslator("zh");
     expect(appConnectionError({ ...cancelled, status: "error", last_error_code: "cleanup_pending" }, t)).toBe(
