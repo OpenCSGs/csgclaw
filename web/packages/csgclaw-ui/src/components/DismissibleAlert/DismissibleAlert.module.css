@@ -4,28 +4,27 @@
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  width: 20px;
-  height: 20px;
-  margin-left: auto;
+  width: var(--csgclaw-ui-space-6);
+  height: var(--csgclaw-ui-space-6);
+  margin-inline-start: auto;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--csgclaw-ui-radius-md);
   background: transparent;
-  color: inherit;
   cursor: pointer;
-  opacity: 0.6;
+  color: var(--csgclaw-ui-muted);
   transition:
-    opacity 150ms ease,
+    color 150ms ease,
     background 150ms ease;
 }
 
 .dismissible-alert-close-btn:hover {
-  opacity: 1;
+  color: var(--csgclaw-ui-text);
   background: color-mix(in srgb, currentColor 10%, transparent);
 }
 
 .dismissible-alert-close-btn:focus-visible {
-  opacity: 1;
-  outline: 2px solid var(--csgclaw-ui-brand-300);
+  color: var(--csgclaw-ui-text);
+  outline: 2px solid var(--csgclaw-ui-focus-border);
   outline-offset: 1px;
 }

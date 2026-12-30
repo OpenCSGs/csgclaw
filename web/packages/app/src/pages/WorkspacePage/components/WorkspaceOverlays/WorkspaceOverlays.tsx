@@ -8,6 +8,7 @@ import { FloatingChat } from "../FloatingChat";
 import { OutdatedDataNotice } from "../OutdatedDataNotice";
 import { ProfilePreviewPopover } from "../ProfilePreviewPopover";
 import { ScionMemberProfile } from "@/components/business/ScionProfile";
+import styles from "./WorkspaceOverlays.module.css";
 import { OnboardingGuide } from "./OnboardingGuide";
 import { recoverableDialogPage } from "./recoverableDialogPage";
 import { AgentEditExitDialog } from "../WorkspaceModals/AgentEditExitDialog";
@@ -51,12 +52,14 @@ export function WorkspaceOverlays() {
           onClose={controller.hubViewProps.hub.finishSkillUpdates}
         />
       ) : null}
-      <AuthLoginNotice
-        notice={controller.authNotice}
-        closeLabel={closeLabel}
-        onDismiss={controller.onDismissAuthNotice}
-      />
-      <OutdatedDataNotice closeLabel={closeLabel} t={controller.t} />
+      <div className={styles.notices}>
+        <AuthLoginNotice
+          notice={controller.authNotice}
+          closeLabel={closeLabel}
+          onDismiss={controller.onDismissAuthNotice}
+        />
+        <OutdatedDataNotice closeLabel={closeLabel} t={controller.t} />
+      </div>
       {controller.openCSGLoginRequiredDialogProps ? (
         <OpenCSGConnectionDialog {...controller.openCSGLoginRequiredDialogProps} />
       ) : null}

@@ -34,7 +34,7 @@ test("collapses middle levels into an accessible menu and preserves navigable an
       items={[
         { label: "one", onClick: navigate },
         { label: "two", onClick: navigate },
-        { label: "three", onClick: navigate },
+        { label: "three", href: "/three" },
         { label: "four", onClick: navigate },
         { label: "five", current: true },
       ]}
@@ -42,6 +42,7 @@ test("collapses middle levels into an accessible menu and preserves navigable an
   );
 
   await user.click(screen.getByRole("button", { name: "Show earlier path segments" }));
+  expect(screen.getByRole("menuitem", { name: "three" })).toHaveAttribute("href", "/three");
   expect(screen.getByRole("menuitem", { name: "two" })).toBeInTheDocument();
   await user.click(screen.getByRole("menuitem", { name: "two" }));
   expect(navigate).toHaveBeenCalledTimes(1);

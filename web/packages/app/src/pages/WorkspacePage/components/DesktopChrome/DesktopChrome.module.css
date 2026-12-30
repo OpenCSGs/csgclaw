@@ -1,5 +1,6 @@
 :global(:root):has(.frame) {
-  --app-overlay-top-inset: 48px;
+  --desktop-titlebar-height: 48px;
+  --app-overlay-top-inset: var(--desktop-titlebar-height);
 }
 
 :global(:root):has(.frame:not([data-desktop-platform="darwin"])) {
@@ -7,7 +8,6 @@
 }
 
 .frame {
-  --desktop-titlebar-height: 48px;
   --desktop-workspace-inset: 8px;
   --workspace-divider-color: color-mix(in srgb, var(--line) 65%, transparent);
   --workspace-sidebar-edge-color: transparent;
@@ -32,7 +32,8 @@
   -webkit-app-region: drag;
   user-select: none;
 }
-.titlebar button {
+.titlebar button,
+.content {
   -webkit-app-region: no-drag;
 }
 .titlebar[data-focused="false"] .identity {

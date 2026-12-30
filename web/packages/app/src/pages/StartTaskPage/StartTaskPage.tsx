@@ -45,6 +45,9 @@ import {
   ArrowUp,
   Eraser,
   BookOpen,
+  BookMarked,
+  UsersRound,
+  MessageSquarePlus,
   ClipboardCheck,
   FileText,
   Presentation,
@@ -1619,47 +1622,56 @@ function StartTaskForm({
                 ) : null}
               </p>
             ) : null}
-            {!selectedCloud && (
-              <div className={styles.emptyRoom}>
-                {!isGroup && !scion && (
-                  <Button
-                    variant="secondaryGray"
-                    size="sm"
-                    disabled={busy || !!created.current}
-                    onClick={(event) =>
-                      setOpenScionRequest({
-                        trigger: event.currentTarget,
-                        revision: (openScionRequest?.revision ?? 0) + 1,
-                      })
-                    }
-                  >
-                    <img src="icons/csgscion.svg" width={16} height={16} alt="" />
-                    {t("taskQuickScion")}
-                  </Button>
-                )}
-                <Button
-                  variant="secondaryGray"
-                  size="sm"
-                  disabled={busy || !manager || !!created.current}
-                  onClick={() => setOpenSquadRequest((n) => n + 1)}
-                >
-                  <Users size={16} aria-hidden="true" />
-                  {t("taskQuickTeam")}
-                </Button>
-                {isGroup && (
-                  <Button
-                    variant="secondaryGray"
-                    size="sm"
-                    disabled={busy || speechActive || !coordinator || requiresScion}
-                    title={t(requiresScion ? "scionGroupRequired" : "taskEntryEmptyRoomHint")}
-                    onClick={() => void start(true)}
-                  >
-                    {t("taskEntryEmptyRoom")}
-                  </Button>
-                )}
-              </div>
-            )}
           </div>
+          {!selectedCloud && (
+            <div className={styles.quickActions} role="group" aria-label={t("taskQuickActions")}>
+              {!isGroup && !scion && (
+                <Button
+                  className={styles.quickAction}
+                  variant="tertiaryGray"
+                  disabled={busy || !!created.current}
+                  title={t("taskQuickScionHint")}
+                  onClick={(event) =>
+                    setOpenScionRequest({
+                      trigger: event.currentTarget,
+                      revision: (openScionRequest?.revision ?? 0) + 1,
+                    })
+                  }
+                >
+                  <span className={styles.quickActionIcon} aria-hidden="true">
+                    <BookMarked size={15} />
+                  </span>
+                  <span>{t("taskQuickScion")}</span>
+                </Button>
+              )}
+              <Button
+                className={styles.quickAction}
+                variant="tertiaryGray"
+                disabled={busy || !manager || !!created.current}
+                title={t("taskQuickTeamHint")}
+                onClick={() => setOpenSquadRequest((n) => n + 1)}
+              >
+                <span className={styles.quickActionIcon} aria-hidden="true">
+                  <UsersRound size={15} />
+                </span>
+                <span>{t("taskQuickTeam")}</span>
+              </Button>
+              {isGroup && (
+                <Button
+                  className={styles.quickAction}
+                  variant="tertiaryGray"
+                  disabled={busy || speechActive || !coordinator || requiresScion}
+                  title={t(requiresScion ? "scionGroupRequired" : "taskEntryEmptyRoomHint")}
+                  onClick={() => void start(true)}
+                >
+                  <span className={styles.quickActionIcon} aria-hidden="true">
+                    <MessageSquarePlus size={15} />
+                  </span>
+                  <span>{t("taskEntryEmptyRoom")}</span>
+                </Button>
+              )}
+            </div>
+          )}
           {!examplesHidden && !cloudRecipientUnavailable && !modelMissing && (agents.length || selectedCloud) ? (
             <div className={styles.examples}>
               <span>{t("iaStartExamples")}</span>

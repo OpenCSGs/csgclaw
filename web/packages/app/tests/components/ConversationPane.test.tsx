@@ -447,7 +447,9 @@ describe("ConversationPane", () => {
     ["on_demand", "onDemandCollaboration"],
   ] as const)("shows the %s mode with the room title", (conversationType, label) => {
     const { container } = renderThreadPane({ isDirect: false, conversationType });
-    expect(container.querySelector(".chat-header")).toHaveTextContent(label);
+    const badge = container.querySelector(`.chat-header [data-mode="${conversationType}"]`);
+    expect(badge).toHaveTextContent(label);
+    expect(badge?.closest(".sr-only, [hidden], [aria-hidden=true]")).toBeNull();
     expect(container.querySelector(".composer")).not.toHaveTextContent(label);
     if (conversationType === "autonomous") {
       expect(container.querySelector(".chat-header")).toHaveTextContent("collaborationExperimental");

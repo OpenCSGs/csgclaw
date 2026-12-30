@@ -2,10 +2,10 @@
   display: inline-block;
   margin-right: 6px;
   padding: 0 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--panel-soft);
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--type-micro);
   line-height: 16px;
   vertical-align: 1px;
 }
@@ -17,7 +17,7 @@
   border-radius: var(--radius-sm);
   background: color-mix(in oklab, var(--danger) 8%, transparent);
   color: var(--danger);
-  font-size: 12.5px;
+  font-size: var(--type-caption);
   line-height: 18px;
 }
 
@@ -36,7 +36,7 @@
 .archivePreference p {
   margin: 4px 0 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 
 .archivedAgentAvatar {
@@ -63,7 +63,7 @@
   margin: 0;
   padding-left: 20px;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--type-caption);
   line-height: 1.6;
   list-style: disc;
 }

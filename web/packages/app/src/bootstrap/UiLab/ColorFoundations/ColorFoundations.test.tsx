@@ -9,7 +9,7 @@ vi.mock("@/shared/styles/tokens.css?raw", async () => {
 });
 
 describe("ColorFoundations", () => {
-  it("finds a Figma color by HEX and shows its code mapping", async () => {
+  it("finds the current brand color and matches it against the Figma snapshot", async () => {
     render(<ColorFoundations />);
     await userEvent.setup().type(screen.getByRole("searchbox"), "#3250bd");
     const primitives = screen.getByRole("heading", { name: "基础色板 · Primitives" }).closest("section")!;

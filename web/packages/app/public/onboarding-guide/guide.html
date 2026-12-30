@@ -13,14 +13,14 @@
       /* ===== 开源字体（SIL OFL 1.1） ===== */
       @font-face {
         font-family: "Noto Sans SC";
-        src: url("assets/fonts/noto-sans-sc-subset.woff2") format("woff2");
+        src: url("../fonts/noto-sans-sc-subset.woff2") format("woff2");
         font-weight: 100 900;
         font-style: normal;
         font-display: swap;
       }
       @font-face {
         font-family: "JetBrains Mono";
-        src: url("assets/fonts/jetbrains-mono-subset.woff2") format("woff2");
+        src: url("../fonts/jetbrains-mono-subset.woff2") format("woff2");
         font-weight: 100 800;
         font-style: normal;
         font-display: swap;
@@ -34,13 +34,13 @@
         --ink: #171c19;
         --ink-soft: #3c443e;
         --muted: #5d665f;
-        --faint: #8b948c;
+        --faint: var(--muted);
         --line: rgba(23, 28, 25, 0.14);
         --line-soft: rgba(23, 28, 25, 0.08);
-        --teal: #1c8b7f;
-        --teal-deep: #126b62;
-        --teal-soft: #e4f1ec;
-        --teal-mist: #f0f7f4;
+        --accent: #3250bd;
+        --accent-deep: #223b99;
+        --accent-soft: #ced8ff;
+        --accent-mist: #f0f3ff;
         --shadow: 0 30px 60px -34px rgba(20, 32, 27, 0.34), 0 2px 8px rgba(20, 32, 27, 0.05);
         --font: "Noto Sans SC", "Source Han Sans SC", "Noto Sans CJK SC", sans-serif;
         --mono: "JetBrains Mono", "Noto Sans SC", ui-monospace, monospace;
@@ -50,6 +50,7 @@
         box-sizing: border-box;
       }
       html {
+        color-scheme: light;
         scroll-behavior: smooth;
         scroll-snap-type: y proximity;
         scroll-padding-top: 0;
@@ -69,7 +70,7 @@
         text-rendering: optimizeLegibility;
       }
       ::selection {
-        background: var(--teal);
+        background: var(--accent);
         color: #fff;
       }
       a {
@@ -84,7 +85,7 @@
         color: inherit;
       }
       :focus-visible {
-        outline: 2px solid var(--teal);
+        outline: 2px solid var(--accent);
         outline-offset: 4px;
         border-radius: 4px;
       }
@@ -227,7 +228,7 @@
         top: 0;
         left: 0;
         height: 2px;
-        background: var(--teal);
+        background: var(--accent);
         z-index: 45;
         width: 0;
         transition: width 0.35s var(--ease);
@@ -278,11 +279,11 @@
         width: 7px;
         height: 7px;
         border-radius: 50%;
-        background: var(--teal);
-        box-shadow: 0 0 0 4px rgba(28, 139, 127, 0.12);
+        background: var(--accent);
+        box-shadow: 0 0 0 4px rgba(50, 80, 189, 0.12);
       }
       .kicker .num {
-        color: var(--teal);
+        color: var(--accent-deep);
         font-weight: 600;
       }
       h2 {
@@ -295,7 +296,7 @@
       }
       h2 em {
         font-style: normal;
-        color: var(--teal-deep);
+        color: var(--accent-deep);
       }
       .lead {
         font-size: 15.5px;
@@ -329,7 +330,7 @@
         height: 6px;
         margin-top: 10px;
         border-radius: 50%;
-        background: var(--teal);
+        background: var(--accent);
         opacity: 0.55;
       }
       .points b {
@@ -340,19 +341,19 @@
         margin: 0 0 24px;
         padding: 13px 18px 13px 20px;
         position: relative;
-        background: var(--teal-mist);
-        border-left: 2px solid var(--teal);
+        background: var(--accent-mist);
+        border-left: 2px solid var(--accent);
         border-radius: 0 10px 10px 0;
         font-size: 14px;
         line-height: 1.75;
-        color: var(--teal-deep);
+        color: var(--accent-deep);
       }
       .say span {
         display: block;
         font-family: var(--mono);
         font-size: 10.5px;
         letter-spacing: 0.12em;
-        color: var(--teal);
+        color: var(--accent-deep);
         margin-bottom: 4px;
         text-transform: uppercase;
       }
@@ -376,12 +377,12 @@
         white-space: nowrap;
       }
       .btn--primary {
-        background: var(--teal-deep);
+        background: var(--accent-deep);
         color: #fff;
-        box-shadow: 0 10px 22px -14px rgba(18, 107, 98, 0.7);
+        box-shadow: 0 10px 22px -14px rgba(34, 59, 153, 0.7);
       }
       .btn--primary:hover {
-        background: var(--teal);
+        background: var(--accent);
         transform: translateY(-1px);
       }
       .btn--ghost {
@@ -842,6 +843,7 @@
       }
       .new-task-mock {
         position: relative;
+        width: 100%;
         aspect-ratio: 2/1;
         min-height: 255px;
         padding: clamp(18px, 4.6vw, 42px) clamp(20px, 5vw, 48px) 20px;
@@ -864,7 +866,7 @@
       .new-task-subtitle {
         margin: 4px 0 14px;
         text-align: center;
-        color: #78849a;
+        color: var(--muted);
         font-size: 7px;
         line-height: 1.5;
       }
@@ -915,7 +917,7 @@
       }
       .new-task-ring ellipse {
         fill: none;
-        stroke: #1c8f91;
+        stroke: var(--accent);
         stroke-width: 1.7;
         opacity: 0.78;
         vector-effect: non-scaling-stroke;
@@ -935,7 +937,7 @@
         border-radius: 9px;
         background: #fff;
         box-shadow: 0 1px 2px #1c27400a;
-        color: #7b879c;
+        color: var(--muted);
         font-size: 8px;
         line-height: 1.75;
       }
@@ -1017,7 +1019,7 @@
         display: flex;
         align-items: center;
         gap: 5px;
-        color: #8590a3;
+        color: var(--muted);
         font-size: 6.5px;
         white-space: nowrap;
       }
@@ -1542,7 +1544,7 @@
       }
       .annos ellipse {
         fill: none;
-        stroke: var(--teal);
+        stroke: var(--accent);
         stroke-width: 1.7;
         opacity: 0.72;
         vector-effect: non-scaling-stroke;
@@ -1560,14 +1562,14 @@
         display: inline-flex;
         align-items: center;
         gap: 7px;
-        background: var(--teal);
+        background: var(--accent);
         color: #fff;
         border-radius: 999px;
         padding: 5px 11px;
         font-size: 11.5px;
         line-height: 1.4;
         letter-spacing: 0.02em;
-        box-shadow: 0 6px 16px -8px rgba(18, 107, 98, 0.6);
+        box-shadow: 0 6px 16px -8px rgba(34, 59, 153, 0.6);
         white-space: nowrap;
         transform: rotate(-1.5deg);
       }
@@ -1612,7 +1614,7 @@
         text-wrap: balance;
       }
       h1 .hl {
-        color: var(--teal-deep);
+        color: var(--accent-deep);
         position: relative;
         display: inline-block;
       }
@@ -1623,7 +1625,7 @@
         right: 0;
         bottom: -6px;
         height: 8px;
-        background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='8' viewBox='0 0 300 8'%3E%3Cpath d='M2 5.5C52 2.5 118 2 168 4c38 1.5 84 2.6 130 1.2' stroke='%231C8B7F' stroke-width='2' fill='none' stroke-linecap='round' opacity='.55'/%3E%3C/svg%3E")
+        background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='8' viewBox='0 0 300 8'%3E%3Cpath d='M2 5.5C52 2.5 118 2 168 4c38 1.5 84 2.6 130 1.2' stroke='%234D6AD6' stroke-width='2' fill='none' stroke-linecap='round' opacity='.55'/%3E%3C/svg%3E")
           no-repeat center/100% 100%;
       }
       .cover-lead {
@@ -1653,7 +1655,7 @@
         width: 4px;
         height: 4px;
         border-radius: 50%;
-        background: var(--teal);
+        background: var(--accent);
         opacity: 0.7;
       }
       .cover .actions {
@@ -1682,8 +1684,8 @@
         border-radius: 50%;
         background: radial-gradient(
           circle at 42% 38%,
-          rgba(28, 139, 127, 0.2),
-          rgba(28, 139, 127, 0.07) 44%,
+          rgba(50, 80, 189, 0.2),
+          rgba(50, 80, 189, 0.07) 44%,
           transparent 68%
         );
         filter: blur(6px);
@@ -1756,7 +1758,7 @@
       .team-list .st {
         margin-left: auto;
         font-size: 10.5px;
-        color: var(--teal);
+        color: var(--accent-deep);
         display: flex;
         align-items: center;
         gap: 5px;
@@ -1766,14 +1768,14 @@
         width: 5px;
         height: 5px;
         border-radius: 50%;
-        background: var(--teal);
+        background: var(--accent);
       }
       .team-row--team {
         margin: 2px 10px 10px;
         padding: 11px 12px;
         border-radius: 12px;
-        background: var(--teal-mist);
-        border: 1px solid rgba(28, 139, 127, 0.18);
+        background: var(--accent-mist);
+        border: 1px solid rgba(50, 80, 189, 0.18);
         display: flex;
         align-items: center;
         gap: 10px;
@@ -1801,7 +1803,7 @@
       }
       .team-row--team .go {
         margin-left: auto;
-        color: var(--teal);
+        color: var(--accent-deep);
         font-size: 13px;
       }
       .float-badge {
@@ -1825,8 +1827,8 @@
         width: 6px;
         height: 6px;
         border-radius: 50%;
-        background: var(--teal);
-        box-shadow: 0 0 0 3px rgba(28, 139, 127, 0.14);
+        background: var(--accent);
+        box-shadow: 0 0 0 3px rgba(50, 80, 189, 0.14);
       }
 
       /* ===== 自定义示意界面 ===== */
@@ -1853,8 +1855,8 @@
         width: 6px;
         height: 6px;
         border-radius: 50%;
-        background: var(--teal);
-        box-shadow: 0 0 0 3px rgba(28, 139, 127, 0.14);
+        background: var(--accent);
+        box-shadow: 0 0 0 3px rgba(50, 80, 189, 0.14);
       }
       .demo-bar b {
         color: var(--ink);
@@ -1864,8 +1866,8 @@
       .demo-bar .pill {
         margin-left: auto;
         flex: none;
-        background: var(--teal-mist);
-        color: var(--teal-deep);
+        background: var(--accent-mist);
+        color: var(--accent-deep);
         border-radius: 999px;
         padding: 3px 10px;
         font-size: 10.5px;
@@ -1922,8 +1924,8 @@
         margin-top: 1px;
       }
       .tree-item.done .no {
-        background: var(--teal);
-        border-color: var(--teal);
+        background: var(--accent);
+        border-color: var(--accent);
         color: #fff;
         font-size: 0;
       }
@@ -1932,11 +1934,11 @@
         font-size: 9px;
       }
       .tree-item.run {
-        background: var(--teal-mist);
+        background: var(--accent-mist);
       }
       .tree-item.run .no {
-        border-color: var(--teal);
-        color: var(--teal);
+        border-color: var(--accent);
+        color: var(--accent-deep);
       }
       .tree-item.lock {
         opacity: 0.55;
@@ -2104,10 +2106,10 @@
       }
       .tree-list .ln.new .ico {
         background:
-          linear-gradient(var(--teal), var(--teal)) 2px 4px/6px 1px no-repeat,
-          linear-gradient(var(--teal), var(--teal)) 2px 7px/6px 1px no-repeat,
-          var(--teal-soft);
-        border-color: var(--teal);
+          linear-gradient(var(--accent), var(--accent)) 2px 4px/6px 1px no-repeat,
+          linear-gradient(var(--accent), var(--accent)) 2px 7px/6px 1px no-repeat,
+          var(--accent-soft);
+        border-color: var(--accent);
       }
       .tree-list .indent {
         padding-left: 18px;
@@ -2116,12 +2118,12 @@
         padding-left: 36px;
       }
       .tree-list .ln.new {
-        color: var(--teal-deep);
+        color: var(--accent-deep);
         font-weight: 600;
       }
       .tree-list .ln.new .ico {
-        background: var(--teal-soft);
-        border-color: var(--teal);
+        background: var(--accent-soft);
+        border-color: var(--accent);
       }
       .files-side {
         padding: 16px;
@@ -2150,7 +2152,7 @@
         margin-bottom: 2px;
       }
       .env-card .ok {
-        color: var(--teal);
+        color: var(--accent-deep);
         font-size: 10px;
       }
 
@@ -2233,7 +2235,7 @@
       }
       .tpl-note .arrow {
         font-family: var(--mono);
-        color: var(--teal);
+        color: var(--accent-deep);
         letter-spacing: 0.08em;
       }
 
@@ -2264,7 +2266,7 @@
       .checklist .n {
         font-family: var(--mono);
         font-size: 11px;
-        color: var(--teal);
+        color: var(--accent-deep);
         letter-spacing: 0.06em;
       }
       .checklist .t {
@@ -2337,7 +2339,7 @@
         justify-content: center;
       }
       .final-card .btn--primary:hover {
-        background: var(--teal-soft);
+        background: var(--accent-soft);
       }
       .final-card .ghostline {
         display: flex;
@@ -2382,12 +2384,13 @@
       .dots {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: 6px;
         margin: 0 auto;
       }
       .dots button {
-        width: 22px;
-        height: 22px;
+        flex: 0 0 auto;
+        width: 24px;
+        height: 24px;
         border: 0;
         background: none;
         padding: 0;
@@ -2409,7 +2412,7 @@
         transform: scale(1.4);
       }
       .dots button[aria-current="true"]::after {
-        background: var(--teal);
+        background: var(--accent);
         width: 18px;
         border-radius: 999px;
       }
@@ -2507,7 +2510,7 @@
         .slide-inner,
         .cover .slide-inner,
         .final .slide-inner {
-          grid-template-columns: 1fr;
+          grid-template-columns: minmax(0, 1fr);
           gap: 34px;
         }
         .copy {
@@ -2607,6 +2610,7 @@
           height: 82px;
         }
         .new-task-suggestions {
+          flex-wrap: wrap;
           gap: 3px;
           font-size: 5.5px;
         }
@@ -2636,10 +2640,13 @@
           height: 58px;
         }
         .dots {
-          gap: 2px;
+          gap: 0;
+          padding-block: 6px;
+          overflow-x: auto;
+          scrollbar-width: none;
         }
-        .dots button {
-          width: 19px;
+        .dots button:focus-visible {
+          outline-offset: -2px;
         }
         .dock-nav {
           min-width: auto;
@@ -2660,6 +2667,23 @@
         }
         .final-card {
           padding: 26px 22px;
+        }
+      }
+
+      @media (pointer: coarse) {
+        .dots {
+          overflow-x: auto;
+          scrollbar-width: none;
+        }
+        .brand,
+        .dots button,
+        .nav-btn,
+        .exit-btn {
+          min-width: 44px;
+          min-height: 44px;
+        }
+        .dock-nav {
+          flex-shrink: 0;
         }
       }
 
@@ -3040,8 +3064,8 @@
                 <div class="agents-mock-toolbar">
                   <span class="is-active" data-i18n="step-2.isActive">我的智能体</span
                   ><span data-i18n="step-2.span">智能体模板</span
-                  ><button type="button" tabindex="-1" data-i18n="step-2.button">＋ 新建智能体</button
-                  ><button type="button" tabindex="-1" data-i18n="step-2.button_2">＋ 新建团队</button>
+                  ><button type="button" disabled data-i18n="step-2.button">＋ 新建智能体</button
+                  ><button type="button" disabled data-i18n="step-2.button_2">＋ 新建团队</button>
                 </div>
                 <div class="agents-mock-body">
                   <div class="agents-mock-list">
@@ -3181,7 +3205,7 @@
                         font-family: var(--mono);
                         font-size: 9.5px;
                         letter-spacing: 0.1em;
-                        color: var(--teal);
+                        color: var(--accent-deep);
                         margin-bottom: 3px;
                       "
                       data-i18n="step-3.div"
@@ -3198,7 +3222,7 @@
                         font-family: var(--mono);
                         font-size: 9.5px;
                         letter-spacing: 0.1em;
-                        color: var(--teal);
+                        color: var(--accent-deep);
                         margin-bottom: 3px;
                       "
                       data-i18n="step-3.div_3"
@@ -3215,7 +3239,7 @@
                         font-family: var(--mono);
                         font-size: 9.5px;
                         letter-spacing: 0.1em;
-                        color: var(--teal);
+                        color: var(--accent-deep);
                         margin-bottom: 3px;
                       "
                       data-i18n="step-3.div_5"
@@ -3232,7 +3256,7 @@
                         font-family: var(--mono);
                         font-size: 9.5px;
                         letter-spacing: 0.1em;
-                        color: var(--teal);
+                        color: var(--accent-deep);
                         margin-bottom: 3px;
                       "
                       data-i18n="step-3.div_7"
@@ -3382,7 +3406,7 @@
                     </div>
                   </div>
                   <span class="skills-upload-target">
-                    <button class="skills-upload" type="button" tabindex="-1" data-i18n="step-4.skillsUpload">
+                    <button class="skills-upload" type="button" disabled data-i18n="step-4.skillsUpload">
                       ＋ 上传 skill
                     </button>
                     <svg class="skills-upload-ring" viewBox="0 0 140 50" aria-hidden="true">
@@ -3679,17 +3703,12 @@
                   </div>
                 </div>
                 <footer class="schedule-dialog-footer">
-                  <button
-                    class="schedule-dialog-button"
-                    type="button"
-                    tabindex="-1"
-                    data-i18n="step-5.scheduleDialogButton"
-                  >
+                  <button class="schedule-dialog-button" type="button" disabled data-i18n="step-5.scheduleDialogButton">
                     取消</button
                   ><button
                     class="schedule-dialog-button schedule-dialog-button--primary"
                     type="button"
-                    tabindex="-1"
+                    disabled
                     data-i18n="step-5.scheduleDialogButton_2"
                   >
                     保存
@@ -4063,7 +4082,7 @@
                 >
                 <span style="display: flex; gap: 14px; font-size: 11.5px; color: var(--muted)"
                   ><span
-                    style="color: var(--ink); border-bottom: 1px solid var(--teal); padding-bottom: 2px"
+                    style="color: var(--ink); border-bottom: 1px solid var(--accent); padding-bottom: 2px"
                     data-i18n="step-9.span_2"
                     >官方</span
                   ><span data-i18n="step-9.span_3">我的</span></span

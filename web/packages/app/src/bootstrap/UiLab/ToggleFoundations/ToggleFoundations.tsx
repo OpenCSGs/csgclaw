@@ -50,7 +50,7 @@ export function ToggleFoundations() {
           <strong>{labText("Default 与 Slim")}</strong>
           <p>
             {labText(
-              "Default sm / md：36 × 20 / 44 × 24px；Slim sm / md：32 × 16 / 40 × 20px。开启为品牌色，禁用使用独立灰色；聚焦环为 2px 背景色间隔与 2px 品牌色外环。",
+              "产品 Switch 的 sm 轨道为 36 × 20 px，md 为 40 × 22 px。设计参考中的 md 为 44 × 24 px，Slim 仅用于对照。",
             )}
           </p>
           <details>
@@ -60,7 +60,7 @@ export function ToggleFoundations() {
                 "标签统一使用 PingFang SC Regular 400，说明文字使用 Light 300。已依据更新后的共享文字样式同步字体和字重；缺少本地 PingFang SC 时使用系统字体回退。",
               )}
             </p>
-            <p>{labText("试用复用共享 Switch 的 Radix 交互，轨道、滑块和文字随主题切换。")}</p>
+            <p>{labText("Default 试用直接使用共享 Switch，支持键盘操作。示例不保存登录信息。")}</p>
           </details>
         </div>
       </DesignOnly>
@@ -70,6 +70,10 @@ export function ToggleFoundations() {
           <Button
             size="sm"
             onClick={() => {
+              setSize("md");
+              setType("Default");
+              setText("yes");
+              setSupporting("yes");
               setChecked(false);
               setMode("enabled");
               setLabel(null);

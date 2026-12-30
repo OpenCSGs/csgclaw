@@ -11,7 +11,7 @@
 
 .item[aria-current="page"] {
   --lab-navigation-selected-background: var(--control-selected-background);
-  --lab-navigation-selected-text: var(--accent-text);
+  --lab-navigation-selected-text: var(--accent-text-strong);
   --button-hover-background: var(--lab-navigation-selected-background);
   --button-hover-text: var(--lab-navigation-selected-text);
   background: var(--lab-navigation-selected-background);

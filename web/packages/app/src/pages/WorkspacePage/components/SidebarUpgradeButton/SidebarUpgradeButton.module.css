@@ -16,6 +16,12 @@
   justify-items: center;
 }
 
+.notice .rowButton {
+  --btn-font-size: var(--type-caption);
+  --btn-font-weight: var(--font-weight-medium);
+  --btn-line-height: var(--space-4);
+}
+
 .rowButton {
   width: 100%;
   min-width: 0;
@@ -24,10 +30,8 @@
   padding-inline: 8px;
 }
 
-.railButton {
-  display: flex;
-  width: 44px;
-  height: 44px;
+.railNotice .railButton {
+  min-height: 44px;
 }
 
 .label {

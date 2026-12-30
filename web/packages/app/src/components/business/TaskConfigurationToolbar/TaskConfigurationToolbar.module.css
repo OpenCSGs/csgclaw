@@ -4,19 +4,21 @@
   flex: 1 0 auto;
   flex-wrap: nowrap;
   min-width: 0;
+  overflow: hidden;
   gap: 8px;
 }
 .trigger {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  height: 32px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: transparent;
   color: var(--muted);
-  padding: 5px 8px;
+  padding: 0 8px;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--type-caption);
   cursor: pointer;
   max-width: 240px;
 }
@@ -55,6 +57,7 @@
 .popover {
   width: min(330px, calc(100vw - 24px));
   padding: 4px;
+  border-radius: var(--radius-lg);
   --input-text-placeholder: var(--muted);
 }
 .search {
@@ -76,7 +79,7 @@
   overflow: auto;
 }
 .list h3 {
-  font-size: 11px;
+  font-size: var(--type-micro);
   color: var(--muted);
   padding: 8px;
   margin: 0;
@@ -87,12 +90,12 @@
   gap: 8px;
   width: 100%;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text);
   padding: 8px;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--type-caption);
   text-align: left;
 }
 .row span {
@@ -101,7 +104,7 @@
 }
 .row small {
   display: block;
-  font-size: 11px;
+  font-size: var(--type-micro);
   color: var(--muted);
   margin-top: 2px;
   overflow-wrap: anywhere;
@@ -109,22 +112,22 @@
 .row img {
   width: 22px;
   height: 22px;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
 }
 .row:disabled {
   color: var(--muted);
 }
 .active {
-  background: var(--primary-soft);
+  background: var(--surface-2);
 }
 .active > svg:last-child {
-  color: var(--primary);
+  color: var(--text-1);
 }
 .hint {
   padding: 8px;
   margin: 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-micro);
   line-height: 18px;
 }
 .popover .footer {
@@ -132,7 +135,7 @@
   width: 100%;
   justify-content: flex-start;
   border-radius: 0;
-  font-size: 12px;
+  font-size: var(--type-caption);
   color: var(--primary);
 }
 @media (max-width: 600px) {
@@ -151,11 +154,11 @@
   cursor: pointer;
 }
 .row:not(:disabled):hover {
-  background: var(--panel-soft);
+  background: var(--popover-item-hover);
 }
 .row:focus-visible,
 .trigger:focus-visible {
-  outline: 2px solid var(--primary);
+  outline: 1px solid var(--focus-border);
   outline-offset: -2px;
 }
 .popover .row:disabled {
@@ -197,10 +200,10 @@
   cursor: pointer;
 }
 .directoryOption:hover {
-  background: var(--panel-soft);
+  background: var(--popover-item-hover);
 }
 .directoryOption.active {
-  background: var(--primary-soft);
+  background: var(--popover-item-hover);
 }
 .directoryOption > svg {
   flex: none;
@@ -267,7 +270,7 @@
 .error {
   margin: 8px;
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 .modelStatus {
   color: var(--muted);
@@ -352,6 +355,7 @@
 }
 .directoryTrigger,
 .modelTrigger {
+  padding-inline: var(--space-3);
   width: auto;
   max-width: 240px;
   border: 0;
@@ -359,19 +363,34 @@
   background: transparent;
   box-shadow: none;
   color: var(--muted);
-  font: var(--text-xs-normal);
+  font-size: var(--type-caption);
+  font-weight: var(--font-weight-normal);
 }
 .directoryTrigger:hover,
 .modelTrigger:hover {
   background: var(--panel-soft);
   color: var(--text);
 }
+.modelTrigger {
+  height: 32px;
+  padding-block: 0;
+}
+
+.modelTrigger :global(.model-option-avatar) {
+  border-radius: var(--radius-sm);
+}
+
+.directoryTrigger :global(.csg-select-chevron),
+.modelTrigger :global(.csg-select-chevron) {
+  color: var(--text-2);
+}
+
 .modelTrigger :global(.model-option-model) {
   color: inherit;
   font: inherit;
 }
 .directoryTrigger {
-  height: 36px;
+  height: 32px;
   padding-block: 0;
   align-items: center;
   justify-content: center;
@@ -390,16 +409,20 @@
   justify-content: center;
 }
 .lockedDirectory {
-  padding: 5px 8px;
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 8px;
   max-width: 240px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   white-space: nowrap;
 }
 .directoryMenu,
 .modelMenu {
   width: min(330px, calc(100vw - 24px));
 }
+
 .directoryMenu [role="option"],
 .modelMenu [role="option"] {
   padding-left: var(--space-2);
@@ -528,7 +551,7 @@
   gap: var(--space-2);
   width: min(100%, 188px);
   padding: 0 var(--space-2);
-  border: 1px solid var(--line);
+  border: 1px solid var(--input-border);
   border-radius: var(--radius-md);
   background: var(--panel-soft);
   color: var(--muted);
@@ -676,4 +699,14 @@
   text-overflow: ellipsis;
   color: var(--muted);
   font: var(--text-xs-normal);
+}
+
+@media (pointer: coarse) {
+  .root {
+    flex-wrap: wrap;
+  }
+  .root :is(.directoryTrigger, .modelTrigger, .trigger, .lockedDirectory) {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }

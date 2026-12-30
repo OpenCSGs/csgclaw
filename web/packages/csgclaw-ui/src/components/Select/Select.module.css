@@ -38,15 +38,17 @@
 }
 
 .csg-select-trigger-sm {
-  min-height: 36px;
-  padding: var(--csgclaw-ui-space-2) var(--csgclaw-ui-space-3);
-  font: var(--csgclaw-ui-text-xs-medium);
+  height: var(--csgclaw-ui-input-height-sm);
+  min-height: var(--csgclaw-ui-input-height-sm);
+  padding: 0 var(--csgclaw-ui-space-3);
+  font: var(--csgclaw-ui-text-sm-medium);
 }
 
 .csg-select-trigger-md {
+  height: var(--csgclaw-ui-input-height-md);
   min-height: var(--csgclaw-ui-input-height-md);
   padding: var(--csgclaw-ui-input-padding-md);
-  font: var(--csgclaw-ui-text-md-normal);
+  font: var(--csgclaw-ui-text-sm-normal);
 }
 
 .csg-select-trigger:hover:not(:disabled, [aria-invalid="true"]) {
@@ -72,7 +74,7 @@
 
 .csg-select-chevron {
   flex-shrink: 0;
-  color: var(--csgclaw-ui-muted);
+  color: var(--csgclaw-ui-text-2);
   transition: transform 160ms ease;
 }
 
@@ -91,10 +93,10 @@
   max-width: calc(100vw - 24px);
   max-height: min(var(--radix-select-content-available-height), 360px);
   border: 1px solid var(--csgclaw-ui-popover-border);
-  border-radius: var(--csgclaw-ui-radius-md);
+  border-radius: var(--csgclaw-ui-radius-lg);
   background: var(--csgclaw-ui-popover-background);
   color: var(--csgclaw-ui-text);
-  box-shadow: var(--csgclaw-ui-shadow);
+  box-shadow: var(--csgclaw-ui-shadow-md);
   transform-origin: var(--radix-select-content-transform-origin);
   animation: csg-select-pop 120ms ease;
 }
@@ -150,26 +152,15 @@
   padding-bottom: 8px;
 }
 
-.csg-select-item-with-description [data-radix-select-item-text] {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--csgclaw-ui-text);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.csg-select-item-copy,
+.csg-select-item-description {
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .csg-select-item-description {
-  display: -webkit-box;
-  min-width: 0;
-  overflow: hidden;
   color: var(--csgclaw-ui-muted);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 16px;
-  overflow-wrap: anywhere;
-  white-space: normal;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  font: var(--csgclaw-ui-text-xs-normal);
 }
 
 .csg-select-item[data-disabled] {

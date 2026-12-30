@@ -90,12 +90,9 @@ describe("MessageAttachments", () => {
     render(<MessageAttachments attachments={[attachment]} onPreviewAttachment={onPreviewAttachment} t={t} />);
 
     const card = screen.getByRole("button", { name: "Preview attachment: report.pdf" });
-    expect(
-      card.querySelector(`.${testConversationAttachmentsStyles["message-file-type-icon"]} img`)?.getAttribute("src"),
-    ).toMatch(/^data:image\/svg\+xml,/);
-    expect(card.querySelector(`.${testConversationAttachmentsStyles["message-file-type-icon"]}`)).toHaveTextContent(
-      "PDF",
-    );
+    const icon = card.querySelector(`.${testConversationAttachmentsStyles["message-file-type-icon"]}`);
+    expect(icon?.querySelector('[data-kind="document"] svg')).toHaveClass("lucide-file-text");
+    expect(icon?.querySelector("img")).toBeNull();
     await user.click(card);
     expect(onPreviewAttachment).toHaveBeenCalledWith(expect.objectContaining({ index: 0, anchor: card }));
   });

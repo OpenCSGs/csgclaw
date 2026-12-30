@@ -9,7 +9,7 @@
   background: transparent;
   padding: 4px 6px 4px calc(var(--workspace-tree-depth) * var(--indent-step));
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--type-body);
   line-height: 1.5;
   text-align: left;
   cursor: default;
@@ -21,9 +21,9 @@
 
 .workspace-tree-row:global(.file):hover,
 .workspace-tree-row:global(.file):global(.active) {
-  border-radius: 6px;
-  background: var(--primary-soft);
-  color: var(--primary-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-1);
 }
 
 .workspace-tree-toggle {
@@ -46,16 +46,6 @@
 
 .workspace-tree-toggle svg:global(.collapsed) {
   transform: rotate(0deg);
-}
-
-.workspace-tree-glyph {
-  width: 22px;
-  height: 22px;
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--muted);
 }
 
 .workspace-tree-label {

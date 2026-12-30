@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { FileArchive, ImagePlus, Info, Paperclip, X } from "lucide-react";
+import { AlertTriangle, CircleCheck, FileArchive, ImagePlus, Info, Paperclip, X } from "lucide-react";
 import { ErrorNotice } from "@/components/business/ErrorNotice";
 import {
   TextArea,
@@ -13,7 +13,7 @@ import {
   DialogRoot,
   DialogTitle,
   DialogTrigger,
-  InlineError,
+  InlineNotice,
   LinkButton,
   Tooltip,
 } from "@/components/ui";
@@ -80,8 +80,11 @@ export function FeedbackDialog(props: Props) {
   const archiveDestinationID = useId();
   const [discarding, setDiscarding] = useState(false);
   const [copyResult, setCopyResult] = useState<"copied" | "failed">();
+  const statusTone = receipt ? "success" : awaiting && !busy && !props.checking ? "warning" : "info";
+  const StatusIcon = statusTone === "success" ? CircleCheck : statusTone === "warning" ? AlertTriangle : Info;
   const issueURL = safeFeedbackURL(receipt?.issue_url);
-  const reference = receipt?.ticket_reference_number || receipt?.ticket_id || receipt?.issue_id;
+  const ticket = receipt?.ticket_reference_number || receipt?.ticket_id;
+  const reference = ticket || receipt?.issue_id;
   const issueNumber = reference ? `#${reference}` : "";
   const site = safeFeedbackURL(props.site)?.host;
   const countWarnings = new Set<FeedbackAttachmentRejection["reason"]>();
@@ -171,14 +174,10 @@ export function FeedbackDialog(props: Props) {
           />
         </DialogHeader>
         <DialogBody ref={bodyRef} className={styles.body}>
-          <div
-            role="status"
-            className={styles.submissionStatus}
-            data-warning={showForm && awaiting && !busy && !props.checking}
-          >
+          <div role="status" className={styles.submissionStatus} data-tone={statusTone}>
             {statusMessage ? (
               <>
-                <Info size={16} aria-hidden="true" />
+                <StatusIcon size={16} aria-hidden="true" />
                 <span>{statusMessage}</span>
               </>
             ) : null}
@@ -203,10 +202,11 @@ export function FeedbackDialog(props: Props) {
             </ErrorNotice>
           ) : null}
           {showForm && props.storageUnavailable ? (
-            <InlineError role="status">{t("feedbackDraftStorageUnavailable")}</InlineError>
+            <InlineNotice tone="warning">{t("feedbackDraftStorageUnavailable")}</InlineNotice>
           ) : null}
           {showForm && props.rejections?.length ? (
             <ErrorNotice
+              tone="warning"
               dismissLabel={t("feedbackDismissAttachmentWarnings")}
               onDismiss={
                 props.onClearRejections &&
@@ -232,7 +232,9 @@ export function FeedbackDialog(props: Props) {
           ) : null}
           {receipt && (issueNumber || issueURL) ? (
             <div className={styles.inlineActions}>
-              {issueNumber ? <span>{t("feedbackIssueNumber", { number: issueNumber })}</span> : null}
+              {issueNumber ? (
+                <span>{t(ticket ? "feedbackTicketNumber" : "feedbackIssueNumber", { number: issueNumber })}</span>
+              ) : null}
               {issueNumber ? (
                 <Button
                   variant="secondaryGray"

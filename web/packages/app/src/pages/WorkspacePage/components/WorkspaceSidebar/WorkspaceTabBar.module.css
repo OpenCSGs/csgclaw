@@ -4,9 +4,9 @@
 }
 
 .workspace-tab:global(.active) {
-  border-color: color-mix(in oklab, var(--brand-600) 20%, var(--line));
-  background: color-mix(in oklab, var(--brand-600) 5%, var(--surface));
-  color: var(--brand-700);
+  border-color: var(--state-border);
+  background: var(--surface-2);
+  color: var(--text-1);
   box-shadow: var(--shadow-xs);
 }
 
@@ -27,15 +27,15 @@
 }
 
 .workspace-tab:global(.active) {
-  border-color: var(--brand-100);
-  background: var(--brand-25);
-  color: var(--primary-strong);
+  border-color: var(--state-border);
+  background: var(--surface-2);
+  color: var(--text-1);
   box-shadow: none;
 }
 
 :global(:root[data-theme="dark"]) .workspace-tab:global(.active) {
-  border-color: rgba(101, 132, 248, 0.38);
-  background: rgba(101, 132, 248, 0.12);
+  border-color: var(--line-strong);
+  background: var(--surface-3);
 }
 
 .workspace-tab-icon :global(.svg-icon) {
@@ -46,20 +46,20 @@
 :global(:root[data-theme="dark"]) .workspace-tab {
   border-color: var(--line);
   background: var(--panel);
-  color: #d0d5dd;
+  color: var(--text-2);
   box-shadow: none;
 }
 
 :global(:root[data-theme="dark"]) .workspace-tab:hover {
-  border-color: #475467;
-  background: #182230;
+  border-color: var(--line-strong);
+  background: var(--surface-2);
   color: var(--text);
 }
 
 :global(:root[data-theme="dark"]) .workspace-tab:global(.active) {
-  border-color: rgba(77, 106, 214, 0.62);
-  background: rgba(77, 106, 214, 0.18);
-  color: #d0d5dd;
+  border-color: var(--line-strong);
+  background: var(--surface-3);
+  color: var(--text-1);
 }
 
 :global(:root[data-theme="dark"]) .workspace-tab:global(.active) .workspace-tab-icon,

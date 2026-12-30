@@ -5,9 +5,10 @@
   gap: 4px;
   margin-inline-start: 4px;
   white-space: nowrap;
-  color: var(--brand-700);
-  background: color-mix(in srgb, var(--brand-500) 15%, transparent);
-}
-:global(:root[data-theme="dark"]) .badge[data-kind="tag"] {
-  color: var(--brand-300);
+  font-family: var(--font-mono);
+  font-size: var(--type-caption);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--type-body-lg-line-height);
+  color: var(--accent-text);
+  background: var(--primary-soft);
 }

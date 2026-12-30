@@ -28,7 +28,7 @@
 .track {
   overflow: hidden;
   height: 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: color-mix(in oklab, var(--line) 52%, transparent);
 }
 

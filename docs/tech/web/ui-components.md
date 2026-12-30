@@ -44,11 +44,13 @@ If a page needs a new highly customized UI, start with a page-private component.
 
 Use `Button` or `IconButton` for commands and `LinkButton` for navigation. `LinkButton` renders a native anchor, preserves `href`, `target`, `rel` and keyboard activation, and shares Button's scoped variant, size, content and focus styles. Do not recreate a button by adding global `btn` classes to native elements.
 
-Boxed buttons and standard icon buttons use the confirmed Figma sm/md/lg/xl heights of 36/40/44/48px and an 8px radius. Text links retain intrinsic height and no padding. The existing 2xl size is retained separately; utility/close-specific sizing is not inferred from the standard icon-button API.
+Boxed buttons, standard icon buttons and boxed navigation links use v1.2 heights of 28/32/36/38/42 px for sm/md/lg/xl/2xl with an 8 px radius. Text links retain their intrinsic height and have no padding. Figma snapshots in UI Lab preserve their original dimensions for comparison.
+
+TextInput, Select and Combobox triggers align with sm (28 px) and md (32 px) buttons. A composed search field may set its own inner plain-input height. Long option labels wrap in the open list. The default segmented control is 32 px tall. The md switch uses a 40 × 22 px track and an 18 px thumb.
 
 Loading disables activation, sets `aria-busy`, and displays a 20px spinner alongside `loadingLabel`. Without a loading label, plain child text is retained; supply a localized `loadingLabel` for composed labels. Icon buttons render only the spinner and keep their accessible label. Explicit `loadingLabel={null}` requests a spinner-only text button; provide an accessible name. Loading colors retain the variant's theme roles instead of using disabled colors.
 
-Buttons use the shared UI text font stack, which starts with PingFang SC, and the shared medium font weight by default. Size variants can override the weight. Synthetic weight and style are disabled. Button-specific gray, destructive, hover and disabled text roles match the light export without changing general text tokens; dark roles retain the existing product theme mapping until design modes are verified.
+Buttons use the shared UI text font stack (Inter and Noto Sans SC with system fallbacks) and the shared medium weight by default. Size variants can override the weight. Destructive buttons use the on-danger foreground in both themes.
 
 ## Breadcrumb
 
@@ -112,7 +114,7 @@ TextInput and TextArea own their local styles. Field owns the label, hint, and f
 
 PanelHeader composes content and an optional actions slot, EmptyState displays a title/description/actions, and SegmentedControl provides a named single-choice group with keyboard navigation. SegmentedControl supports `default`, `text`, `underline`, and `pill` presentations. DialogDescription supports `sm` and `md` text sizes. Business copy and persistence remain with callers.
 Use `size="sm"` for compact segmented controls in toolbars or preview headers.
-Use `variant="text"` when a compact switch should have no surrounding border or selected fill. Its selected text uses the accent color. Use `variant="pill"` for a filter group with separate outlined choices that wrap on narrow screens.
+Use `variant="text"` when a compact switch should have no surrounding border or selected fill. An underline distinguishes the selected text. Use `variant="pill"` for a filter group with separate outlined choices that wrap on narrow screens.
 
 Semantic tokens own menu surfaces, hover/selected states, tooltip colors and dialog backdrops. Add a theme role in `shared/styles/tokens.css` when a primitive needs a new color relationship. Component CSS consumes the role without repeating light/dark branches.
 
@@ -121,6 +123,14 @@ The standalone `ui-lab.html` entry demonstrates these production components with
 ## Slider
 
 `Slider` wraps Radix's single-thumb slider with shared theme tokens, optional step marks, a translated accessible label and value text. Use `onValueChange` for live previews and `onValueCommit` for persistence after pointer release or keyboard changes. `neutral` represents an automatic value outside the numeric scale. Reasoning-specific levels, descriptions and default actions live in `components/business/ReasoningEffortPicker`, shared by the start panel and conversation toolbar.
+
+## Inline and global notices
+
+Import `InlineNotice` from `@/components/ui`. Set `tone` to `info` or `success` for a status message, or to `warning` or `error` for an alert. Pass a retry button or a link as `action`. Keep validation in `Field error` so dismissing a notice preserves input and field errors.
+
+Notices stay visible by default. Supply a localized `closeLabel` to enable dismissal and use `onDismiss` to notify the caller. Once dismissed, a mounted notice stays hidden until `messageKey` changes. Use a new key for each failed attempt even when the text repeats.
+
+Use `useGlobalNotice().showNotice` for temporary app-wide feedback. It supports the same four tones. Handle undo in `action.onSelect`. Preserve the desktop title bar inset and the `no-drag` region for notice controls.
 
 ## Dropdown Menu
 
@@ -149,3 +159,11 @@ Tooltip composes the shared Root/Trigger/Content wrappers and portals by default
 ## Question Card
 
 Use `QuestionCard` for interactive questions embedded in a conversation. Pass localized labels and question data as props. The card displays one question at a time and emits its ID with an optional zero-based option index. The caller owns answering, submission, deadlines, and redaction of private answers.
+
+## Verifying public examples
+
+Open `ui-lab.html#input-foundations` to test disabled, invalid and keyboard focus states. The interactive TextInput sizes are 28 and 32 px. A plain input delegates focus styling to its container. Give that container one focus treatment and keep a visible fallback in forced colors. For a field with a copy action, use `Field as="div"` and keep the button outside the label.
+
+Under `#toggle-foundations`, the shared Switch uses a 36 × 20 px sm track or a 40 × 22 px md track. Slim belongs to the reference examples. Check loading with Button's `loading` and `loadingLabel` under `#button-foundations`. Compare the eight production sizes in the existing-code view of `#typography-foundations` with the historical Figma samples.
+
+When exporting a control, update its [registry metadata](design-check.md), type-check the examples and test a real consumer in both themes.

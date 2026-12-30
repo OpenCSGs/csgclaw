@@ -7,13 +7,14 @@
 .chat-panel {
   display: grid;
   overflow: hidden;
+
+  container: chat-panel / inline-size;
 }
 
 .chat-panel {
   border-color: var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   box-shadow: var(--shadow);
-  animation: var(--app-rise-in) 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 :global(:root[data-theme="light"]) .chat-panel {

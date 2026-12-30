@@ -34,18 +34,40 @@ export function scan(file, source) {
   const findings = [];
   const localRoles = new Set();
   function add(rule, line, value, suggestion, example, end = line, property) {
-    const guide =
-      rule !== "color"
-        ? "docs/tech/web/ui-components.md"
-        : html
-          ? file
-          : library
-            ? "web/packages/csgclaw-ui/src/theme.css"
-            : "web/packages/app/src/shared/styles/tokens.css";
+    const guide = !["color", "font-size", "radius"].includes(rule)
+      ? "docs/tech/web/ui-components.md"
+      : html
+        ? file
+        : library
+          ? "web/packages/csgclaw-ui/src/theme.css"
+          : "web/packages/app/src/shared/styles/tokens.css";
     findings.push({ file, line, end, rule, value, property, suggestion, example, guide });
   }
-  function color(prop, value, line, end) {
+  function declaration(prop, value, line, end) {
     const name = prop.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+    const font = name === "font-size";
+    const radius = /^border-(?:(?:(?:top|bottom)-(?:left|right)|(?:start|end)-(?:start|end))-)?radius$/.test(name);
+    if (font || radius) {
+      // PostCSS keeps function arguments together. Ignore token fallbacks and calculated geometry.
+      const parts = postcss.list.space(value.replace(/\/\*[\s\S]*?\*\//g, " "));
+      const literal = parts
+        .flatMap((part) => part.split("/"))
+        .find(
+          (part) =>
+            /^(?:\d*\.)?\d+(?:px|rem|em|%)$/i.test(part) && parseFloat(part) > 0 && (!font || !part.endsWith("%")),
+        );
+      if (!literal) return;
+      const rule = font ? "font-size" : "radius";
+      const role = font ? "type-body" : literal === "50%" ? "radius-full" : "radius-md";
+      const advice = font
+        ? "Choose a semantic type size and its line height."
+        : "Check the corner role, including round controls.";
+      const example = html
+        ? "Use a local " + rule + " role in this document."
+        : "var(--" + (library ? "csgclaw-ui-" : "") + role + ")";
+      add(rule, line, literal, advice, example, end, prop);
+      return;
+    }
     if (!colorProperty.test(name) && !prop.startsWith("--")) return;
     // A declaration is one review item even when a gradient contains several literals.
     const match = value.replace(/url\([^)]*\)|"[^"]*"|'[^']*'|\/\*[\s\S]*?\*\//gi, "").match(colorValue);
@@ -85,7 +107,7 @@ export function scan(file, source) {
       });
     sheet.walkDecls((decl) => {
       if (html && decl.prop.startsWith("--") && decl.parent.selector === ":root") return;
-      color(decl.prop, decl.value, offset + decl.source.start.line, offset + decl.source.end.line);
+      declaration(decl.prop, decl.value, offset + decl.source.start.line, offset + decl.source.end.line);
     });
   }
   function dependency(spec, line) {
@@ -116,6 +138,7 @@ export function scan(file, source) {
   } else {
     const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
     if (tree.parseDiagnostics.length) throw new Error("Unable to parse " + file);
+    const endLine = (node) => tree.getLineAndCharacterOfPosition(node.getEnd() - 1).line + 1;
     const line = (node) => tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1;
     function control(node) {
       const tag = node.tagName.getText(tree);
@@ -184,12 +207,13 @@ export function scan(file, source) {
         const style = node.initializer.expression;
         if (style && ts.isObjectLiteralExpression(style))
           for (const entry of style.properties) {
-            if (
-              ts.isPropertyAssignment(entry) &&
-              !ts.isComputedPropertyName(entry.name) &&
-              ts.isStringLiteralLike(entry.initializer)
-            )
-              color(entry.name.text, entry.initializer.text, line(entry), line(entry.initializer));
+            if (!ts.isPropertyAssignment(entry) || ts.isComputedPropertyName(entry.name)) continue;
+            const value = entry.initializer;
+            if (ts.isStringLiteralLike(value)) {
+              declaration(entry.name.text, value.text, line(entry), endLine(value));
+            } else if (ts.isNumericLiteral(value)) {
+              declaration(entry.name.text, value.text + "px", line(entry), endLine(value));
+            }
           }
       }
       ts.forEachChild(node, visit);

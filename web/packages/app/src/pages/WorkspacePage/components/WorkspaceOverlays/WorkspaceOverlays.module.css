@@ -1,0 +1,31 @@
+.notices {
+  position: fixed;
+  top: calc(var(--app-overlay-top-inset, 0px) + var(--space-4));
+  right: var(--space-4);
+  z-index: var(--z-page-overlay);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-2);
+  width: min(460px, calc(100vw - var(--space-8)));
+  max-height: calc(100dvh - var(--app-overlay-top-inset, 0px) - var(--space-8));
+  overflow: auto;
+  overscroll-behavior: contain;
+  pointer-events: none;
+}
+
+.notices > [data-app-top-notice] {
+  flex: none;
+  width: 100%;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+
+/* When both columns cannot fit, leave the upper half for the global toast. */
+@media (max-width: 840px) {
+  .notices {
+    top: auto;
+    bottom: var(--space-4);
+    max-height: calc(50dvh - var(--space-6));
+  }
+}

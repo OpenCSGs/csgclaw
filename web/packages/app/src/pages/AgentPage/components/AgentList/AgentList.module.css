@@ -16,10 +16,10 @@
 }
 
 .agent-add-button:where(:not([data-csg-control])) {
-  width: 30px;
-  height: 30px;
+  width: var(--button-height-md);
+  height: var(--button-height-md);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--field);
   color: var(--text);
   display: inline-flex;
@@ -53,19 +53,19 @@
   grid-template-columns: 32px minmax(0, 1fr);
   gap: 10px;
   padding: 10px;
-  border: 1px solid oklch(0.38 0.016 82 / 0.42);
-  border-radius: 8px;
-  background: oklch(0.2 0.014 82 / 0.54);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
 }
 
 .agent-row:global(.manager) {
-  background: oklch(0.24 0.03 92 / 0.62);
+  background: var(--surface-2);
 }
 
 .agent-avatar {
   width: 32px;
   height: 32px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -106,20 +106,20 @@
 
 .agent-runtime-status-detail {
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--type-micro);
   white-space: nowrap;
 }
 
 .agent-name {
-  font-weight: 700;
-  font-size: 13px;
+  font-weight: 600;
+  font-size: var(--type-caption);
 }
 
 .agent-status {
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   padding: 2px 7px;
-  font-size: 10px;
+  font-size: var(--type-micro);
   color: var(--muted);
   background: var(--field);
   white-space: nowrap;
@@ -127,13 +127,13 @@
 
 .agent-status:global(.running) {
   color: var(--mention);
-  border-color: oklch(0.62 0.11 152 / 0.44);
+  border-color: color-mix(in srgb, var(--accent) 44%, transparent);
 }
 
 .agent-meta {
   margin-top: 4px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-micro);
 }
 
 .agent-badges {
@@ -155,11 +155,11 @@
   min-height: 30px;
   padding: 0 9px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--field);
   color: var(--text);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--type-micro);
   cursor: pointer;
   transition:
     transform 160ms ease,
@@ -184,7 +184,7 @@
 }
 
 .agent-name {
-  font-weight: 680;
+  font-weight: 600;
 }
 
 .agent-status {
@@ -197,20 +197,20 @@
   border-color: var(--line);
   background: var(--field);
   color: var(--text);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 
 .agent-add-button:where(:not([data-csg-control])):hover,
 .agent-action-text:where(:not([data-csg-control])):hover {
-  border-color: oklch(0.77 0.16 164 / 0.42);
-  background: color-mix(in oklab, var(--field) 82%, var(--primary-soft));
+  border-color: var(--line-strong);
+  background: var(--surface-2);
   color: var(--text);
 }
 
 .agent-row {
   border-color: var(--line);
-  border-radius: 8px;
-  background: linear-gradient(180deg, oklch(1 0 0 / 0.025), transparent), var(--surface);
+  border-radius: var(--radius-md);
+  background: var(--surface);
 }
 
 .agent-action-text:where(:not([data-csg-control])) {
@@ -231,9 +231,7 @@
   border-color: var(--gray-300);
   background: var(--white);
   color: var(--gray-700);
-  box-shadow:
-    var(--shadow-xs),
-    0 0 0 4px rgba(152, 162, 179, 0.14);
+  box-shadow: var(--shadow-xs), var(--focus-ring);
 }
 
 .agent-action-text {
@@ -241,7 +239,7 @@
   min-height: 32px;
   height: 32px;
   padding: 0 12px;
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 18px;
 }
 
@@ -256,21 +254,21 @@
 }
 
 :global(:root[data-theme="dark"]) .agent-action-text:where(:not([data-csg-control])) {
-  border-color: rgba(208, 213, 221, 0.18);
-  background: var(--gray-800);
-  color: var(--gray-25);
+  border-color: var(--line);
+  background: var(--surface-2);
+  color: var(--text-1);
   box-shadow: none;
 }
 
 :global(:root[data-theme="dark"]) .agent-action-text:where(:not([data-csg-control])):hover:not(:disabled) {
-  border-color: rgba(208, 213, 221, 0.28);
-  background: #253044;
+  border-color: var(--line-strong);
+  background: var(--surface-3);
   color: var(--gray-25);
 }
 
 :global(:root[data-theme="dark"]) .agent-action-text:where(:not([data-csg-control])):disabled {
-  border-color: rgba(208, 213, 221, 0.12);
-  background: rgba(208, 213, 221, 0.08);
+  border-color: var(--line);
+  background: var(--surface-2);
   color: var(--gray-500);
   box-shadow: none;
 }
@@ -304,7 +302,7 @@
 
 :global(:root[data-theme="dark"]) .agent-add-button:where(:not([data-csg-control])):hover,
 :global(:root[data-theme="dark"]) .agent-action-text:where(:not([data-csg-control])):hover {
-  border-color: rgba(208, 213, 221, 0.28);
+  border-color: var(--line-strong);
   background: var(--panel-strong);
   color: var(--text);
 }
@@ -325,8 +323,8 @@
 }
 
 :global(:root[data-theme="dark"]) .agent-row:global(.manager) {
-  border-color: rgba(101, 132, 248, 0.3);
-  background: rgba(101, 132, 248, 0.1);
+  border-color: var(--line-strong);
+  background: var(--surface-2);
 }
 
 .agent-status:global(.running) {
@@ -343,26 +341,26 @@
 :global(:root[data-theme="dark"]) .agent-action-text:where(:not([data-csg-control])) {
   border-color: var(--line);
   background: var(--panel);
-  color: #d0d5dd;
+  color: var(--text-2);
   box-shadow: none;
 }
 
 :global(:root[data-theme="dark"]) .agent-add-button:where(:not([data-csg-control])):hover,
 :global(:root[data-theme="dark"]) .agent-action-text:where(:not([data-csg-control])):hover {
-  border-color: #475467;
-  background: #182230;
+  border-color: var(--line-strong);
+  background: var(--surface-2);
   color: var(--text);
 }
 
 :global(:root[data-theme="dark"]) .agent-row:global(.manager) {
-  border-color: rgba(77, 106, 214, 0.62);
-  background: rgba(77, 106, 214, 0.18);
-  color: #d0d5dd;
+  border-color: var(--line-strong);
+  background: var(--surface-3);
+  color: var(--text-1);
 }
 
 .section-label {
   display: block;
-  font-size: 11px;
+  font-size: var(--type-micro);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--muted);

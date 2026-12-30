@@ -40,7 +40,7 @@
 .resizeHandle:hover::after,
 .resizeHandle:focus-visible::after,
 .resizing .resizeHandle::after {
-  background: var(--primary);
+  background: var(--resize-handle-active);
 }
 
 .header {
@@ -156,7 +156,7 @@
   flex: 0 0 auto;
   min-height: 30px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -188,7 +188,7 @@
 .filterButton strong {
   min-width: 18px;
   height: 18px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   display: grid;
   place-items: center;
   color: var(--surface);
@@ -197,9 +197,9 @@
 }
 
 .filterButton.active {
-  border-color: var(--primary);
-  color: var(--primary-strong);
-  background: var(--primary-soft);
+  border-color: var(--state-border);
+  color: var(--text-1);
+  background: var(--surface-2);
 }
 
 .refreshButton {
@@ -220,31 +220,31 @@
   flex: 0 0 auto;
   width: 8px;
   height: 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
 }
 
 .filterDot.message,
 .densitySegment.message,
 .typeBadge.message {
-  --activity-color: oklch(0.71 0.17 155);
+  --activity-color: var(--success-500);
 }
 
 .filterDot.tool,
 .densitySegment.tool,
 .typeBadge.tool {
-  --activity-color: oklch(0.67 0.18 252);
+  --activity-color: var(--brand-500);
 }
 
 .filterDot.error,
 .densitySegment.error,
 .typeBadge.error {
-  --activity-color: oklch(0.66 0.22 24);
+  --activity-color: var(--error-500);
 }
 
 .filterDot.other,
 .densitySegment.other,
 .typeBadge.other {
-  --activity-color: oklch(0.67 0.19 306);
+  --activity-color: var(--text-3);
 }
 
 .filterDot {
@@ -265,7 +265,7 @@
   height: 28px;
   padding: 3px;
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   background: color-mix(in srgb, var(--field) 84%, transparent);
 }
@@ -275,7 +275,7 @@
   width: 100%;
   height: 100%;
   overflow: hidden;
-  border-radius: 2px;
+  border-radius: var(--radius-full);
 }
 
 .densitySegment {
@@ -285,7 +285,7 @@
   min-width: 2px;
   padding: 0;
   border: 0;
-  border-radius: 1px;
+  border-radius: var(--radius-full);
   background: var(--activity-color);
   opacity: 0.9;
   cursor: pointer;
@@ -338,13 +338,13 @@
 
 .actorChip:hover,
 .selectedActor {
-  border-color: color-mix(in srgb, var(--primary) 70%, var(--line));
+  border-color: var(--state-border);
   color: var(--text);
-  background: var(--primary-soft);
+  background: var(--surface-2);
 }
 
 .agentDot {
-  background: oklch(0.72 0.17 calc(var(--agent-hue) * 1deg));
+  background: var(--primary);
 }
 
 .humanActorIcon {
@@ -354,10 +354,10 @@
 
 .allActorsDot {
   background: conic-gradient(
-    oklch(0.67 0.18 252) 0 25%,
-    oklch(0.71 0.17 155) 25% 50%,
-    oklch(0.67 0.19 306) 50% 75%,
-    oklch(0.73 0.17 55) 75%
+    var(--brand-500) 0 25%,
+    var(--brand-300) 25% 50%,
+    var(--text-3) 50% 75%,
+    var(--brand-100) 75%
   );
 }
 
@@ -382,7 +382,7 @@
 
 .row:hover,
 .selectedRow {
-  background: color-mix(in srgb, var(--primary-soft) 42%, transparent);
+  background: var(--surface-2);
 }
 
 .rowMain {
@@ -403,7 +403,7 @@
   max-width: 132px;
   min-height: 18px;
   padding: 0 7px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   color: var(--activity-color);
   background: color-mix(in srgb, var(--activity-color) 14%, transparent);
@@ -485,7 +485,7 @@
   margin: 0 18px 10px 110px;
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   overflow: auto;
   color: var(--text);
   background: color-mix(in srgb, var(--field) 72%, transparent);
@@ -521,7 +521,7 @@
   margin: 18px;
   padding: 18px;
   border: 1px dashed var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   color: var(--muted);
   text-align: center;
   font: var(--text-sm-normal);

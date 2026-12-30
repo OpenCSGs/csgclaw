@@ -52,11 +52,11 @@ header.header > :global(.entity-toolbar) {
 }
 
 header.header > :global(.entity-toolbar) :global(.btn) {
-  --btn-height: 40px;
+  --btn-height: var(--button-height-md);
   --btn-min-width: 80px;
   --btn-padding-x: 16px;
 
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
 }
 
 header.header .description {
@@ -90,8 +90,8 @@ header.header :global(.entity-title-row) > h1 {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-display);
-  font-size: 20px;
-  font-weight: 700;
+  font-size: var(--type-title);
+  font-weight: 600;
   line-height: var(--text-xl-line-height);
 }
 

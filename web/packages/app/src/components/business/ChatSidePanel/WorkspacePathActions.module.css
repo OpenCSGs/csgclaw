@@ -1,4 +1,5 @@
 .actions {
+  padding-inline-end: var(--space-1-5);
   display: flex;
   align-items: center;
   flex-shrink: 0;
@@ -21,6 +22,7 @@
   overflow-wrap: anywhere;
 }
 .row {
+  position: relative;
   display: flex;
   align-items: center;
   flex: 1;
@@ -34,4 +36,14 @@
   height: 1px;
   pointer-events: none;
   opacity: 0;
+}
+
+/* Preserve space for the filename until the row actions are needed. */
+@media (hover: hover) {
+  .row:not(:hover, :focus-within, :has([data-state="open"])) > .more {
+    position: absolute;
+    inset-inline-end: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
 }

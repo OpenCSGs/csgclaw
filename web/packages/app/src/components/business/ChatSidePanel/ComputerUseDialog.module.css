@@ -2,7 +2,7 @@
   width: min(64rem, calc(100vw - 2rem));
   max-width: none;
   max-height: calc(100dvh - 2rem);
-  overflow: auto;
+  overflow: hidden;
 }
 
 .viewport img {
@@ -15,6 +15,15 @@
   display: grid;
   gap: 1rem;
   grid-template-columns: minmax(0, 1fr);
+}
+.failure {
+  color: var(--danger-text);
+}
+.body p,
+.history li,
+.choice {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .body p {
   margin: 0;

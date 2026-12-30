@@ -1,3 +1,4 @@
 .editor [data-composer-file] {
-  color: var(--primary);
+  color: var(--mention);
+  font-weight: 600;
 }

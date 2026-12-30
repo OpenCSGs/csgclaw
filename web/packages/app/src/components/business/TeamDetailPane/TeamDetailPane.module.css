@@ -12,6 +12,7 @@
 }
 
 .descriptionDisplay {
+  position: relative;
   display: flex;
   width: 100%;
   min-width: 0;
@@ -26,6 +27,11 @@
   background: transparent;
   border: 0;
   cursor: pointer;
+}
+.descriptionDisplay::after {
+  content: "";
+  position: absolute;
+  inset: min(0px, 50% - 12px) 0;
 }
 .descriptionDisplay svg {
   flex-shrink: 0;
@@ -66,7 +72,7 @@ header:global(.entity-header) > .teamDetailAvatar:global(.entity-avatar) {
 .panelSurface {
   min-width: 0;
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-xl);
   background: var(--surface);
   box-shadow: var(--shadow-xs);
 }
@@ -104,7 +110,7 @@ header:global(.entity-header) > .teamDetailAvatar:global(.entity-avatar) {
 
 .teamProfileBlock h2 {
   font-family: var(--font-sans);
-  font-size: 15px;
+  font-size: var(--type-body);
   font-weight: 600;
   line-height: 22px;
 }
@@ -112,29 +118,29 @@ header:global(.entity-header) > .teamDetailAvatar:global(.entity-avatar) {
 .teamProfileBlock p {
   margin: 2px 0 0;
   color: var(--gray-500);
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-weight: 400;
   line-height: 18px;
 }
 
 .teamDetailPanelHead h2 {
   font-family: var(--font-sans);
-  font-size: 16px;
+  font-size: var(--type-body-lg);
   font-weight: 600;
   line-height: 1.35;
 }
 
 .teamDetailPanelHead p {
   margin: 4px 0 0;
-  color: var(--gray-600);
-  font-size: 13px;
+  color: var(--muted);
+  font-size: var(--type-caption);
   line-height: 1.45;
 }
 
 .teamMemberMain > span:last-child {
   margin: 2px 0 0;
   color: var(--gray-500);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 18px;
 }
 
@@ -171,7 +177,7 @@ header:global(.entity-header) > .teamDetailAvatar:global(.entity-avatar) {
   flex: 1 1 auto;
   min-width: 0;
   color: var(--gray-500);
-  font-size: 13px;
+  font-size: var(--type-caption);
   font-weight: 400;
   line-height: 20px;
 }
@@ -180,7 +186,7 @@ header:global(.entity-header) > .teamDetailAvatar:global(.entity-avatar) {
   flex: 0 1 58%;
   min-width: 0;
   color: var(--gray-800);
-  font-size: 13px;
+  font-size: var(--type-caption);
   font-weight: 500;
   line-height: 20px;
   text-align: right;
@@ -211,7 +217,7 @@ header:global(.entity-header) > .teamDetailAvatar:global(.entity-avatar) {
   border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--muted);
-  font-size: 14px;
+  font-size: var(--type-body);
   font-weight: 500;
   cursor: pointer;
 }
@@ -297,8 +303,8 @@ header:global(.entity-header) > .teamDetailAvatar:global(.entity-avatar) {
   overflow: hidden;
   background: var(--panel-soft);
   color: var(--muted);
-  font-size: 13px;
-  font-weight: 800;
+  font-size: var(--type-caption);
+  font-weight: 600;
 }
 
 .teamMemberAvatar.agent {
@@ -342,7 +348,7 @@ header:global(.entity-header) > .teamDetailAvatar:global(.entity-avatar) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
+  font-size: var(--type-body);
   font-weight: 500;
   line-height: 20px;
 }
@@ -384,5 +390,11 @@ header:global(.entity-header) > .teamDetailAvatar:global(.entity-avatar) {
   .teamProfileBlock,
   .teamMemberRow {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (pointer: coarse) {
+  .descriptionDisplay {
+    min-height: 44px;
   }
 }

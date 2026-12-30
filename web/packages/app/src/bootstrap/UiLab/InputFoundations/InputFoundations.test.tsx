@@ -16,7 +16,7 @@ describe("InputFoundations", () => {
     expect(email).toHaveAttribute("aria-invalid", "true");
     expect(email).toHaveAccessibleDescription("请输入有效邮箱，例如 name@example.com。");
     expect(description).toHaveAccessibleDescription("请输入描述。");
-    await selectLabOption(user, "输入框尺寸", "sm · 40px");
+    await selectLabOption(user, "输入框尺寸", "sm · 28px");
     await selectLabOption(user, "输入框状态", "禁用");
     expect(email).toHaveValue("invalid");
     expect(email).toBeDisabled();

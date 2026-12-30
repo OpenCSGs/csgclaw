@@ -34,6 +34,12 @@
   gap: 8px;
   min-width: 0;
 }
+.controls .newTask,
+.controls :global(.btn:where([aria-haspopup="dialog"])) {
+  --btn-font-size: var(--type-caption);
+  --btn-line-height: var(--text-xs-line-height);
+  --btn-padding-x: var(--space-2-5);
+}
 .newTask {
   margin-inline-start: auto;
 }

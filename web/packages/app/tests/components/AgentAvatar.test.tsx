@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AgentAvatarContent, AgentAvatarPicker } from "@/components/business/AgentAvatar";
 import { avatarFallbackText } from "@/shared/avatar";
@@ -10,6 +10,16 @@ describe("AgentAvatar", () => {
 
     expect(container.querySelector(".agent-avatar-image")).not.toBeInTheDocument();
     expect(container.querySelector(".agent-avatar-fallback")).toHaveTextContent("AB");
+  });
+
+  it("only falls back on failure and retries when the avatar changes", () => {
+    const { rerender } = render(<AgentAvatarContent avatar="avatar/cartoon-1.png" fallback="AB" alt="Alice" />);
+    expect(screen.queryByText("AB")).not.toBeInTheDocument();
+    fireEvent.error(screen.getByRole("img", { name: "Alice" }));
+    expect(screen.getByText("AB")).toBeVisible();
+    rerender(<AgentAvatarContent avatar="avatar/cartoon-2.png" fallback="AB" alt="Alice" />);
+    expect(screen.getByRole("img", { name: "Alice" })).toHaveAttribute("src", expect.stringContaining("cartoon-2.png"));
+    expect(screen.queryByText("AB")).not.toBeInTheDocument();
   });
 
   it("derives a short fallback label from the available identity fields", () => {

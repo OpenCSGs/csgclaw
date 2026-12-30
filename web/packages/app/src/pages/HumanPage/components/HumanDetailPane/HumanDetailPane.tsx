@@ -37,6 +37,7 @@ export function HumanDetailPane({
   const [descriptionDraft, setDescriptionDraft] = useState("");
   const [isEditingDescription, setIsEditingDescription] = useState(false);
   const descriptionInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const descriptionTriggerRef = useRef<HTMLButtonElement>(null);
   const skipDescriptionAutosaveRef = useRef(false);
 
   useEffect(() => {
@@ -83,6 +84,7 @@ export function HumanDetailPane({
     skipDescriptionAutosaveRef.current = true;
     setDescriptionDraft(currentDescription);
     setIsEditingDescription(false);
+    requestAnimationFrame(() => descriptionTriggerRef.current?.focus());
   };
 
   return (
@@ -144,7 +146,8 @@ export function HumanDetailPane({
                   }}
                   onChange={(event) => setDescriptionDraft(event.currentTarget.value)}
                   onKeyDown={(event) => {
-                    if (event.key === "Escape") {
+                    if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+                      event.stopPropagation();
                       event.preventDefault();
                       cancelDescriptionEdit();
                       event.currentTarget.blur();
@@ -157,6 +160,8 @@ export function HumanDetailPane({
           ) : (
             <button
               type="button"
+              ref={descriptionTriggerRef}
+              title={displayDescription}
               className={`entity-description-display ${descriptionDraft ? "" : "is-empty"}`.trim()}
               aria-label={t("humanDescriptionLabel")}
               onClick={() => setIsEditingDescription(true)}

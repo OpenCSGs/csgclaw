@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { Field, TextInput, TextArea, Combobox } from "@/components/ui";
 import { classNames } from "@/shared/lib/classNames";
@@ -25,8 +26,15 @@ export function ScheduledTaskFormFields({
   onChange,
   onClearError,
 }: ScheduledTaskFormFieldsProps) {
+  const form = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // Focus after validation, without moving the caret as individual errors clear.
+    if (!form.current || form.current.contains(document.activeElement)) return;
+    form.current.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [errors]);
+
   return (
-    <div className={taskFormStyles.taskCreateForm}>
+    <div ref={form} className={taskFormStyles.taskCreateForm}>
       <Field className={taskFormStyles.taskCreateField} label={t("taskTitleLabel")} error={errors.title}>
         <TextInput
           value={draft.title}

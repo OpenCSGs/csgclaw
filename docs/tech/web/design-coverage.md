@@ -4,29 +4,68 @@
 
 ## Manual verification register
 
-Initial source inventory at Git `6169716b`. All rows start **unverified**. Record results and evidence in the indicated Scion issue for the revision under review. Count a page once after its applicable scenarios pass. A wrapper without a live route needs a documented ownership decision. A route alias alone never proves coverage.
+### 2026-12-30 · UI scope review
 
-| Page directory | Representative entry and task | Issue |
+The [current checklist](../../ux/csgclaw-ui-v1.2-checklist.zh.md) supersedes the earlier behavior checks and pixel counts below. The application retains the original flat conversation list, task examples, team selection and notification route. Chrome 159 checks of the same 15 entries at all three sizes found no document overflow or violations of the sampled accessibility rules. Some contrast checks require manual review. The notification entry showed the empty state with these fixtures.
+
+#### Follow-up verification on `c2d32e01` with local UI changes
+
+| Scope | Observed result |
+| --- | --- |
+| LAY / TXT / LOC | Chrome 159 at 100% with mock data. All 15 entries passed the width check in Chinese light mode at 1440 × 900 and English dark mode at 960 × 760 and 390 × 844. At 390 px the toolbar wraps and the full 90 px English collaboration label fits. |
+| FORM | Connector field borders measured about 4.12∶1 in light mode and 4.27∶1 in dark mode. UI Lab preserved edits during theme changes. The file tabs and two model pickers passed the sampled axe checks when open. Escape restored focus to both picker triggers. |
+| FLOW | With no stored preference, the app starts dark. An explicit system choice resolves after React mounts. Electron 43.2.0 passed focus return, resize, maximize and reopen checks. A delayed mock share disabled Cancel until failure and sent one request. |
+| Open checks | No real screen sharing, physical touch or screen reader test. Timestamp and resize handle hit areas require manual verification. The 45 entry checks cover 26 axe rules. Other states, gradients and other native platforms remain outside this pass. |
+
+### 2026-12-29 · v1.2 batch 10.4 (historical)
+
+Revision `c2d32e01` plus local changes. [Batch records](../../ux/csgclaw-ui-v1.2-checklist.zh.md#batch-10) contain the task checks and exceptions. No published review is attached. Chrome 159 on macOS, default mock user, 100% zoom. The app used local Demo fixtures. Writes and session stream responses were simulated.
+
+The inventory found 15 page directories, 4 HTML entries, 64 business and 22 library component directories, and 1,227 file records. The 15 rows below cover 14 live page owners and one unused wrapper. The team detail was exercised through AgentOverviewPage. The workspace and its start view share a route. Settings is an overlay. Aliases do not increase the count.
+
+**LAY-01 route checks.** Checked the desktop entry in Chinese light at 1440 × 900 and the English dark entry at 960 × 760 and 390 × 844. No document-level horizontal overflow was observed. RGB counts below compare the desktop viewport to Demo, including changing data and text. The last two counts show changed RGB pixels against Demo and against the same local build before 10.4. A change in the version label accounts for 177 pixels on multiple pages. The result column describes the specific observation. Earlier batch numbers refer to task evidence, including failure and recovery tests. Whole-site approval remains open.
+
+| Directory | Entry and task | Browser result and exceptions | vs Demo | vs before | Follow-up |
+| --- | --- | --- | ---: | ---: | --- |
+| WorkspacePage | /new, collapse and expand navigation | Passed. Sidebar returned to the expanded state. See 04. | 0 | 0 | #36 |
+| StartTaskPage | /new, check prompt and working directory | Passed. Composer and project actions visible. See 07.1 for simulated submission. | 177 | 177 | #36 |
+| ConversationPage | /dms/room-dm-dev, history and composer | The two room tools now have distinct keys. No duplicate key in the repeat run. The stream cursor follows the final line. History, timing and actions still differ. See 05–06. | 47,638 | 157,030 | #36 |
+| TasksPage | /scheduled-tasks, inspect selected task and runs | Passed entry check. Header and actions differ. See 07.2. | 3,735 | 178 | #36 |
+| SessionDemoPage | /session-demo?session=session-test, reuse, new, send and retry | Passed with mocked SSE. Placeholder and glyph differences remain. See 10.1. | 1,405 | 0 | #36 |
+| AgentOverviewPage | /agents, list, filters and detail area | Passed entry check. Tab and record counts differ. See 07.4. | 737 | 177 | #37 |
+| AgentPage | /notifications, selected bot | Actual records shown. Demo showed an empty state for this entry. See 08.5. | 510,467 | 177 | #37 |
+| HumanPage | /humans/user-admin, profile and channel information | Passed entry check. See 08.3 for cancel and retry. | 560 | 177 | #37 |
+| TeamPage | /teams/team-product, inspect members | No direct route. AgentOverviewPage renders TeamDetailPane. Save as template is retained. The description has a larger hit area. See 08.4. | 24,158 | 177 | #37 |
+| AppsPage | /connectors, application and tool connectors | Search, filtering and Escape passed. Icon and text have 8 px clearance. Demo overlaps the label and offers additional Feishu setup. See 09.1. | 100,971 | 3,362 | #38 |
+| HubPage | /resources, template market | Passed entry check. See 09.1–03 for search, resource details, updates and publishing. | 406 | 177 | #38 |
+| DrivePage | /drive?dir=报告, folder and file list | Rendered. Selection, checkboxes and sorting targets checked. Mount and transfer controls retained. See 09.4. | 23,137 | 552 | #38 |
+| SettingsPage | /settings, account and cancel | Opened /?dialog=settings. Tab stayed in the dialog and Escape dismissed it. See 08.1. | 3,480 | 703 | #39 |
+| ModelProviderPage | /models/opencsg, defaults and providers | Passed entry check. Long provider names truncate in narrow lists. See 08.2. | 5,212 | 177 | #39 |
+| ComputerPage | /computer, machine and runtime status | Overview rendered. The runtime installation prompt is retained. Device access and installation were not exercised. See 09.5. | 24,471 | 177 | #39 |
+
+### Standalone and shared surfaces · #40
+
+| Surface | Evidence | Open scope |
 | --- | --- | --- |
-| WorkspacePage | Workspace shell, navigation groups, overlays, collapse sidebar | #36 |
-| ConversationPage | /rooms/:conversationId, /dms/:conversationId, /channels/:conversationId → compose and open thread | #36 |
-| StartTaskPage | /new → configure and start | #36 |
-| TasksPage | /scheduled-tasks and /tasks/:taskId → list and detail | #36 |
-| SessionDemoPage | /session-demo → session controls and results | #36 |
-| AgentOverviewPage | /agents and /agents/:agentId → filter and inspect details | #37 |
-| AgentPage | /notifications → check empty and selected states | #37 |
-| HumanPage | /humans/:humanId → profile actions | #37 |
-| TeamPage | Inspect wrapper separately. /teams/:teamId uses TeamDetailPane through AgentOverviewPage | #37 |
-| AppsPage | /connectors/:resourceId → manage a connector | #38 |
-| HubPage | /hub, /templates/:templateId, /skills/:skillName, /mcp-servers/:mcpName, /knowledge-bases → inspect HubDetailPane | #38 |
-| DrivePage | /drive → browse, upload and preview | #38 |
-| SettingsPage | /settings redirects to workspace settings overlay → edit and cancel | #39 |
-| ModelProviderPage | /models/:providerId → validation and connection feedback | #39 |
-| ComputerPage | /computer → status and actions | #39 |
+| index.html and bootstrap | Both themes loaded. Document bootstrap CSP hash test passed. | Error-boundary fault injection was outside this walkthrough. |
+| public/onboarding-guide/guide.html | All ten steps and cover checked at 960 × 760. Embedded Home, End, arrow keys and Escape passed. The original cover matched Demo. The final version darkens low-contrast text and constrains the first illustration to the available width. | The guide keeps its fixed paper palette. Narrow navigation uses a scrollable step rail. |
+| public/html-preview.html | Custom text color survived sandbox rendering. The frame refresh and delivery tests passed. | Only the host owns layout around the document. |
+| ui-lab.html and shared controls | Verified real focus, disabled and invalid input, theme and language switching, pending action, long switch label and production typography. | The interactive fields use production sizes. Historical Figma references differ. |
+| Desktop shell | macOS Electron 43.2.0. The built WindowManager, preload and IPC used an isolated profile and a mock web server. Checked 1440 × 920, 980 × 680, maximize and restore, hide and reopen, light and dark, Tab and settings dismissal. Escape restored the task input. All 226 desktop tests passed. | No live sidecar, update, native permission prompt, signed installer or Windows/Linux GUI run. |
 
-Track bootstrap and error boundaries, global styles, desktop web shell, `index.html`, `public/onboarding-guide/guide.html`, `public/html-preview.html` and `ui-lab.html` under #40. Audit only host-owned UI in previews. Check shared components in UI Lab and each affected consumer. Reconcile the register with the router, overlays, new entries and current scan at #41.
+### Accessibility and regression evidence
 
-For each scenario record revision, entry, action, browser and role, viewport/zoom, language and theme, expected/actual result, applicable interaction rule IDs, evidence, exceptions and retest. Distinguish pass, fail, not applicable with reason and unverified. Report the verified page count over the current directory count separately from standalone and shared surfaces.
+- Chrome 159 with axe-core 4.10.3. The 15 entries in each of the three viewport runs had no page errors, no document width overflow and no reported violations in 26 selected rules. These cover accessible names, roles, relationships, contrast, keyboard scrolling, target spacing and document metadata. The standalone guide and UI Lab were checked separately. This sample excludes hidden controls and is not a WCAG certification.
+- The hit test sampled visible enabled controls, checked the center and probed the extended hit area of smaller targets. No misses at 24 px with a mouse or 44 px with coarse pointer emulation in the final entry samples. The check does not guarantee every control in every scroll position. A physical touchscreen and a screen reader were not exercised.
+- Tab was sampled four times at each entry. On the human profile the sequence reached the browser after the launcher and returned on the next Tab. Fourteen successive Tabs stayed inside settings at each width. In direct messages the timeline moved from 1 to 7 with Home and End. ArrowRight scrolled an overflowing code block by 40 px. A unit test covers removing the tab stop after resize.
+- Axe left some text over gradients, pseudo-elements and overlays for manual review. Focus guards and the inactive page under settings were checked by tabbing. Contrast checks on version, connection and drive selection text now pass. The connector input is initially unfocused. Its single focus shadow clears after Tab. With increased contrast the light and dark border ratios are 6.43 and 7.97. The default Demo border is about 1.40 and 1.52 against its field. The follow-up above supersedes these field measurements.
+- The 10.4 edits affect presentation, React element identity, ARIA and keyboard access. The earlier changes to event delivery, room grouping, draft and read state, runtime installation and the server bootstrap hash were reverted. The focused desktop security tests passed. See the [checklist](../../ux/csgclaw-ui-v1.2-checklist.zh.md#batch-10) for test failures and limitations.
+
+### Review status · #41
+
+The reproducible scan found 968 advisory candidates across 1,227 file records. There were 282 color, 223 native control, 308 font-size and 155 radius findings. The standalone guide accounted for 463. No private-import, Radix or switch findings were reported. The registry found 65 public controls, including six with checked metadata examples. The 59 remaining entries are discoverable without examples.
+
+All 15 page directories have an entry result. The inventory emits `manual: "unverified"` for newly discovered files and does not import this register. No file was bulk-approved. The [requirements review](https://scion.opencsg.com/OpenCSG/agentichub/requirements/issues/486) still needs disposition of visual differences, native coverage, contrast and target sizes. Scanner status stays independent of browser evidence. The issue numbers in the tables above refer to the existing Epic 26 tracking plan. These references do not imply that a reviewer has accepted an exception.
 
 ## Reproduce the inventory
 

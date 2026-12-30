@@ -1,0 +1,58 @@
+.notice {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+  gap: var(--csgclaw-ui-space-2);
+  padding: var(--csgclaw-ui-space-2) var(--csgclaw-ui-space-3);
+  border: 1px solid var(--notice-border);
+  border-radius: var(--csgclaw-ui-radius-md);
+  background: var(--notice-background);
+  color: var(--csgclaw-ui-text);
+  font: var(--csgclaw-ui-text-sm-normal);
+}
+
+.info {
+  --notice-border: var(--csgclaw-ui-line-strong);
+  --notice-background: var(--csgclaw-ui-panel-soft);
+  --notice-color: var(--csgclaw-ui-accent-text);
+}
+
+.success {
+  --notice-border: var(--csgclaw-ui-success-border);
+  --notice-background: var(--csgclaw-ui-success-background);
+  --notice-color: var(--csgclaw-ui-success-text);
+}
+
+.warning {
+  --notice-border: var(--csgclaw-ui-warning-border);
+  --notice-background: var(--csgclaw-ui-warning-background);
+  --notice-color: var(--csgclaw-ui-warning-text);
+}
+
+.error {
+  --notice-border: var(--csgclaw-ui-danger-border);
+  --notice-background: var(--csgclaw-ui-danger-background);
+  --notice-color: var(--csgclaw-ui-danger-text);
+}
+
+.icon {
+  flex: none;
+  margin-top: var(--csgclaw-ui-space-1);
+  color: var(--notice-color);
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: var(--csgclaw-ui-space-1) var(--csgclaw-ui-space-2);
+  align-items: center;
+}
+
+.message {
+  min-width: 0;
+  flex: 1 1 12em;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

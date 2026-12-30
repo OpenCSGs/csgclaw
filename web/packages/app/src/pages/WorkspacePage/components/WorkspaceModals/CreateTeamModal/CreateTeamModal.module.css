@@ -2,6 +2,7 @@
   display: grid;
   grid-template-rows: auto auto minmax(150px, 1fr);
   gap: var(--space-4);
+  min-height: 0;
 }
 
 .body.compact {
@@ -20,14 +21,9 @@
   margin-top: 0;
 }
 
-.selection-item {
-  box-shadow: var(--shadow-xs);
-}
-
 .submitError {
   --csgclaw-ui-inline-error-margin-top: 0px;
 }
-
 .selection-item small,
 .selection-empty {
   color: var(--muted);
@@ -41,15 +37,23 @@
   max-height: min(412px, 50dvh);
   overflow-y: auto;
   scrollbar-gutter: stable;
-  border-radius: 8px;
-  background: linear-gradient(180deg, oklch(1 0 0 / 0.025), transparent), var(--surface);
   user-select: none;
   -webkit-user-select: none;
+  border-color: var(--line);
+  border-radius: var(--radius-md);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--white) 2.5%, transparent), transparent), var(--surface);
+}
+
+.selection-item {
+  border-radius: var(--radius-md);
+  border-color: var(--line);
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
 }
 
 .selection-item.selection-all-item {
-  border-color: var(--brand-100);
-  background: var(--brand-25);
+  border-color: var(--state-border);
+  background: var(--surface-2);
 }
 
 :global(:root[data-theme="dark"]) .selection-item {
@@ -59,16 +63,16 @@
 }
 
 :global(:root[data-theme="dark"]) .selection-item.selection-all-item {
-  border-color: rgba(77, 106, 214, 0.62);
-  background: rgba(77, 106, 214, 0.18);
-  color: #d0d5dd;
+  border-color: var(--line-strong);
+  background: var(--surface-3);
+  color: var(--text-1);
 }
-
 .memberField {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   min-height: 0;
   gap: 8px;
+  min-width: 0;
 }
 
 .memberField > span:first-child {
@@ -76,4 +80,15 @@
   font-size: var(--field-label-font-size);
   font-weight: var(--field-label-font-weight);
   line-height: var(--field-label-line-height);
+}
+
+.backdrop {
+  backdrop-filter: blur(3px) saturate(0.9);
+}
+
+.close:global(.csg-dialog-close) {
+  width: var(--button-height-md);
+  min-width: var(--button-height-md);
+  height: var(--button-height-md);
+  min-height: var(--button-height-md);
 }

@@ -12,7 +12,7 @@
 .computer-overview-card {
   width: var(--computer-page-content-width);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-xl);
   background: var(--surface);
   box-shadow: var(--shadow-xs);
 }
@@ -45,22 +45,22 @@
   gap: 9px;
   padding: 9px 14px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: var(--shadow-xs);
 }
 
 .computer-summary-item strong {
   color: var(--text);
-  font-size: 18px;
-  font-weight: 720;
+  font-size: var(--type-body-lg);
+  font-weight: 600;
   line-height: 1;
 }
 
 .computer-summary-item span {
   color: var(--muted);
-  font-size: 13px;
-  font-weight: 680;
+  font-size: var(--type-caption);
+  font-weight: 600;
   line-height: 16px;
 }
 

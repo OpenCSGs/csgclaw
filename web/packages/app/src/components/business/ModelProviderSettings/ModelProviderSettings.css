@@ -5,25 +5,18 @@
   gap: 8px;
 }
 
-.model-provider-actions .btn {
-  --btn-min-width: 0;
-  --btn-padding-x: 16px;
-
-  border-radius: 6px;
-}
-
 .model-provider-save-status {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   min-height: 44px;
   padding: 10px 13px;
-  border: 1px solid color-mix(in oklab, var(--success-700) 30%, var(--line));
-  border-radius: 12px;
-  background: var(--success-50);
-  color: var(--success-700);
-  font-size: 13px;
-  font-weight: 680;
+  border: 1px solid color-mix(in oklab, var(--success-text) 32%, var(--line));
+  border-radius: var(--radius-lg);
+  background: var(--success-background);
+  color: var(--success-text);
+  font-size: var(--type-caption);
+  font-weight: 600;
   line-height: 18px;
 }
 
@@ -48,14 +41,14 @@
   gap: 12px;
   padding: 12px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--field);
 }
 
 .opencsg-gateway-address span {
   color: var(--muted);
-  font-size: 12px;
-  font-weight: 680;
+  font-size: var(--type-caption);
+  font-weight: 600;
   line-height: 17px;
 }
 
@@ -63,8 +56,8 @@
   min-width: 0;
   color: var(--text);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 13px;
-  font-weight: 680;
+  font-size: var(--type-caption);
+  font-weight: 600;
   line-height: 18px;
   overflow-wrap: anywhere;
 }
@@ -77,7 +70,7 @@
   min-height: 74px;
   padding: 12px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--field);
 }
 
@@ -89,16 +82,16 @@
 
 .model-provider-status-body strong {
   color: var(--text);
-  font-size: 14px;
-  font-weight: 740;
+  font-size: var(--type-body);
+  font-weight: 600;
   line-height: 19px;
 }
 
 .model-provider-status-body span {
   margin-top: 2px;
   color: var(--muted);
-  font-size: 12px;
-  font-weight: 540;
+  font-size: var(--type-caption);
+  font-weight: 500;
   line-height: 17px;
   overflow-wrap: anywhere;
 }
@@ -106,19 +99,19 @@
 .model-provider-orb {
   width: 40px;
   height: 40px;
-  border-radius: 999px;
-  background: var(--gray-300);
-  box-shadow: inset 0 0 0 8px color-mix(in oklab, var(--gray-300) 22%, transparent);
+  border-radius: var(--radius-full);
+  background: var(--surface-3);
+  box-shadow: inset 0 0 0 8px color-mix(in oklab, var(--surface-3) 22%, transparent);
 }
 
 .model-provider-orb.online {
-  background: var(--success-500);
-  box-shadow: 0 0 0 6px color-mix(in oklab, var(--success-500) 16%, transparent);
+  background: var(--success-text);
+  box-shadow: 0 0 0 6px color-mix(in oklab, var(--success-text) 16%, transparent);
 }
 
 .model-provider-orb.warning {
-  background: var(--warning-500);
-  box-shadow: 0 0 0 6px color-mix(in oklab, var(--warning-500) 16%, transparent);
+  background: var(--warning-text);
+  box-shadow: 0 0 0 6px color-mix(in oklab, var(--warning-text) 16%, transparent);
 }
 
 @media (max-width: 980px) {
@@ -130,28 +123,6 @@
     grid-template-columns: 1fr;
   }
 }
-
-:root[data-theme="dark"] .model-provider-status-body {
-  border-color: var(--line);
-  background: transparent;
-  box-shadow: none;
-}
-
-:root[data-theme="dark"] .model-provider-status-body {
-  background: var(--panel-strong);
-}
-
-:root[data-theme="dark"] .opencsg-gateway-address {
-  background: var(--panel-strong);
-}
-
-:root[data-theme="dark"] .model-provider-save-status {
-  border-color: color-mix(in oklab, var(--success-500) 34%, var(--line));
-  background: color-mix(in oklab, var(--success-500) 14%, transparent);
-  color: color-mix(in oklab, var(--success-500) 86%, var(--text));
-}
-
-/* Model list with aligned capacity and action columns. */
 
 .model-provider-model-grid {
   display: grid;
@@ -197,7 +168,7 @@
   background: var(--surface);
   color: var(--text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--type-caption);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   transition:
@@ -210,11 +181,16 @@
   color: var(--muted);
 }
 
-.model-context-edit:hover,
-.model-context-edit:focus-visible {
-  border-color: var(--primary);
-  background: var(--primary-soft);
+.model-context-edit:hover {
+  border-color: var(--line-strong);
+  background: var(--panel-soft);
   outline: none;
+}
+.model-context-edit:focus-visible {
+  border-color: var(--focus-border);
+  background: var(--surface-2);
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 
 .model-context-cell.is-changed .model-context-edit {
@@ -225,7 +201,7 @@
   min-width: 0;
   line-height: 18px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   overflow-wrap: anywhere;
 }
 
@@ -257,7 +233,7 @@
 
 .model-context-editor-model {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   overflow-wrap: anywhere;
 }
 
@@ -275,7 +251,7 @@
 
 .model-context-hint,
 .model-context-error {
-  font-size: 12px;
+  font-size: var(--type-caption);
   margin: 0;
   color: var(--muted);
   min-height: 18px;
@@ -311,7 +287,7 @@
   align-items: center;
   gap: 7px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--type-caption);
 }
 
 .model-context-source.is-error {

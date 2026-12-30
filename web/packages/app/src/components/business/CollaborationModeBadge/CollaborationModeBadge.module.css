@@ -24,15 +24,16 @@
 }
 
 .badge[data-mode="on_demand"] {
-  color: var(--teal-800);
+  color: var(--brand-800);
 }
 
 :global(:root[data-theme="dark"]) .badge[data-mode="on_demand"] {
-  color: var(--teal-200);
+  color: var(--brand-200);
 }
 
 .badge[data-compact] {
   padding: 0 var(--space-1);
   border: none;
-  font: var(--text-xs-medium);
+  font-size: var(--type-micro);
+  line-height: 15px;
 }

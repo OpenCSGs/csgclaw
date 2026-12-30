@@ -96,11 +96,7 @@ export function ColorFoundations() {
             "设计稿部分色块的 HEX 文案和实际绑定变量不一致（如 Brand 25 文案为 #FCFAFF，变量为 #F0F3FF）。这里展示工具读取的绑定变量值，不沿用静态文案或对比度标注。",
           )}
         </p>
-        <p>
-          {labText(
-            "语义与工具色为节点解析快照，可能混合不同模式，尚未形成完整亮暗主题映射。主题切换只改变展示容器，不改变这些参考值。Gradients 及说明文档尚待单独整理；未修改产品全局 token。",
-          )}
-        </p>
+        <p>{labText("色板保留 Figma 快照。产品采用 CSG Teal，搜索色值可对照当前代码。切换主题不会改变快照。")}</p>
       </div>
       <Field label={labText("搜索颜色 / Search colors")} hint={labText("支持 Figma 名称、色阶、HEX 与代码 token。")}>
         <TextInput

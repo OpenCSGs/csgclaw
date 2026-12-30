@@ -12,7 +12,7 @@
 .human-info-panel {
   width: var(--human-page-content-width);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-xl);
   background: var(--surface);
   box-shadow: var(--shadow-xs);
 }
@@ -40,7 +40,7 @@
 .human-detail-avatar {
   width: 48px;
   height: 48px;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   overflow: hidden;
   background: var(--avatar-default-bg);
   color: var(--avatar-default-fg);
@@ -66,7 +66,7 @@
 .human-detail-avatar :global(.agent-avatar-image) {
   width: 48px;
   height: 48px;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   object-fit: cover;
 }
 
@@ -80,16 +80,16 @@
   gap: 6px;
   min-height: 40px;
   color: var(--muted);
-  font-size: 13px;
-  font-weight: 650;
+  font-size: var(--type-caption);
+  font-weight: 600;
   line-height: 18px;
   white-space: nowrap;
 }
 
 .human-field span {
   color: var(--muted);
-  font-size: 12px;
-  font-weight: 680;
+  font-size: var(--type-caption);
+  font-weight: 600;
   line-height: 16px;
 }
 
@@ -102,8 +102,8 @@
 
 .human-info-panel :global(.section-label) {
   color: var(--text);
-  font-size: 11px;
-  font-weight: 760;
+  font-size: var(--type-micro);
+  font-weight: 600;
   line-height: 16px;
   text-transform: uppercase;
 }
@@ -127,13 +127,15 @@
 }
 
 .human-avatar-feedback {
+  justify-items: start;
+  overflow-wrap: anywhere;
   margin-top: 6px;
 }
 
 .human-avatar-status,
 .human-avatar-error {
-  font-size: 12px;
-  font-weight: 650;
+  font-size: var(--type-caption);
+  font-weight: 600;
   line-height: 16px;
 }
 
@@ -175,7 +177,7 @@
 .human-detail-pane :global(.entity-description-display-copy) {
   min-width: 0;
   overflow: hidden;
-  font-size: 14px;
+  font-size: var(--type-body);
   line-height: 1.6;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -215,14 +217,14 @@
   min-width: 0;
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--field);
 }
 
 .human-field strong {
   color: var(--text);
-  font-size: 14px;
-  font-weight: 720;
+  font-size: var(--type-body);
+  font-weight: 600;
   line-height: 18px;
   overflow-wrap: anywhere;
 }
@@ -235,8 +237,8 @@
 
 .human-description-field span {
   color: var(--muted);
-  font-size: 12px;
-  font-weight: 680;
+  font-size: var(--type-caption);
+  font-weight: 600;
   line-height: 16px;
 }
 
@@ -244,8 +246,8 @@
   width: 100%;
   min-height: 96px;
   resize: vertical;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
   background: var(--field);
   color: var(--text);
   font: inherit;
@@ -255,8 +257,8 @@
 
 .human-description-field textarea:where(:not([data-csg-control])):focus {
   outline: none;
-  border-color: color-mix(in oklab, var(--primary) 70%, var(--line));
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--primary) 14%, transparent);
+  border-color: var(--focus-border);
+  box-shadow: var(--input-shadow-focus);
 }
 
 .human-channel-row {
@@ -267,7 +269,7 @@
   min-width: 0;
   min-height: 54px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--field);
   padding: 10px 12px;
 }
@@ -279,7 +281,7 @@
   align-items: center;
   justify-content: center;
   border: 1px solid color-mix(in oklab, var(--line) 75%, transparent);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--surface);
 }
 
@@ -299,8 +301,8 @@
 
 .human-channel-name {
   color: var(--text);
-  font-size: 14px;
-  font-weight: 720;
+  font-size: var(--type-body);
+  font-weight: 600;
   line-height: 18px;
 }
 
@@ -309,12 +311,12 @@
   width: fit-content;
   align-items: center;
   gap: 6px;
-  border: 1px solid transparent;
-  border-radius: 999px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
   padding: 2px 7px;
   color: var(--muted);
-  font-size: 12px;
-  font-weight: 650;
+  font-size: var(--type-caption);
+  font-weight: 600;
   line-height: 16px;
 }
 
@@ -332,12 +334,12 @@
 
 :root[data-theme="dark"] .human-channel-row,
 :root[data-theme="dark"] .human-description-field textarea:where(:not([data-csg-control])) {
-  border-color: rgba(208, 213, 221, 0.18);
+  border-color: var(--line-strong);
   background: var(--field);
 }
 
 :root[data-theme="dark"] .human-channel-icon {
-  border-color: rgba(208, 213, 221, 0.18);
+  border-color: var(--line-strong);
   background: var(--panel-strong);
 }
 
@@ -369,7 +371,7 @@
 
 .section-label {
   display: block;
-  font-size: 11px;
+  font-size: var(--type-micro);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--muted);
@@ -394,4 +396,14 @@
 
 :global(:root[data-theme="dark"]) .section-label {
   color: var(--muted);
+}
+
+.human-detail-header h1 {
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .human-detail-pane :global(.entity-description-display) {
+    min-height: 44px;
+  }
 }

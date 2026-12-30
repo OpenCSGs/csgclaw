@@ -76,7 +76,14 @@ export function WorkspacePathActions({
               style={{ left: anchor.left, top: anchor.top }}
             />
           ) : (
-            <Button iconOnly size="sm" variant="tertiaryGray" aria-label={label} title={label}>
+            <Button
+              className={children ? styles.more : undefined}
+              iconOnly
+              size="sm"
+              variant="tertiaryGray"
+              aria-label={label}
+              title={label}
+            >
               {children ? (
                 <Ellipsis size={16} />
               ) : (

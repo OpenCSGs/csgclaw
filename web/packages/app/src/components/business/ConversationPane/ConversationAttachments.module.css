@@ -15,7 +15,7 @@
 }
 
 .attachment-draft-strip::-webkit-scrollbar-thumb {
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: transparent;
 }
 
@@ -70,8 +70,8 @@
 :global(.btn).attachment-scroll-button {
   position: absolute;
   top: calc(50% + 3px);
-  width: 28px;
-  height: 28px;
+  width: var(--button-height-sm);
+  height: var(--button-height-sm);
   padding: 0;
   transform: translateY(-50%);
   box-shadow: var(--shadow-sm);
@@ -134,7 +134,7 @@ button.attachment-draft-preview-link:hover .attachment-name,
 }
 
 .attachment-draft-preview-link:focus-visible {
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   outline: none;
   box-shadow: var(--focus-ring);
 }
@@ -142,7 +142,7 @@ button.attachment-draft-preview-link:hover .attachment-name,
 .attachment-draft-preview {
   width: 32px;
   height: 32px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   object-fit: cover;
   background: var(--panel);
 }
@@ -153,13 +153,13 @@ button.attachment-draft-preview-link:hover .attachment-name,
   max-height: 420px;
   margin-top: 8px;
   border-radius: var(--radius-lg);
-  background: #000;
+  background: var(--black);
 }
 
 .attachment-file-icon {
   width: 32px;
   height: 32px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   display: grid;
   place-items: center;
   background: var(--panel);
@@ -182,9 +182,10 @@ button.attachment-draft-preview-link:hover .attachment-name,
 
 .attachment-name {
   display: flex;
+  overflow: hidden;
   min-width: 0;
-  font-size: 13px;
-  font-weight: 650;
+  font-size: var(--type-caption);
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -196,17 +197,21 @@ button.attachment-draft-preview-link:hover .attachment-name,
 
 .attachment-name-extension {
   flex: 0 0 auto;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .attachment-size {
+  font-variant-numeric: tabular-nums;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 
 .attachment-remove-button,
 :global(.btn).attachment-remove-button {
-  width: 28px;
-  height: 28px;
+  width: var(--button-height-sm);
+  height: var(--button-height-sm);
   padding: 0;
 }
 
@@ -240,11 +245,13 @@ button.attachment-draft-preview-link:hover .attachment-name,
 
 .message-file-attachment:hover,
 .message-file-attachment:focus-visible {
-  border-color: var(--primary);
+  border-color: var(--state-border);
   outline: none;
 }
 
 .message-file-list {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: 6px;
 }

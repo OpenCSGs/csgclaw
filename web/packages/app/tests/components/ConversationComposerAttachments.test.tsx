@@ -188,8 +188,8 @@ describe("ConversationComposer attachments", () => {
 
     const icon = container.querySelector(`.${testConversationAttachmentsStyles["attachment-file-icon"]}`);
     expect(icon).toBeInTheDocument();
-    expect(within(icon as HTMLElement).getByText("PDF")).toBeInTheDocument();
-    expect(icon?.querySelector("img")).toBeInTheDocument();
+    expect(icon?.querySelector('[data-kind="document"] svg')).toHaveClass("lucide-file-text");
+    expect(icon?.querySelector("img")).toBeNull();
   });
 
   it("offers mouse, keyboard, and wheel navigation when attachments overflow", async () => {

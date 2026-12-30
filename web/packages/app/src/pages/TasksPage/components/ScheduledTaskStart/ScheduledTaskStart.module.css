@@ -23,27 +23,27 @@
   width: 52px;
   height: 52px;
   margin-bottom: 4px;
-  border-radius: 16px;
+  border-radius: var(--radius-xl);
   background: var(--primary-soft);
   color: var(--primary);
 }
 .inner h2 {
   margin: 0;
-  font-size: 19px;
+  font-size: var(--type-title);
   font-weight: 600;
   line-height: 28px;
 }
 .intro p {
   margin: 0;
   max-width: 38ch;
-  font-size: 13.5px;
+  font-size: var(--type-body);
   line-height: 21px;
   color: var(--muted);
 }
 .composer {
   position: relative;
-  border: 1px solid var(--line);
-  border-radius: 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xl);
   padding: 12px;
   background: var(--field);
 }
@@ -52,7 +52,7 @@
 }
 @keyframes focus {
   from {
-    box-shadow: 0 0 0 3px var(--primary);
+    box-shadow: var(--focus-ring);
   }
   to {
     box-shadow: none;
@@ -73,7 +73,7 @@
 }
 .actions > span {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 .actions button {
   margin-left: auto;
@@ -94,15 +94,15 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   background: var(--panel-soft);
-  font-size: 13px;
+  font-size: var(--type-caption);
   line-height: 20px;
 }
 .tips li::before {
   content: "›";
   flex-shrink: 0;
   color: var(--primary);
-  font-size: 16px;
-  font-weight: 700;
+  font-size: var(--type-body-lg);
+  font-weight: 600;
 }
 .mentionPopover {
   width: min(360px, var(--radix-popover-trigger-width), calc(100vw - 24px));
@@ -118,7 +118,7 @@
   overflow: auto;
   padding: 4px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--panel);
 }
 .mentions button {
@@ -144,7 +144,7 @@
   width: 24px;
   height: 24px;
   overflow: hidden;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
 }
 @media (max-width: 640px) {
   .start {

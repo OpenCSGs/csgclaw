@@ -63,7 +63,8 @@
 
 .app-shell {
   --workspace-primary-sidebar-width: 240px;
-  --workspace-primary-sidebar-collapsed-width: 80px;
+
+  --workspace-primary-sidebar-collapsed-width: 64px;
   --workspace-current-primary-sidebar-width: var(--workspace-primary-sidebar-width);
   --workspace-context-sidebar-width: max(
     0px,
@@ -111,6 +112,10 @@
   grid-row: 1;
 }
 
+.app-shell :global(.chat-panel) {
+  border-left: 0;
+}
+
 .sidebarResizer {
   position: relative;
   z-index: var(--z-page-overlay);
@@ -130,7 +135,7 @@
   inset-block: var(--workspace-resizer-block-inset, 0px);
   left: 11px;
   width: 2px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: transparent;
   transition:
     background 140ms ease,
@@ -143,8 +148,8 @@
 .sidebarResizer:hover::before,
 .sidebarResizer:focus-visible::before,
 .sidebarResizing .sidebarResizer::before {
-  background: rgba(102, 112, 133, 0.42);
-  box-shadow: 0 0 0 2px rgba(102, 112, 133, 0.08);
+  background: var(--resize-handle-active);
+  box-shadow: none;
 }
 
 .primarySidebarResizer:focus-visible,
@@ -171,21 +176,6 @@
 
 .app-shell:global(.sidebar-no-context) .sidebarResizer {
   display: none;
-}
-
-:global(:root[data-theme="dark"]) .primarySidebarResizer::before,
-:global(:root[data-theme="dark"]) .sidebarResizer::before {
-  background: var(--workspace-resizer-rest-color, rgba(208, 213, 221, 0.18));
-}
-
-:global(:root[data-theme="dark"]) .primarySidebarResizer:hover::before,
-:global(:root[data-theme="dark"]) .primarySidebarResizer:focus-visible::before,
-:global(:root[data-theme="dark"]) .primarySidebarResizing .primarySidebarResizer::before,
-:global(:root[data-theme="dark"]) .sidebarResizer:hover::before,
-:global(:root[data-theme="dark"]) .sidebarResizer:focus-visible::before,
-:global(:root[data-theme="dark"]) .sidebarResizing .sidebarResizer::before {
-  background: rgba(208, 213, 221, 0.42);
-  box-shadow: 0 0 0 2px rgba(208, 213, 221, 0.1);
 }
 
 @media (max-width: 1100px) {

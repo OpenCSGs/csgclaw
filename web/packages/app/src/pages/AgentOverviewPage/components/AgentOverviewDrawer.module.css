@@ -8,7 +8,7 @@
   min-height: 0;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: var(--radius-2xl);
+  border-radius: var(--radius-xl);
   background: var(--surface);
   box-shadow: var(--shadow);
   outline: none;
@@ -55,6 +55,6 @@
     inset: var(--app-overlay-top-inset, 0px) 0 0;
     width: 100%;
     border-width: 0;
-    border-radius: 0;
+    border-radius: var(--radius-xl);
   }
 }

@@ -75,7 +75,7 @@
   background: var(--surface);
   color: var(--muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 1.45;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -100,9 +100,9 @@
 .agent-detail-pane .agent-fast-mode-field .compact-toggle-row {
   align-self: stretch;
   align-items: center;
-  gap: 12px;
-  min-height: 42px;
-  padding: 10px 14px;
+  gap: 10px;
+  min-height: 32px;
+  padding: 5px 10px;
 }
 
 .agent-detail-pane .agent-fast-mode-help {
@@ -110,7 +110,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--input-text);
-  font: var(--text-md-normal);
+  font: var(--text-sm-normal);
   text-overflow: ellipsis;
   white-space: nowrap;
 }

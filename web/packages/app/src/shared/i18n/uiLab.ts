@@ -52,8 +52,7 @@ export const labMessageKeys: Record<string, string> = {
   "每个变体包含 Figma 状态参考和可操作的代码样本。将鼠标移入、按下按钮或用 Tab 聚焦，即可查看对应状态。": "copy025",
   "参考使用工具导出的颜色默认值；部分 Figma 截图处于不同主题，尚不能据此确认完整亮暗规范。PingFang SC 未内置，字体回退时字形与字重不代表还原完成。参考保留原始图标及尺寸。":
     "copy026",
-  "已同步：sm/md/lg/xl 高度 36/40/44/48px，普通按钮圆角 8px，加载态显示转圈与文案。Secondary 映射到 secondaryGray。设计参考已更新为 PingFang SC Medium 500；现有代码样本继续使用生产 Button 字体 token，便于对照。阴影及完整主题映射仍需验收。":
-    "copy027",
+  "v1.2 代码样本中，sm/md/lg/xl/2xl 高度为 28/32/36/38/42 px，圆角为 8 px。文字链接保留自然高度。": "copy027",
   "Figma 调用额度已达上限，其余 ": "copy028",
   " 项仅记录节点和尺寸，待读取样式。共享 Button 已同步确认的通用尺寸、圆角和加载行为；社交登录、商店徽章不在本次范围。":
     "copy029",
@@ -141,8 +140,7 @@ export const labMessageKeys: Record<string, string> = {
   "变量值优先，差异保留待确认": "copy108",
   "设计稿部分色块的 HEX 文案和实际绑定变量不一致（如 Brand 25 文案为 #FCFAFF，变量为 #F0F3FF）。这里展示工具读取的绑定变量值，不沿用静态文案或对比度标注。":
     "copy109",
-  "语义与工具色为节点解析快照，可能混合不同模式，尚未形成完整亮暗主题映射。主题切换只改变展示容器，不改变这些参考值。Gradients 及说明文档尚待单独整理；未修改产品全局 token。":
-    "copy110",
+  "色板保留 Figma 快照。产品采用 CSG Teal，搜索色值可对照当前代码。切换主题不会改变快照。": "copy110",
   "搜索颜色 / Search colors": "copy111",
   "支持 Figma 名称、色阶、HEX 与代码 token。": "copy112",
   "例如 Brand、品牌、600、#3250bd": "copy113",
@@ -167,12 +165,11 @@ export const labMessageKeys: Record<string, string> = {
   " 个节点 / ": "copy131",
   "查看 Figma Inputs 设计来源 ↗": "copy132",
   "尺寸、字体与状态基线": "copy133",
-  "单行 sm / md：40 / 44px；圆角 8px；多行文本区域 128px。正文 16/24px、标签 14/20px，PingFang SC Regular 400；提示为 Light 300。聚焦描边 2px，普通描边 1px。":
+  "设计参考中的单行输入框为 40 / 44 px。下方交互试用使用产品的 Field、TextInput 和 TextArea，单行 sm 为 28 px，md 为 32 px。":
     "copy134",
   "本次完整读取普通单行 14 个和普通多行 7 个状态，另收录 6 种组合输入的 md 占位态及 1 个验证码参考。其余": "copy135",
   "个节点仅建立索引，样式待读取。组合输入与验证码为静态参考，后续补充交互与状态。": "copy136",
-  "参考区保持设计导出颜色和原始图标，外层容器跟随主题。PingFang SC 未内置，缺少本地字体时会回退。试用复用现有 Field、TextInput、TextArea，样式限定在 UI Lab；产品输入框尚未同步。":
-    "copy137",
+  "点击或按 Tab 查看聚焦阴影。切换主题、尺寸和状态时保留输入内容。": "copy137",
   输入框交互试用: "copy138",
   "Input size": "copy139",
   "Input state": "copy140",
@@ -200,9 +197,8 @@ export const labMessageKeys: Record<string, string> = {
   " · 32 级标尺 / 17 级语义间距 / 11 级圆角 / 8 种网格": "copy162",
   "查看 Figma 布局设计来源 ↗": "copy163",
   "先建立映射，再迁移组件": "copy164",
-  "同名 token 与等值候选分别列出；等值仅供映射参考，不代表用途一致。本次只扩充设计基础，不修改产品全局 token。":
-    "copy165",
-  "命名冲突：Figma radius-xs = 4px、radius-sm = 6px；代码同名值为 2px、4px。6px 间距尚无 space-1-5。": "copy166",
+  "按用途选择间距和圆角。下方分别列出同名变量和数值相同的候选项。": "copy165",
+  "产品圆角为 6、8、12、16 和 999 px。旧变量 radius-xs 与 radius-sm 均为 6 px。": "copy166",
   "Layout foundation category": "copy167",
   "Grid layouts · 网格预览": "copy168",
   "Grid preset": "copy169",
@@ -285,13 +281,11 @@ export const labMessageKeys: Record<string, string> = {
   " · 64 个组合 / 64 个已读取样式": "copy238",
   "查看 Figma Toggles 设计来源 ↗": "copy239",
   "Default 与 Slim": "copy240",
-  "Default sm / md：36 × 20 / 44 × 24px；Slim sm / md：32 × 16 / 40 × 20px。开启为品牌色，禁用使用独立灰色；聚焦环为 2px 白色间隔与 2px 品牌色外环。":
-    "copy241",
+  "产品 Switch 的 sm 轨道为 36 × 20 px，md 为 40 × 22 px。设计参考中的 md 为 44 × 24 px，Slim 仅用于对照。": "copy241",
   字体差异与使用范围: "copy242",
   "标签统一使用 PingFang SC Regular 400，说明文字使用 Light 300。已依据更新后的共享文字样式同步字体和字重；缺少本地 PingFang SC 时使用系统字体回退。":
     "copy243",
-  "试用复用共享 Switch 的 Radix 交互，Figma 样式限定在 UI Lab。白色参考区保持设计导出颜色，主题切换只影响外层容器；尚未同步产品 Switch 或建立完整暗色映射。此示例不保存登录信息。":
-    "copy244",
+  "Default 试用直接使用共享 Switch，支持键盘操作。示例不保存登录信息。": "copy244",
   "Toggle type": "copy245",
   "Toggle size": "copy246",
   "Toggle text": "copy247",
@@ -347,7 +341,7 @@ export const labMessageKeys: Record<string, string> = {
   "未找到本地 PingFang SC，当前使用系统字体回退，字形与字重不代表设计还原。": "copy293",
   "Typography · 排版": "copy294",
   "Figma 样式快照 · ": "copy295",
-  " · 11 个字号层级 / 44 个文字样式": "copy296",
+  " · 11 档设计参考 / 44 个文字样式，现有代码使用 8 档语义字号。": "copy296",
   "查看 Figma Typography 设计来源 ↗": "copy297",
   实际样式与页面说明存在差异: "copy298",
   "实际文字样式为 PingFang SC，Light 300 / Regular 400 / Medium 500 / Semibold 600；页面静态说明写着 Inter 与 Regular 400 / Medium 500 / Semibold 600 / Bold 700。大标题静态说明的 -2% 字距与导出样式的 0 也不一致。预览使用导出的文字样式，不将静态标签视为确认后的规范。":
@@ -376,7 +370,7 @@ export const labMessageKeys: Record<string, string> = {
   "组件说明已收录，Figma 设计示例与交互演示待补充。": "copy319",
   "Turn token consumption": "copy320",
   "这是一轮已完成的回复。": "copy321",
-  "Secondary gray · Figma": "copy322",
+  "Secondary gray · v1.2": "copy322",
   "Default, leading icon, disabled, loading, icon only and navigation.": "copy323",
   登录账号: "copy324",
   新建智能体: "copy325",
@@ -848,8 +842,7 @@ export const labMessages = {
     copy025: "每个变体包含 Figma 状态参考和可操作的代码样本。将鼠标移入、按下按钮或用 Tab 聚焦，即可查看对应状态。",
     copy026:
       "参考使用工具导出的颜色默认值；部分 Figma 截图处于不同主题，尚不能据此确认完整亮暗规范。PingFang SC 未内置，字体回退时字形与字重不代表还原完成。参考保留原始图标及尺寸。",
-    copy027:
-      "已同步：sm/md/lg/xl 高度 36/40/44/48px，普通按钮圆角 8px，加载态显示转圈与文案。Secondary 映射到 secondaryGray。设计参考已更新为 PingFang SC Medium 500；现有代码样本继续使用生产 Button 字体 token，便于对照。阴影及完整主题映射仍需验收。",
+    copy027: "v1.2 代码样本中，sm/md/lg/xl/2xl 高度为 28/32/36/38/42 px，圆角为 8 px。文字链接保留自然高度。",
     copy028: "Figma 调用额度已达上限，其余 ",
     copy029:
       " 项仅记录节点和尺寸，待读取样式。共享 Button 已同步确认的通用尺寸、圆角和加载行为；社交登录、商店徽章不在本次范围。",
@@ -936,8 +929,7 @@ export const labMessages = {
     copy108: "变量值优先，差异保留待确认",
     copy109:
       "设计稿部分色块的 HEX 文案和实际绑定变量不一致（如 Brand 25 文案为 #FCFAFF，变量为 #F0F3FF）。这里展示工具读取的绑定变量值，不沿用静态文案或对比度标注。",
-    copy110:
-      "语义与工具色为节点解析快照，可能混合不同模式，尚未形成完整亮暗主题映射。主题切换只改变展示容器，不改变这些参考值。Gradients 及说明文档尚待单独整理；未修改产品全局 token。",
+    copy110: "色板保留 Figma 快照。产品采用 CSG Teal，搜索色值可对照当前代码。切换主题不会改变快照。",
     copy111: "搜索颜色 / Search colors",
     copy112: "支持 Figma 名称、色阶、HEX 与代码 token。",
     copy113: "例如 Brand、品牌、600、#3250bd",
@@ -963,11 +955,10 @@ export const labMessages = {
     copy132: "查看 Figma Inputs 设计来源 ↗",
     copy133: "尺寸、字体与状态基线",
     copy134:
-      "单行 sm / md：40 / 44px；圆角 8px；多行文本区域 128px。正文 16/24px、标签 14/20px，PingFang SC Regular 400；提示为 Light 300。聚焦描边 2px，普通描边 1px。",
+      "设计参考中的单行输入框为 40 / 44 px。下方交互试用使用产品的 Field、TextInput 和 TextArea，单行 sm 为 28 px，md 为 32 px。",
     copy135: "本次完整读取普通单行 14 个和普通多行 7 个状态，另收录 6 种组合输入的 md 占位态及 1 个验证码参考。其余",
     copy136: "个节点仅建立索引，样式待读取。组合输入与验证码为静态参考，后续补充交互与状态。",
-    copy137:
-      "参考区保持设计导出颜色和原始图标，外层容器跟随主题。PingFang SC 未内置，缺少本地字体时会回退。试用复用现有 Field、TextInput、TextArea，样式限定在 UI Lab；产品输入框尚未同步。",
+    copy137: "点击或按 Tab 查看聚焦阴影。切换主题、尺寸和状态时保留输入内容。",
     copy138: "输入框交互试用",
     copy139: "输入框尺寸",
     copy140: "输入框状态",
@@ -995,9 +986,8 @@ export const labMessages = {
     copy162: " · 32 级标尺 / 17 级语义间距 / 11 级圆角 / 8 种网格",
     copy163: "查看 Figma 布局设计来源 ↗",
     copy164: "先建立映射，再迁移组件",
-    copy165:
-      "同名 token 与等值候选分别列出；等值仅供映射参考，不代表用途一致。本次只扩充设计基础，不修改产品全局 token。",
-    copy166: "命名冲突：Figma radius-xs = 4px、radius-sm = 6px；代码同名值为 2px、4px。6px 间距尚无 space-1-5。",
+    copy165: "按用途选择间距和圆角。下方分别列出同名变量和数值相同的候选项。",
+    copy166: "产品圆角为 6、8、12、16 和 999 px。旧变量 radius-xs 与 radius-sm 均为 6 px。",
     copy167: "布局基础分类",
     copy168: "Grid layouts · 网格预览",
     copy169: "网格预设",
@@ -1080,13 +1070,11 @@ export const labMessages = {
     copy238: " · 64 个组合 / 64 个已读取样式",
     copy239: "查看 Figma Toggles 设计来源 ↗",
     copy240: "Default 与 Slim",
-    copy241:
-      "Default sm / md：36 × 20 / 44 × 24px；Slim sm / md：32 × 16 / 40 × 20px。开启为品牌色，禁用使用独立灰色；聚焦环为 2px 白色间隔与 2px 品牌色外环。",
+    copy241: "产品 Switch 的 sm 轨道为 36 × 20 px，md 为 40 × 22 px。设计参考中的 md 为 44 × 24 px，Slim 仅用于对照。",
     copy242: "字体差异与使用范围",
     copy243:
       "标签统一使用 PingFang SC Regular 400，说明文字使用 Light 300。已依据更新后的共享文字样式同步字体和字重；缺少本地 PingFang SC 时使用系统字体回退。",
-    copy244:
-      "试用复用共享 Switch 的 Radix 交互，Figma 样式限定在 UI Lab。白色参考区保持设计导出颜色，主题切换只影响外层容器；尚未同步产品 Switch 或建立完整暗色映射。此示例不保存登录信息。",
+    copy244: "Default 试用直接使用共享 Switch，支持键盘操作。示例不保存登录信息。",
     copy245: "开关类型",
     copy246: "开关尺寸",
     copy247: "开关文字",
@@ -1141,7 +1129,7 @@ export const labMessages = {
     copy293: "未找到本地 PingFang SC，当前使用系统字体回退，字形与字重不代表设计还原。",
     copy294: "Typography · 排版",
     copy295: "Figma 样式快照 · ",
-    copy296: " · 11 个字号层级 / 44 个文字样式",
+    copy296: " · 11 档设计参考 / 44 个文字样式，现有代码使用 8 档语义字号。",
     copy297: "查看 Figma Typography 设计来源 ↗",
     copy298: "实际样式与页面说明存在差异",
     copy299:
@@ -1169,7 +1157,7 @@ export const labMessages = {
     copy319: "组件说明已收录，Figma 设计示例与交互演示待补充。",
     copy320: "单轮 Token 用量",
     copy321: "这是一轮已完成的回复。",
-    copy322: "次级灰色按钮 · Figma",
+    copy322: "次级灰色按钮 · v1.2",
     copy323: "默认、前置图标、禁用、加载、仅图标和导航状态。",
     copy324: "登录账号",
     copy325: "新建智能体",
@@ -1641,7 +1629,7 @@ export const labMessages = {
     copy026:
       "References use exported color defaults. Some Figma screenshots use different themes, so they do not confirm a complete light/dark specification. PingFang SC is not bundled; fallback glyphs and weights require review. Original icons and dimensions are preserved.",
     copy027:
-      "Aligned: sm/md/lg/xl heights of 36/40/44/48px, 8px standard radius, and loading spinner with text. Secondary maps to secondaryGray. Design references now use PingFang SC Medium 500; existing-code samples retain production Button font tokens for comparison. Shadows and full theme mapping still require review.",
+      "In v1.2, sm/md/lg/xl/2xl buttons are 28/32/36/38/42 px tall with an 8 px radius. Text links retain their intrinsic height.",
     copy028: "The Figma tool limit was reached. The remaining ",
     copy029:
       " items record nodes and dimensions only; styles are pending. Shared Button dimensions, radius and loading behavior are aligned. Social sign-in and store badges are outside this scope.",
@@ -1732,7 +1720,7 @@ export const labMessages = {
     copy109:
       "Some HEX labels differ from their bound variables (for example, Brand 25 says #FCFAFF but binds to #F0F3FF). This view uses the bound values read from the design, rather than static labels or contrast annotations.",
     copy110:
-      "Semantic and utility values are node snapshots and may mix modes; a complete light/dark mapping is not yet available. Theme changes affect the shell, not reference values. Gradients and documentation need separate work. Product global tokens are unchanged.",
+      "The palette preserves the Figma snapshot across themes. Search for a color to compare it with the current CSG Teal tokens.",
     copy111: "Search colors",
     copy112: "Search Figma names, shades, HEX values and code tokens.",
     copy113: "e.g. Brand, 品牌, 600, #3250bd",
@@ -1758,13 +1746,12 @@ export const labMessages = {
     copy132: "View Figma Inputs source ↗",
     copy133: "Size, typography and state baseline",
     copy134:
-      "Single-line sm / md: 40 / 44px; radius 8px. Multiline height: 128px. Body 16/24px, labels 14/20px, PingFang SC Regular 400; hints use Light 300. Focus border: 2px; standard border: 1px.",
+      "The design reference uses 40 / 44 px fields. The playground uses the production Field, TextInput and TextArea. Single-line inputs are 28 px (sm) or 32 px (md).",
     copy135:
       "Styles were read for 14 standard single-line and 7 multiline states, plus 6 compound md placeholder types and 1 verification code reference. The remaining",
     copy136:
       "nodes are indexed only; styles are pending. Compound and verification samples are static; interactions and additional states will follow.",
-    copy137:
-      "References preserve exported colors and original icons; the shell follows the theme. PingFang SC is not bundled and falls back to system fonts. The playground reuses Field, TextInput and TextArea with styles local to UI Lab. Product inputs are not migrated.",
+    copy137: "Click or press Tab to see the focus shadow. Text is preserved when changing theme, size or state.",
     copy138: "Input playground",
     copy139: "Input size",
     copy140: "Input state",
@@ -1793,10 +1780,8 @@ export const labMessages = {
     copy162: " · 32 scale steps / 17 semantic spacing values / 11 radii / 8 grids",
     copy163: "View Figma layout source ↗",
     copy164: "Map tokens before migrating components",
-    copy165:
-      "Same-name tokens and equal-value candidates are listed separately. Equal values do not imply the same purpose. This adds foundations without changing product global tokens.",
-    copy166:
-      "Name conflicts: Figma radius-xs = 4px and radius-sm = 6px; code values are 2px and 4px. A 6px space-1-5 token is also missing.",
+    copy165: "Choose spacing and radii by purpose. Same-name tokens and equal-value candidates are listed separately.",
+    copy166: "Product radii are 6, 8, 12, 16 and 999 px. Both radius-xs and radius-sm resolve to 6 px.",
     copy167: "Layout foundation category",
     copy168: "Grid layouts",
     copy169: "Grid preset",
@@ -1882,12 +1867,11 @@ export const labMessages = {
     copy239: "View Figma Toggles source ↗",
     copy240: "Default and Slim",
     copy241:
-      "Default sm / md: 36 × 20 / 44 × 24px; Slim sm / md: 32 × 16 / 40 × 20px. On uses the brand color; disabled uses distinct grays. Focus has a 2px gap matching the background and a 2px brand ring.",
+      "The production Switch track is 36 × 20 px (sm) or 40 × 22 px (md). The design reference uses 44 × 24 px for md. Slim is a reference only.",
     copy242: "Font differences and scope",
     copy243:
       "Labels consistently use PingFang SC Regular 400; supporting text uses Light 300. Font families and weights follow the updated shared text styles. Missing local PingFang SC falls back to system fonts.",
-    copy244:
-      "The playground reuses shared Radix Switch interactions with Figma styles local to UI Lab. White references retain exported colors; themes affect only the shell. Product Switch and full dark mapping are pending. No login data is saved.",
+    copy244: "Default uses the shared Switch with keyboard support. The example does not save login information.",
     copy245: "Toggle type",
     copy246: "Toggle size",
     copy247: "Toggle text",
@@ -1948,7 +1932,7 @@ export const labMessages = {
       "Local PingFang SC not found. System fallback glyphs and weights do not represent completed design fidelity.",
     copy294: "Typography",
     copy295: "Figma style snapshot · ",
-    copy296: " · 11 type sizes / 44 text styles",
+    copy296: " · 11 reference sizes and 44 text styles. Production uses 8 semantic type sizes.",
     copy297: "View Figma Typography source ↗",
     copy298: "Text styles differ from page annotations",
     copy299:
@@ -1977,7 +1961,7 @@ export const labMessages = {
     copy319: "Component description added. Figma design examples and interactions are pending.",
     copy320: "Turn token consumption",
     copy321: "This is a completed response.",
-    copy322: "Secondary gray · Figma",
+    copy322: "Secondary gray · v1.2",
     copy323: "Default, leading icon, disabled, loading, icon only and navigation.",
     copy324: "Sign in",
     copy325: "Create agent",

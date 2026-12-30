@@ -46,9 +46,11 @@ test("search, keyboard selection and focus restoration work without selecting di
   await user.click(trigger);
   const input = screen.getByRole("combobox", { name: "Search models" });
   expect(input).toHaveFocus();
+  expect(trigger.tabIndex).toBe(-1);
   await user.keyboard("{ArrowDown}{Enter}");
   expect(changed).toHaveBeenCalledWith("beta");
   await waitFor(() => expect(trigger).toHaveFocus());
+  expect(trigger.tabIndex).toBe(0);
   expect(trigger).toHaveTextContent("Beta");
   await user.click(trigger);
   await user.type(screen.getByRole("combobox", { name: "Search models" }), "absent");

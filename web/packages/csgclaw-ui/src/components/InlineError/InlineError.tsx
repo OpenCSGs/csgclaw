@@ -12,5 +12,11 @@ export function InlineError({ as: Element = "div", className, ...props }: Inline
 }
 
 export function DismissibleInlineError({ className, ...props }: ComponentProps<typeof DismissibleAlert>) {
-  return <DismissibleAlert {...props} className={classNames(legacyClassName("form-error"), styles.error, className)} />;
+  return (
+    <DismissibleAlert
+      live="off"
+      {...props}
+      className={classNames(legacyClassName("form-error"), styles.error, styles.dismissible, className)}
+    />
+  );
 }

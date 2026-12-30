@@ -22,6 +22,12 @@
   padding: 2px 6px 6px;
 }
 
+.composer-toolbar button:global(.btn) {
+  --btn-height: var(--button-height-md);
+  height: var(--button-height-md);
+  min-height: var(--button-height-md);
+}
+
 .composer-toolbar-text-only {
   justify-content: flex-end;
 }
@@ -78,7 +84,8 @@
 
 .composer-action-suggestion:hover,
 .composer-action-suggestion:focus-visible {
-  border-color: var(--primary);
+  border-color: var(--state-border);
+  background: var(--surface-2);
   outline: none;
 }
 
@@ -108,22 +115,13 @@
   line-height: 1.5;
 }
 
-.composer-editor:focus {
-  border-color: rgba(43, 109, 246, 0.44);
-  box-shadow: 0 0 0 4px rgba(43, 109, 246, 0.12);
-}
-
 .composer {
-  padding: 18px;
+  padding: 8px 12px 10px;
 }
 
 .composer-editor:focus {
   outline: none;
-  box-shadow: var(--focus-ring);
-}
-
-.composer-editor:focus {
-  border-color: var(--brand-500);
+  border-color: var(--focus-border);
   box-shadow: var(--focus-ring);
 }
 
@@ -175,11 +173,40 @@
   position: static;
   grid-area: 1 / 1;
   min-width: 0;
-  padding: 12px 14px 6px;
+  padding: 8px 12px 4px;
   white-space: normal;
 }
 
 .scionPlaceholder + .composer-editor {
   grid-area: 1 / 1;
   min-width: 0;
+}
+
+/* Compact mode measures several layouts synchronously. The global reduced
+   motion transition would otherwise animate the widths between measurements. */
+@media (prefers-reduced-motion: reduce) {
+  .composer-toolbar,
+  .composer-toolbar * {
+    transition-property: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .composer-toolbar {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  [data-compact="all"] .composer-toolbar > [data-composer-controls] {
+    order: -1;
+    flex-basis: 100%;
+  }
+  .composer-toolbar-actions {
+    margin-inline-start: auto;
+  }
+  .composer-toolbar button:global(.btn) {
+    min-width: 44px;
+  }
+  .composer-editor-wrap .composer-editor {
+    min-height: 44px;
+  }
 }

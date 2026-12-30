@@ -73,7 +73,7 @@ export function ChatToolsToolbar({
   return (
     <div className={chatSidePanelStyles["chat-tools-actions"]} data-chat-tools>
       {fileScope?.defaultAgentID && fileScope.workspaceAccess?.allowed !== false && !suspended ? (
-        <WorkspaceLinkActions key={fileScope.roomID} scope={fileScope} t={t} />
+        <WorkspaceLinkActions key={`workspace:${fileScope.roomID}`} scope={fileScope} t={t} />
       ) : null}
       {actions.map(({ id, label, icon: Icon, action }) => {
         const active =
@@ -98,7 +98,7 @@ export function ChatToolsToolbar({
           </Tooltip>
         );
       })}
-      {roomID && !suspended ? <ComputerUseDialog key={roomID} room={roomID} t={t} /> : null}
+      {roomID && !suspended ? <ComputerUseDialog key={`computer:${roomID}`} room={roomID} t={t} /> : null}
       {scionRepository && (
         <ScionMenu
           repo={scionRepository}

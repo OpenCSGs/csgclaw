@@ -4,7 +4,7 @@
   width: var(--computer-page-content-width);
   padding: 18px 20px;
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-xl);
   background: var(--surface);
   box-shadow: var(--shadow-xs);
 }
@@ -19,8 +19,8 @@
 
 .section-label {
   color: var(--text);
-  font-size: 14px;
-  font-weight: 700;
+  font-size: var(--type-body);
+  font-weight: 600;
 }
 
 .section-header-inline > button {
@@ -40,7 +40,7 @@
   align-items: center;
   padding: 8px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: var(--shadow-xs);
 }
@@ -55,7 +55,7 @@
   align-items: center;
   padding: 7px 10px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text);
   text-align: left;
@@ -71,7 +71,7 @@
 .entity-list-icon {
   width: 30px;
   height: 30px;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -107,14 +107,14 @@
 }
 
 .entity-list-main strong {
-  font-size: 15px;
-  font-weight: 720;
+  font-size: var(--type-body);
+  font-weight: 600;
   line-height: 20px;
 }
 
 .entity-list-main small {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--type-caption);
   line-height: 18px;
 }
 

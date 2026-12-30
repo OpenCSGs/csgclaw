@@ -255,3 +255,9 @@
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
+
+@media (pointer: coarse) {
+  .page .componentHeading > a.designLink {
+    min-height: 44px;
+  }
+}

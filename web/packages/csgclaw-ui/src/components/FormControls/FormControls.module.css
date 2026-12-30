@@ -5,6 +5,8 @@
 
 .field {
   display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   margin-top: 18px;
 }
@@ -34,8 +36,8 @@
 }
 
 .form-error {
-  margin-top: 14px;
-  color: var(--csgclaw-ui-danger);
+  overflow-wrap: anywhere;
+  color: var(--csgclaw-ui-danger-text);
 }
 
 .field-required {
@@ -46,7 +48,8 @@
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  min-height: var(--csgclaw-ui-input-height-md);
+  --control-height: var(--csgclaw-ui-input-height-md);
+  min-height: var(--control-height);
   padding: var(--csgclaw-ui-input-padding-md);
   border: 1px solid var(--csgclaw-ui-input-border);
   border-radius: var(--csgclaw-ui-input-radius);
@@ -81,7 +84,7 @@
   box-shadow: var(--csgclaw-ui-input-shadow-error-focus);
 }
 .csg-text-control[data-csg-control="input"] {
-  height: var(--csgclaw-ui-input-height-md);
+  height: var(--control-height);
 }
 
 .csg-text-control[data-csg-control="textarea"] {
@@ -90,14 +93,13 @@
   resize: vertical;
 }
 .csg-text-control[data-size="sm"] {
-  height: var(--csgclaw-ui-input-height-sm);
-  min-height: var(--csgclaw-ui-input-height-sm);
-  padding: var(--csgclaw-ui-space-2) var(--csgclaw-ui-space-3);
+  --control-height: var(--csgclaw-ui-input-height-sm);
+  padding: 3px var(--csgclaw-ui-space-3);
   font: var(--csgclaw-ui-text-sm-normal);
 }
 .csg-text-control[data-variant="plain"] {
-  height: var(--csgclaw-ui-input-plain-height, var(--input-plain-height, 32px));
-  min-height: var(--csgclaw-ui-input-plain-height, var(--input-plain-height, 32px));
+  height: var(--csgclaw-ui-input-plain-height, var(--input-plain-height, var(--control-height)));
+  min-height: var(--csgclaw-ui-input-plain-height, var(--input-plain-height, var(--control-height)));
   padding: 0;
   border: 0;
   border-radius: 0;

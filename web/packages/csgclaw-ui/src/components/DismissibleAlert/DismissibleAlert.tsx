@@ -1,5 +1,5 @@
 import styles from "./DismissibleAlert.module.css";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { ReactNode } from "react";
 import { X } from "lucide-react";
 
@@ -11,26 +11,27 @@ type DismissibleAlertProps = {
   closeLabel?: string;
   closeIcon?: ReactNode;
   onDismiss?: () => void;
+  live?: "off" | "polite" | "assertive";
 };
 
-export function DismissibleAlert({
+export function DismissibleAlert(props: DismissibleAlertProps) {
+  return <AlertContent key={props.messageKey} {...props} />;
+}
+
+function AlertContent({
   children,
   className,
-  messageKey,
+  live = "polite",
   closeLabel = "Close",
   closeIcon,
   onDismiss,
 }: DismissibleAlertProps) {
   const [dismissed, setDismissed] = useState(false);
 
-  useEffect(() => {
-    setDismissed(false);
-  }, [messageKey]);
-
   if (dismissed) return null;
 
   return (
-    <div className={className} aria-live="polite">
+    <div className={className} aria-live={live === "off" ? undefined : live}>
       {children}
       <button
         type="button"

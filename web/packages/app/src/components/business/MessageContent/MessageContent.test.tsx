@@ -58,6 +58,36 @@ function streamingFrame(reasoning: string, content = "\u200b", status = "running
 }
 
 describe("chat Markdown", () => {
+  it("only adds overflowing code blocks to the keyboard order and disconnects on unmount", () => {
+    let resize = () => {};
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          resize = callback;
+        }
+        observe() {}
+        disconnect = disconnect;
+      },
+    );
+    try {
+      const view = render(<MessageContent content={"```\nlong code\n```"} />);
+      const block = view.container.querySelector("pre")!;
+      expect(block).not.toHaveAttribute("tabindex");
+      Object.defineProperty(block, "scrollWidth", { value: 400 });
+      resize();
+      expect(block).toHaveAttribute("tabindex", "0");
+      Object.defineProperty(block, "clientWidth", { value: 400 });
+      resize();
+      expect(block).not.toHaveAttribute("tabindex");
+      view.unmount();
+      expect(disconnect).toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("preserves heading levels and rich content", () => {
     const title = "CSGClaw Skill 修复意见：Team Task → Team Room Task，补齐 GUI 可见性与过程进展";
     const content = [`# ${title}`, "---", "## 适用对象", "- 使用 `csgclaw` 的智能体", "> 保留任务进展"].join("\n\n");

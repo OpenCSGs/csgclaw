@@ -45,7 +45,7 @@
 }
 
 .info:focus-visible {
-  outline: 2px solid var(--input-border-focus);
+  outline: 1px solid var(--focus-border);
   outline-offset: 2px;
 }
 
@@ -92,7 +92,7 @@
 }
 .compactValue {
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--type-body);
 }
 .compact .badge {
   margin-left: auto;
@@ -108,7 +108,7 @@
   align-items: center;
   gap: var(--space-2);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-micro);
   white-space: nowrap;
 }
 .compactSlider {

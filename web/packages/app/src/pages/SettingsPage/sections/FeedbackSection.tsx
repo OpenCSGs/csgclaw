@@ -1,9 +1,8 @@
-import { Button } from "@/components/ui";
+import { Button, LinkButton } from "@/components/ui";
 import { useWorkspaceControllerContext, useWorkspaceDialogs } from "@/hooks/workspace";
 import { githubFeedbackIssueURL } from "@/models/feedback";
 import { SettingsRow } from "./SettingsRow";
 import styles from "../SettingsPage.module.css";
-import accountSectionStyles from "./AccountSection.module.css";
 import { openOnboardingGuide } from "@/shared/lib/onboardingGuide";
 
 export function FeedbackSection() {
@@ -24,9 +23,9 @@ export function FeedbackSection() {
           <Button variant="primary" size="md" onClick={(event) => setFeedbackOpen(true, event.currentTarget)}>
             {t("feedbackWrite")}
           </Button>
-          <a className={accountSectionStyles.linkButton} href={feedbackURL} target="_blank" rel="noreferrer">
+          <LinkButton href={feedbackURL} target="_blank" rel="noreferrer" variant="secondaryGray" size="md">
             {t("settingsFeedbackGithubAction")}
-          </a>
+          </LinkButton>
         </div>
       </SettingsRow>
 

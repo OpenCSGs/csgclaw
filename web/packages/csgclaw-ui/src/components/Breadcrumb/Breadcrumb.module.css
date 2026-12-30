@@ -38,6 +38,7 @@
   min-width: 0;
   align-items: center;
   border: 0;
+  min-height: var(--csgclaw-ui-space-6);
   margin: 0;
   padding: 0;
   background: transparent;
@@ -77,14 +78,14 @@
 
 .item:focus-visible,
 .overflowTrigger:focus-visible {
-  outline: 2px solid var(--csgclaw-ui-accent-text);
-  outline-offset: 2px;
+  outline: 2px solid var(--csgclaw-ui-focus-border);
+  outline-offset: -2px;
   border-radius: var(--csgclaw-ui-radius-xs, 2px);
 }
 
 .current {
   color: var(--breadcrumb-current, var(--csgclaw-ui-accent-text));
-  font-weight: var(--csgclaw-ui-font-weight-medium, 500);
+  font-weight: var(--csgclaw-ui-font-weight-semibold);
   cursor: default;
 }
 
@@ -93,8 +94,8 @@
 }
 
 .homeItem {
-  width: 20px;
-  height: 22px;
+  width: var(--csgclaw-ui-space-6);
+  height: var(--csgclaw-ui-space-6);
   justify-content: center;
 }
 
@@ -106,7 +107,8 @@
 }
 
 .overflowTrigger {
-  min-height: 22px;
+  min-width: var(--csgclaw-ui-space-6);
+  justify-content: center;
   color: var(--breadcrumb-muted, var(--csgclaw-ui-muted));
 }
 

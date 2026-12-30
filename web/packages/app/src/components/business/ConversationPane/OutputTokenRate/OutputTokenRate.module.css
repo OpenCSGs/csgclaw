@@ -3,10 +3,10 @@
   align-items: center;
   gap: 4px;
   padding: 1px 7px 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--primary-soft);
   color: var(--primary);
-  font-size: 11px;
+  font-size: var(--type-micro);
   font-weight: 600;
   line-height: 16px;
   font-variant-numeric: tabular-nums;
@@ -44,7 +44,7 @@
 .pulse {
   width: 5px;
   height: 5px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: currentColor;
   flex: 0 0 5px;
   animation: token-rate-pulse 1.1s ease-in-out infinite;
@@ -72,4 +72,9 @@
     animation: none;
     opacity: 0.8;
   }
+}
+
+.value {
+  min-inline-size: 3ch;
+  text-align: end;
 }

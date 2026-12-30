@@ -510,7 +510,7 @@ export function AgentOverviewPage() {
           <button role="tab" aria-selected={plazaTab} onClick={() => selectTab("plaza")}>
             {t("agentPlazaTitle")}{" "}
             <StatusBadge kind="tag" tone="primary">
-              {t("agentPlazaCloud")}
+              {t("agentPlazaTabBadge")}
             </StatusBadge>{" "}
             {authed && !plaza.loading && !plaza.error ? <small>{plaza.catalog.length}</small> : null}
           </button>

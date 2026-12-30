@@ -2,7 +2,7 @@
   margin: 0;
   padding: 16px 8px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--type-caption);
   line-height: 20px;
   display: flex;
   align-items: center;
@@ -33,7 +33,7 @@
 .knowledgeEmptyText h3 {
   margin: 0;
   color: var(--text);
-  font-size: 16px;
+  font-size: var(--type-body-lg);
   font-weight: 600;
   line-height: 24px;
 }
@@ -41,7 +41,7 @@
 .knowledgeEmptyText p {
   margin: 0;
   color: var(--muted);
-  font-size: 14px;
+  font-size: var(--type-body);
   font-weight: 400;
   line-height: 22px;
 }
@@ -53,7 +53,7 @@
   justify-content: center;
   gap: 12px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--type-caption);
   line-height: 20px;
 }
 
@@ -67,7 +67,7 @@
 .marketInstallError {
   display: block;
   margin-top: 4px;
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 18px;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -92,10 +92,10 @@
   height: 24px;
   padding: 0 10px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--field);
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -105,6 +105,6 @@
   flex: 0 0 auto;
   width: 6px;
   height: 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--primary);
 }

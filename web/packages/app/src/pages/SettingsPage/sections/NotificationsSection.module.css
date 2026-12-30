@@ -8,6 +8,9 @@
 
 .notificationControls .notificationSelectTrigger {
   width: 196px;
+  height: auto;
+  min-height: 28px;
+  padding-block: var(--space-1);
   max-width: 100%;
 }
 
@@ -20,7 +23,7 @@
   flex-basis: 100%;
   margin: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 18px;
 }
 
@@ -29,10 +32,14 @@
   align-items: center;
   gap: 10px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--type-caption);
   line-height: 20px;
   white-space: nowrap;
   cursor: pointer;
+}
+
+.notificationSoundControl [role="switch"] {
+  --csgclaw-ui-on-primary: var(--white);
 }
 
 .notificationSelectContent {
@@ -50,8 +57,8 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  color: var(--gray-600);
-  font-size: 13px;
+  color: var(--muted);
+  font-size: var(--type-caption);
   font-weight: 500;
   line-height: 20px;
   white-space: nowrap;
@@ -61,34 +68,22 @@
   width: 7px;
   height: 7px;
   flex: 0 0 auto;
-  border-radius: 999px;
-  background: var(--gray-400);
+  border-radius: var(--radius-full);
+  background: var(--text-3);
 }
 
 .permissionGranted {
-  color: var(--success-700);
+  color: var(--success-text);
 }
 
 .permissionGranted > span {
-  background: var(--success-500);
+  background: var(--success-text);
 }
 
 .permissionDenied {
-  color: var(--error-600);
+  color: var(--danger-text);
 }
 
 .permissionDenied > span {
-  background: var(--error-500);
-}
-
-:root[data-theme="dark"] .permissionStatus {
-  color: var(--gray-400);
-}
-
-:root[data-theme="dark"] .permissionGranted {
-  color: var(--success-400);
-}
-
-:root[data-theme="dark"] .permissionDenied {
-  color: var(--error-400);
+  background: var(--danger-text);
 }

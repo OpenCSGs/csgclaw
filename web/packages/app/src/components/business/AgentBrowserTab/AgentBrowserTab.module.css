@@ -39,7 +39,7 @@
   min-width: 160px;
   padding: 0;
   margin: 0;
-  font-size: 12px;
+  font-size: var(--type-caption);
   color: var(--muted);
 }
 .viewport {
@@ -63,7 +63,7 @@
   cursor: default;
 }
 .frame:focus-visible {
-  outline: 2px solid var(--primary);
+  outline: 1px solid var(--focus-border);
   outline-offset: -2px;
 }
 .status {
@@ -73,7 +73,7 @@
   justify-content: center;
   padding: 12px;
   flex-wrap: wrap;
-  font-size: 13px;
+  font-size: var(--type-caption);
   color: var(--muted);
 }
 .input {

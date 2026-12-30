@@ -55,6 +55,7 @@ export const DropdownMenuContent = forwardRef<
         align={align}
         className={classNames(styles["csg-dropdown-menu-content"], className)}
         data-size={size}
+        collisionPadding={12}
         sideOffset={sideOffset}
         {...props}
       >
@@ -174,6 +175,7 @@ export function DropdownMenuSubContent({
       <RadixDropdownMenu.SubContent
         className={classNames(styles["csg-dropdown-menu-content"], className)}
         data-size="sm"
+        collisionPadding={12}
         sideOffset={sideOffset}
         {...props}
       />

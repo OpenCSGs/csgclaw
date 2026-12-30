@@ -107,7 +107,7 @@ export function SettingsPage() {
         <section className={classNames("settings-page", styles.page)} data-navigating={navigating ? "true" : undefined}>
           <header className={styles.header}>
             <DialogTitle>{t("settings")}</DialogTitle>
-            <DialogCloseButton label={t("close")} />
+            <DialogCloseButton label={t("close")} size="sm" />
           </header>
 
           <div className={styles.split}>

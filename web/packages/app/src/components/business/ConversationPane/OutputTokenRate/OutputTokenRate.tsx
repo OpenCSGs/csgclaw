@@ -55,7 +55,9 @@ export function OutputTokenRate({ rate, expiresAt, t }: { rate?: number; expires
     >
       <span className={styles.rate} data-tier={tier} aria-label={accessibleLabel}>
         <span className={styles.pulse} aria-hidden="true" />
-        <span aria-hidden="true">{rounded}</span>
+        <span className={styles.value} aria-hidden="true">
+          {rounded}
+        </span>
         <span className={styles.unit} aria-hidden="true">
           t/s
         </span>

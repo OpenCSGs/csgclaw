@@ -15,7 +15,7 @@
 .count,
 .notice {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 .scanActions {
   margin-left: auto;
@@ -42,10 +42,10 @@
   align-items: center;
   padding: 2px 8px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   color: var(--muted);
   background: var(--field);
-  font-size: 11px;
+  font-size: var(--type-micro);
   font-weight: 500;
   line-height: 18px;
   white-space: nowrap;
@@ -59,7 +59,7 @@
 .newBadge {
   flex-shrink: 0;
   color: var(--accent-text);
-  font-size: 10px;
+  font-size: var(--type-micro);
   font-weight: 500;
   white-space: nowrap;
 }

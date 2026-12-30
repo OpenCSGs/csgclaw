@@ -164,10 +164,11 @@ export function Breadcrumb({
                   {hiddenItems.map((item, hiddenIndex) => (
                     <DropdownMenuItem
                       key={`${item.label}-${hiddenIndex}`}
-                      onSelect={item.onClick}
-                      disabled={!item.onClick}
+                      asChild={Boolean(item.href)}
+                      onSelect={item.href ? undefined : item.onClick}
+                      disabled={!item.href && !item.onClick}
                     >
-                      {item.label}
+                      {item.href ? <a href={item.href}>{item.label}</a> : item.label}
                     </DropdownMenuItem>
                   ))}
                 </DropdownMenuContent>

@@ -40,7 +40,9 @@ test("indexes compound controls and reports undocumented exports", () => {
     result.missingMetadata,
     result.components.filter((c) => !c.metadata).map((c) => c.name),
   );
-  assert.ok(!result.missingMetadata.includes("Slider"));
+  for (const name of ["Slider", "Field", "TextInput", "TextArea", "Switch", "Button"]) {
+    assert.ok(result.components.find((item) => item.name === name)?.metadata?.example, name);
+  }
   assert.ok(result.version && result.entry);
 });
 function overrideSlider(fields) {
@@ -55,4 +57,8 @@ test("rejects a removed theme token", () => {
 });
 test("type-checks example props without executing the snippet", () => {
   assert.throws(() => registry(overrideSlider({ example: '<Slider value="bad" />' })), /not assignable/);
+});
+
+test("rejects non-library token names in examples", () => {
+  assert.throws(() => registry(overrideSlider({ tokens: ["--primary"] })), /Incomplete metadata: Slider/);
 });

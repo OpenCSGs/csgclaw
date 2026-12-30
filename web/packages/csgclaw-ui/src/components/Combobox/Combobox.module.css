@@ -11,9 +11,9 @@
   padding: var(--csgclaw-ui-space-1);
   background: var(--csgclaw-ui-popover-background);
   border: 1px solid var(--csgclaw-ui-popover-border);
-  border-radius: var(--csgclaw-ui-radius-md);
+  border-radius: var(--csgclaw-ui-radius-lg);
   color: var(--csgclaw-ui-text);
-  box-shadow: var(--csgclaw-ui-shadow);
+  box-shadow: var(--csgclaw-ui-shadow-md);
 }
 .csg-combobox-search {
   flex: 0 0 auto;
@@ -25,7 +25,7 @@
   border: 1px solid var(--csgclaw-ui-input-border);
   border-radius: var(--csgclaw-ui-input-radius);
   background: var(--csgclaw-ui-input-background);
-  color: var(--csgclaw-ui-muted);
+  color: var(--csgclaw-ui-text-2);
 }
 .csg-combobox-search:focus-within {
   border-color: var(--csgclaw-ui-input-border-focus);
@@ -52,7 +52,7 @@
   gap: var(--csgclaw-ui-space-1);
   padding: var(--csgclaw-ui-space-2) var(--csgclaw-ui-space-3) var(--csgclaw-ui-space-1)
     calc(var(--csgclaw-ui-space-3) + 20px);
-  color: var(--csgclaw-ui-muted);
+  color: var(--csgclaw-ui-text-2);
   font: var(--csgclaw-ui-text-xs-medium);
 }
 .csg-combobox-group-name {
@@ -64,7 +64,7 @@
 .csg-combobox-group-description {
   padding-inline: var(--csgclaw-ui-space-3);
   padding-bottom: var(--csgclaw-ui-space-1);
-  color: var(--csgclaw-ui-muted);
+  color: var(--csgclaw-ui-text-2);
   font: var(--csgclaw-ui-text-xs-medium);
   font-weight: var(--csgclaw-ui-font-weight-normal);
   overflow-wrap: anywhere;
@@ -72,13 +72,6 @@
 .csg-combobox-footer {
   flex: 0 0 auto;
   min-width: 0;
-}
-.csg-combobox-label {
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .csg-combobox-native {
   position: absolute;
@@ -89,8 +82,8 @@
 }
 .csg-combobox-group {
   padding: var(--csgclaw-ui-space-2);
-  color: var(--csgclaw-ui-muted);
-  font-size: 12px;
+  color: var(--csgclaw-ui-text-2);
+  font-size: var(--csgclaw-ui-type-body);
   font-weight: 600;
 }
 

@@ -1,3 +1,6 @@
+.backdrop {
+  backdrop-filter: blur(3px) saturate(0.9);
+}
 .dialog {
   width: min(720px, calc(100vw - 32px));
 }
@@ -26,9 +29,9 @@
   border-bottom: 2px solid transparent;
   border-radius: 0;
   background: transparent;
-  color: var(--gray-500);
+  color: var(--muted);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--type-body);
   font-weight: 500;
   line-height: 22px;
   white-space: nowrap;
@@ -38,15 +41,15 @@
 
 .modeTab:hover,
 .modeTab[aria-selected="true"] {
-  color: var(--brand-700);
+  color: var(--text-1);
 }
 
 .modeTab[aria-selected="true"] {
-  border-bottom-color: var(--brand-600);
+  border-bottom-color: var(--state-border);
 }
 
 .modeTab:focus-visible {
-  outline: 2px solid var(--brand-300);
+  outline: 1px solid var(--focus-border);
   outline-offset: -2px;
 }
 
@@ -73,9 +76,9 @@
 .dropzone:hover,
 .dropzone:focus-visible,
 .dragOver {
-  border-color: color-mix(in oklab, var(--primary) 55%, var(--line));
-  background: color-mix(in oklab, var(--primary) 7%, var(--field));
-  color: var(--primary-strong);
+  border-color: var(--state-border);
+  background: var(--surface-2);
+  color: var(--text-1);
   outline: none;
 }
 
@@ -86,7 +89,7 @@
 .uploadIcon {
   width: 40px;
   height: 40px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: color-mix(in oklab, var(--primary) 10%, transparent);
   color: var(--primary-strong);
   display: inline-flex;
@@ -95,20 +98,22 @@
 }
 
 .uploadCopy {
+  min-width: 0;
+  overflow-wrap: anywhere;
   display: grid;
   gap: 4px;
 }
 
 .uploadCopy strong {
   color: var(--text);
-  font-size: 14px;
-  font-weight: 700;
+  font-size: var(--type-body);
+  font-weight: 600;
   line-height: 20px;
 }
 
 .uploadCopy small {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 18px;
 }
 
@@ -149,7 +154,7 @@
   gap: 10px;
   padding: 10px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--surface);
 }
 
@@ -175,8 +180,8 @@
 .remoteIcon {
   width: 32px;
   height: 32px;
-  border-radius: 8px;
-  background: var(--gray-50);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
   color: var(--primary-strong);
   display: inline-flex;
   align-items: center;
@@ -191,14 +196,14 @@
 
 .remoteTitle {
   color: var(--text);
-  font-size: 13px;
-  font-weight: 700;
+  font-size: var(--type-caption);
+  font-weight: 600;
   line-height: 18px;
 }
 
 .remoteMeta {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 18px;
 }
 
@@ -213,21 +218,9 @@
   align-items: center;
   justify-content: center;
   gap: 10px;
-  font-size: 13px;
+  font-size: var(--type-caption);
   line-height: 18px;
   text-align: center;
-}
-
-:global(:root[data-theme="dark"]) .dropzone,
-:global(:root[data-theme="dark"]) .remoteIcon,
-:global(:root[data-theme="dark"]) .remoteState,
-:global(:root[data-theme="dark"]) .remoteListState {
-  background: var(--panel-strong);
-}
-
-:global(:root[data-theme="dark"]) .remoteRow {
-  border-color: var(--line);
-  background: var(--surface);
 }
 
 .errorNotice {
@@ -236,30 +229,11 @@
   gap: 8px;
   min-height: 44px;
   padding: 10px 13px;
-  border: 1px solid color-mix(in oklab, var(--warning-700) 30%, var(--line));
-  border-radius: 12px;
-  background: var(--warning-50);
-  color: var(--warning-700);
-  font-size: 13px;
-  font-weight: 680;
+  border: 1px solid color-mix(in oklab, var(--danger-text) 32%, var(--line));
+  border-radius: var(--radius-lg);
+  background: var(--danger-background);
+  color: var(--danger-text);
+  font-size: var(--type-caption);
+  font-weight: 600;
   line-height: 18px;
-}
-
-:global(:root[data-theme="dark"]) .errorNotice {
-  border-color: color-mix(in oklab, var(--warning-700) 38%, var(--line));
-  background: color-mix(in oklab, var(--warning-700) 14%, transparent);
-  color: color-mix(in oklab, var(--warning-700) 78%, var(--text));
-}
-
-:global(:root[data-theme="dark"]) .modeTab {
-  color: #85888e;
-}
-
-:global(:root[data-theme="dark"]) .modeTab:hover,
-:global(:root[data-theme="dark"]) .modeTab[aria-selected="true"] {
-  color: var(--gray-300);
-}
-
-:global(:root[data-theme="dark"]) .modeTab[aria-selected="true"] {
-  border-bottom-color: var(--gray-300);
 }

@@ -32,6 +32,29 @@ const progress: Progress = {
 };
 const renderText = (text: string) => <p>{text}</p>;
 describe("TurnProgress", () => {
+  it("provides English history controls and keeps long commands behind their disclosure", async () => {
+    const user = userEvent.setup();
+    const command = "echo " + "long command ".repeat(120) + "end";
+    const tool = { ...progress.items[1], tool: { ...progress.items[1].tool!, command } };
+    render(
+      <TurnProgress
+        progress={{ ...progress, items: [progress.items[0], tool, progress.items[2]] }}
+        t={tEnglish}
+        renderText={renderText}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /Show all activity/ }));
+    expect(screen.getByText("正在检查文件")).toBeVisible();
+    expect(screen.queryByText(command)).toBeNull();
+    const toggle = screen.getByRole("button", { name: /README.md/ });
+    await user.click(toggle);
+    expect(screen.getByText(command)).toBeVisible();
+    await user.click(toggle);
+    expect(screen.queryByText(command)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Show latest activity only" }));
+    expect(screen.queryByText("正在检查文件")).toBeNull();
+  });
+
   it("shows the latest activity while running and collapses the process on completion", async () => {
     const user = userEvent.setup();
     const { rerender } = render(<TurnProgress progress={progress} t={t} renderText={renderText} />);

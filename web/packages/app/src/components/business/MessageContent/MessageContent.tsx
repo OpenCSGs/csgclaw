@@ -6,6 +6,7 @@ import { ModelRetryStatus, StandaloneToolStep, TurnFailure, TurnProgress } from 
 import { createTranslator } from "@/shared/i18n";
 import { parseTurnProgress, progressActive } from "@/models/turnProgress";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { LongMessageCollapse } from "./LongMessageCollapse";
 import { ActionCard } from "./ActionCard";
 import { AgentActivityCard } from "./AgentActivityCard";
 import { CitationSources } from "./CitationSources";
@@ -79,6 +80,7 @@ function MessageBody({
   agentFormatting = false,
   agentReport = false,
   chatTypography = false,
+  collapsible = false,
   copyContent,
   allowLegacyToolFormat = false,
   content,
@@ -146,6 +148,22 @@ function MessageBody({
     }
 
     const diagrams = prepareMermaidBlocks(container);
+    // Keep short snippets out of the tab order, including after the pane is resized.
+    const regions = container.querySelectorAll<HTMLElement>(`pre, .${messageContentStyles.tableScroll}`);
+    const updateTabStops = () => {
+      for (const region of regions) {
+        if (region.scrollWidth > region.clientWidth || region.scrollHeight > region.clientHeight) {
+          region.tabIndex = 0;
+        } else {
+          region.removeAttribute("tabindex");
+        }
+      }
+    };
+    const observer =
+      regions.length && typeof ResizeObserver !== "undefined" ? new ResizeObserver(updateTabStops) : undefined;
+    regions.forEach((region) => observer?.observe(region));
+    updateTabStops();
+
     let cancelled = false;
     renderMermaidBlocks(diagrams)?.catch((error) => {
       if (!cancelled) {
@@ -154,9 +172,10 @@ function MessageBody({
     });
 
     return () => {
+      observer?.disconnect();
       cancelled = true;
     };
-  }, [markup]);
+  }, [markup, collapsible, streaming]);
 
   if (blankTurnPlaceholder) {
     return (
@@ -213,7 +232,7 @@ function MessageBody({
     return <StructuredMessageCard data={structured} />;
   }
 
-  const body = (
+  const markdown = (
     <div
       ref={rendered.cited.length ? undefined : containerRef}
       data-diagnostic-response-text={diagnosticText || undefined}
@@ -223,6 +242,7 @@ function MessageBody({
     />
   );
 
+  const body = collapsible && !streaming && t ? <LongMessageCollapse t={t}>{markdown}</LongMessageCollapse> : markdown;
   const typographyContent = applyChatTypography ? (
     <div data-chat-typography className={messageContentStyles.chatBody}>
       {body}

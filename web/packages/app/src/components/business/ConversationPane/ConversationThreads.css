@@ -115,9 +115,12 @@
 }
 
 .message-action-button {
-  width: 22px;
-  height: 22px;
-  flex: 0 0 22px;
+  /* Match the 22px layout while keeping the full 24px pointer target. */
+  --action-size: 24px;
+  margin: -1px;
+  width: var(--action-size);
+  height: var(--action-size);
+  flex: 0 0 var(--action-size);
   border: 0;
   border-radius: 0;
   padding: 0;
@@ -138,7 +141,7 @@
 }
 
 .message-action-button:focus-visible {
-  outline: 2px solid var(--primary);
+  outline: 1px solid var(--focus-border);
   outline-offset: 1px;
 }
 
@@ -169,14 +172,14 @@
   grid-template-rows: auto minmax(0, 1fr) auto;
   border-left: 1px solid var(--line);
   background: var(--surface);
-  box-shadow: -12px 0 28px oklch(0.08 0.01 248 / 0.18);
+  box-shadow: var(--shadow-lg);
   z-index: 3;
 }
 
 .thread-section-title {
   color: var(--muted);
-  font-size: 12px;
-  font-weight: 700;
+  font-size: var(--type-caption);
+  font-weight: 600;
   letter-spacing: 0;
 }
 
@@ -212,7 +215,7 @@
   width: var(--space-10);
   height: var(--space-10);
   border-radius: var(--radius-full);
-  font-size: 13px;
+  font-size: var(--type-caption);
 }
 
 .thread-message.own .thread-message-main {
@@ -251,7 +254,7 @@
   color: var(--avatar-default-fg);
   font-weight: var(--avatar-default-weight);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--type-micro);
 }
 
 button.thread-message-avatar {
@@ -260,7 +263,7 @@ button.thread-message-avatar {
 
 button.thread-message-avatar:hover,
 button.thread-message-avatar:focus-visible {
-  outline: 2px solid var(--primary);
+  outline: 1px solid var(--focus-border);
   outline-offset: 2px;
 }
 
@@ -272,14 +275,14 @@ button.thread-message-avatar:focus-visible {
 .thread-message-bubble {
   width: fit-content;
   max-width: 100%;
-  padding: calc(var(--space-2) + var(--space-0-5)) var(--space-3);
-  border: 1px solid var(--message-border);
+  padding: 10px 12px;
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
   background: var(--panel);
   color: var(--text);
   line-height: var(--text-md-line-height);
   word-break: break-word;
-  font-size: var(--text-md-size);
+  font-size: var(--type-body-lg);
 }
 
 .thread-message .thread-message-bubble:has(> [data-question-card]),
@@ -297,6 +300,10 @@ button.thread-message-avatar:focus-visible {
   font-weight: var(--font-weight-semibold);
 }
 
+.thread-message.own .thread-message-bubble :is(.message-mention, .message-slash-token) {
+  color: var(--message-own-token-text);
+}
+
 .thread-composer-editor {
   min-height: 52px;
   max-height: 168px;
@@ -306,7 +313,7 @@ button.thread-message-avatar:focus-visible {
   background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: var(--text-sm-size);
+  font-size: var(--type-body);
   line-height: 1.5;
   outline: none;
   white-space: pre-wrap;
@@ -343,8 +350,8 @@ button.thread-message-avatar:focus-visible {
 .thread-attach-button,
 .btn.thread-attach-button {
   grid-column: 2;
-  width: 38px;
-  height: 38px;
+  width: var(--button-height-md);
+  height: var(--button-height-md);
   padding: 0;
   align-self: end;
 }
@@ -372,7 +379,7 @@ button.thread-message-avatar:focus-visible {
 }
 
 .thread-dialog-backdrop {
-  background: rgba(15, 23, 42, 0.3);
+  background: var(--dialog-backdrop);
 }
 
 @media (max-width: 960px) {
@@ -464,5 +471,12 @@ button.thread-message-avatar:focus-visible {
   .thread-message .message-action-controls.has-memory-action {
     opacity: 1;
     pointer-events: auto;
+  }
+}
+
+@media (pointer: coarse) {
+  .message-action-button {
+    --action-size: 44px;
+    margin: 0;
   }
 }

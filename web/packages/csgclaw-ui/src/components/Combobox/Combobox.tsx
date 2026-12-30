@@ -340,6 +340,7 @@ export function Combobox({
         aria-controls={isOpen ? listId : undefined}
         aria-expanded={isOpen}
         aria-hidden={isOpen || undefined}
+        tabIndex={isOpen ? -1 : triggerProps.tabIndex}
         aria-required={required || fieldProps["aria-required"]}
         data-placeholder={!selected && !selectedValue ? "" : undefined}
         onKeyDown={(event) => {
@@ -615,9 +616,7 @@ export function Combobox({
                         />
                       ) : null}
                       <span className={selectionStyles["csg-select-item-copy"]}>
-                        <span className={styles["csg-combobox-label"]}>
-                          {option.label}
-                        </span>
+                        <span>{option.label}</span>
                         {option.description ? (
                           <span
                             className={

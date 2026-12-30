@@ -852,6 +852,7 @@ function ThreadMessage({
                 message={message}
                 allowLegacyToolFormat={Boolean(messageAgent)}
                 agentFormatting={agentFormatting}
+                collapsible={!showTurnProgress}
                 chatTypography
                 showTurnProgress={showTurnProgress}
                 progressControls={progressControls}

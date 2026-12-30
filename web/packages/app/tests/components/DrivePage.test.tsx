@@ -397,7 +397,9 @@ test("finds files across projects and reveals the selected file in its own folde
   await user.type(input, "Readme");
   const results = within(await screen.findByRole("region", { name: "Search results" }));
   await user.click(await results.findByRole("button", { name: "Other/docs/Readme.md" }));
-  const drawer = within(await screen.findByRole("dialog", { name: file.name }));
+  const dialog = await screen.findByRole("dialog", { name: file.name });
+  const drawer = within(dialog);
+  expect(dialog.querySelector('header [data-kind="text"]')).toBeInTheDocument();
   expect(await drawer.findByRole("heading", { name: "Search result" })).toBeVisible();
   expect(content).toHaveBeenCalledWith(
     "api/v1/local/drive/files/content?drive_id=personal-alice&path=Other%2Fdocs%2FReadme.md",

@@ -14,11 +14,11 @@ describe("LayoutFoundations", () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole("radio", { name: "圆角" }));
     const xs = within(screen.getByRole("article", { name: "radius-xs" }));
-    expect(xs.getByText("同名代码 --radius-xs：2px · 数值冲突")).toBeVisible();
-    expect(xs.getByText("等值候选：--radius-sm")).toBeVisible();
+    expect(xs.getByText("同名代码 --radius-xs：6px · 数值冲突")).toBeVisible();
+    expect(xs.getByText("等值候选：暂无")).toBeVisible();
     await user.click(screen.getByRole("radio", { name: "间距标尺" }));
     const six = within(screen.getByRole("article", { name: "1.5" }));
-    expect(six.getByText("同名代码 --space-1-5：未定义")).toBeVisible();
+    expect(six.getByText("同名代码 --space-1-5：6px · 一致")).toBeVisible();
   });
 
   it("switches source grid presets without treating them as breakpoints", async () => {

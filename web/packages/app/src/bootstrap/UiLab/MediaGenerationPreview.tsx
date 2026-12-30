@@ -34,7 +34,7 @@ function MediaGenerationDemo() {
     : "Hero image for the Northwind status page: a calm control room at dawn, soft light, no people.";
 
   return (
-    <div className="grid gap-6">
+    <div className="grid min-w-0 grid-cols-1 gap-6">
       <MediaGeneration kind="video" state="queued" label={t("videoQueued")} prompt={prompt} />
       <MediaGeneration
         kind="image"

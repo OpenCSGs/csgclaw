@@ -5,7 +5,7 @@
   box-sizing: border-box;
   padding: 8px 12px;
   border: 1px solid var(--csgclaw-ui-tooltip-border);
-  border-radius: 8px;
+  border-radius: var(--csgclaw-ui-radius-md);
   background: var(--csgclaw-ui-tooltip-background);
   color: var(--csgclaw-ui-tooltip-text);
   font-size: 12px;
@@ -14,7 +14,7 @@
   white-space: normal;
   overflow-wrap: anywhere;
   pointer-events: none;
-  box-shadow: none;
+  box-shadow: var(--csgclaw-ui-shadow-sm);
   transform-origin: var(--radix-tooltip-content-transform-origin);
   animation: csg-tooltip-fade 120ms ease;
 }

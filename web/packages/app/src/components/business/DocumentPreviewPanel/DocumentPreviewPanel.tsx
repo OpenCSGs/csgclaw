@@ -59,6 +59,7 @@ export function DocumentPreviewPanel({
   onDownload,
   onReference,
   active = true,
+  titleIcon,
   toolbarAccessory,
   onIndexChange,
   t,
@@ -251,6 +252,7 @@ export function DocumentPreviewPanel({
         />
       ) : null}
       <header className={documentPreviewPanelStyles["document-preview-header"]}>
+        {titleIcon}
         <div className={documentPreviewPanelStyles["document-preview-title-group"]}>
           <strong title={item.name}>
             <span className={documentPreviewPanelStyles["document-preview-title-base"]}>{fileName.base}</span>

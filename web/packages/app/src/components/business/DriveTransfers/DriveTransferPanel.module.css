@@ -45,15 +45,17 @@
   box-shadow: var(--shadow);
 }
 .popover[data-side] {
-  width: min(420px, var(--radix-popover-content-available-width));
+  width: min(440px, var(--radix-popover-content-available-width));
+  border: 1px solid var(--line);
   border-radius: var(--radius-xl);
-  background: color-mix(in srgb, var(--popover-background) 94%, var(--muted));
+  background: var(--popover-background);
+  color: var(--text);
   overflow: hidden;
 }
 .panel {
   display: flex;
   flex-direction: column;
-  max-height: min(518px, calc(var(--radix-popover-content-available-height) - 2px));
+  max-height: min(524px, 62dvh, calc(var(--radix-popover-content-available-height) - 2px));
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
@@ -310,4 +312,11 @@
 }
 .conflict .actions {
   margin-top: var(--space-1);
+}
+
+@media (pointer: coarse) {
+  .trigger {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }

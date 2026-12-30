@@ -18,7 +18,7 @@
 .compact {
   min-height: 20px;
   padding: 1px var(--space-2);
-  font-size: 11px;
+  font-size: var(--type-micro);
   line-height: 16px;
 }
 
@@ -53,7 +53,7 @@
 
 :root[data-theme="dark"] .pending,
 :root[data-theme="dark"] .assigned {
-  background: color-mix(in srgb, var(--gray-700) 40%, transparent);
+  background: color-mix(in srgb, var(--surface-3) 40%, transparent);
   color: var(--gray-200);
 }
 

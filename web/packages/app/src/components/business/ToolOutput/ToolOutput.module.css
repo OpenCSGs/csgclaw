@@ -8,8 +8,26 @@
   color: var(--text);
 }
 
+.output::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.output::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.output::-webkit-scrollbar-thumb {
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--text) 20%, transparent);
+}
+
+.output::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text) 34%, transparent);
+}
+
 .output:focus-visible {
-  outline: 2px solid var(--primary);
+  outline: 1px solid var(--focus-border);
   outline-offset: 2px;
 }
 

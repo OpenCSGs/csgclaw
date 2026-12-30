@@ -19,6 +19,8 @@ The inventory includes application source, public scripts and styles, HTML entry
 | Rule | Inspect | Decision |
 | --- | --- | --- |
 | color | Static hex, RGB, HSL and OKLCH in CSS and literal JSX style properties | Check the semantic role in both themes. A secondary count might use var(--muted). A gradient counts once per declaration. |
+| font-size | Positive px, rem or em literals in font-size, including React numeric values | Pick a semantic type role and verify line height, wrapping and translations. |
+| radius | Positive px, rem, em or percentage literals in border-radius and physical or logical corners | Check all four corners, elliptical values and circular controls. Use a radius role that preserves the intended shape. |
 | native | Buttons, ordinary form controls and selectors | Consider [shared controls](ui-components.md). Keep section navigation semantics and keyboard behavior. Specialized native controls such as radio and file inputs require manual review. |
 | switch | Native elements with a literal switch role | Review accessible labeling and controlled state before switching to Switch. |
 | private | Static imports, literal dynamic imports, re-exports and CSS imports of private UI paths | Use public exports. The public package stylesheet is valid. |
@@ -35,3 +37,13 @@ Review dynamic expressions, computed styles, utility classes, custom interaction
 Run `pnpm --dir web/packages/app --silent design:registry` for deterministic JSON. The command reads the workspace package version and public source entry. It follows TypeScript re-exports and records public names, component families and paths relative to the UI source directory. Type aliases, hooks and React contexts are excluded. Discovery expects PascalCase components returning React elements or classes with a render method. Audit unusual renderers manually.
 
 Add `design.meta.json` beside a component implementation. Key entries by public export name. See [Slider](../../../web/packages/csgclaw-ui/src/components/Slider/design.meta.json) for usage, exception, strategy, a JSX expression and library tokens. An optional replacement must name a current public component. Examples are checked by TypeScript against the app entrypoint without executing them. Invalid metadata fails generation. Undocumented components remain discoverable under `missingMetadata`. Inclusion in the registry does not imply an active detection rule.
+
+## Comparing revisions
+
+The inventory command and scanner share file discovery. The JSON `pages` list counts each source page directory once. Check redirects, aliases, overlays and wrappers against the [coverage register](design-coverage.md). HTML entries are reported separately. The two theme sources and UI Lab examples keep their own manual scope.
+
+For type and radius, each declaration yields at most one candidate, with the first literal and the full line range. React numeric style values use px. Zero, inherited values, relative font percentages, variable fallbacks, calculated geometry and custom property definitions are excluded from these two rules. Manually inspect shorthand fonts, computed JSX, utility classes and CSS functions. Keep native control and color review active.
+
+Run the same scanner on both trees with `--root` and `--json`. Compare file, rule, property, value and surrounding selector or JSX. Check repeated occurrences separately when lines move. Record new findings with the role, consumer, evidence, owner and follow-up issue. Until [#481](https://scion.opencsg.com/OpenCSG/agentichub/requirements/issues/481) is calibrated, findings remain advisory. Scan completion and browser acceptance are separate decisions.
+
+The registry type-checks metadata examples together using public imports so that a Field can contain a TextInput. Every referenced theme token must use the library namespace and exist in the theme. Run `design:test` to cover discovery, inventory, rules and registry validation.

@@ -111,10 +111,10 @@
 .search {
   flex: none;
   gap: 8px;
-  width: min(48%, clamp(260px, 40%, 320px));
+  width: min(320px, 40%);
   height: 32px;
   padding: 0 10px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--input-border);
   border-radius: var(--radius-md);
   background: var(--field);
   color: var(--muted);
@@ -165,7 +165,8 @@
   margin-top: 8px;
 }
 .search:focus-within {
-  border-color: var(--primary);
+  border-color: var(--focus-border);
+  box-shadow: var(--focus-ring);
 }
 .search input {
   width: 100%;
@@ -271,16 +272,14 @@
   cursor: pointer;
 }
 .projectRow:hover,
+.projectRow:has([aria-current="page"]),
 .projects .newProject:hover,
 .table tbody tr:hover {
   background: var(--panel-soft);
 }
-.projectRow:has([aria-current="page"]) {
-  background: color-mix(in oklab, var(--primary) 12%, transparent);
-}
 .projectRow button[aria-current="page"],
 .projectRow:has([aria-current="page"]) .projectActions {
-  color: var(--accent-text);
+  color: var(--text);
   font-weight: 600;
 }
 .projectRow .projectActions {
@@ -435,6 +434,7 @@ button.fileName {
   cursor: pointer;
 }
 .sortHeader {
+  min-height: 24px;
   gap: 3px;
   padding: 1px 6px;
 }
@@ -587,4 +587,51 @@ button.fileName:hover .nameText {
 .page [data-hidden-item="true"] :is(svg, .fileIcon),
 .searchResults [data-hidden-item="true"] button > :first-child {
   opacity: 0.65;
+}
+
+@container (max-width: 560px) {
+  .table {
+    min-width: 0;
+  }
+  .table :is(th, td):is(:nth-child(3), :nth-child(5)),
+  .typeColumn,
+  .timeColumn {
+    display: none;
+  }
+  .actionsColumn {
+    width: 48px;
+  }
+  .rowActions {
+    opacity: 1;
+    justify-content: center;
+  }
+  .nameText {
+    min-width: 0;
+  }
+  .selectionBar {
+    margin-inline: var(--space-3);
+  }
+}
+
+@media (pointer: coarse) {
+  .page :is(.search, .newProject, .projectRow > button, .sortButton, .sortHeader, button.fileName, .rowActions button) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .table th,
+  .table td {
+    height: 48px;
+  }
+  .selectionColumn {
+    width: 48px;
+  }
+  .table :is(td, th):first-child {
+    padding-inline: 16px;
+  }
+  .table [role="checkbox"]::after {
+    inset: -15px;
+  }
+  .table :is(td, th):last-child {
+    padding-right: 0;
+  }
 }

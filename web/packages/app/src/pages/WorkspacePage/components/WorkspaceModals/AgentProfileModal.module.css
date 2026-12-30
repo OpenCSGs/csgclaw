@@ -13,7 +13,7 @@
   padding-top: 12px;
   border-top: 1px dashed var(--line);
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--type-caption);
 }
 
 .profileItem {
@@ -49,7 +49,7 @@
   width: 36px;
   height: 36px;
   flex-shrink: 0;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   overflow: hidden;
   background: var(--avatar-default-bg);
   color: var(--avatar-default-fg);
@@ -113,4 +113,8 @@
 
 .dialog .body > :global(.profile-editor-shell) {
   overflow: visible;
+}
+
+.backdrop {
+  backdrop-filter: blur(3px) saturate(0.9);
 }

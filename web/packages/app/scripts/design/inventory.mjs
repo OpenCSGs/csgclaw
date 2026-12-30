@@ -33,7 +33,7 @@ function group(file) {
   if (file.endsWith(".html")) return file.slice(app.length);
   const local = file.slice(app.length);
   return (
-    local.match(/^src\/pages\/([^/]+)/)?.[1] ??
+    local.match(/^src\/pages\/([^/]+)\//)?.[1] ??
     (local.startsWith("src/components/business/")
       ? "business"
       : local.startsWith("src/bootstrap/UiLab/")
@@ -53,9 +53,15 @@ export function inventory(root = defaultRoot) {
     return { file, owner, component, scope, manual: "unverified" };
   });
 }
+export function summarizeInventory(files) {
+  const pages = [
+    ...new Set(files.filter((x) => x.file.match(/^web\/packages\/app\/src\/pages\/[^/]+\//)).map((x) => x.owner)),
+  ];
+  const entries = files.filter((x) => x.file.endsWith(".html")).map((x) => x.file);
+  return { pages, entries };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const files = inventory();
-  const pages = [...new Set(files.filter((x) => x.file.startsWith(app + "src/pages/")).map((x) => x.owner))];
-  const entries = files.filter((x) => x.file.endsWith(".html")).map((x) => x.file);
-  console.log(JSON.stringify({ pages, entries, files }, null, 2));
+  console.log(JSON.stringify({ ...summarizeInventory(files), files }, null, 2));
 }

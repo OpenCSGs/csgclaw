@@ -1,16 +1,6 @@
 .hub-skill-card:global(.active) {
-  border-color: oklch(0.69 0.15 194);
-  box-shadow: 0 0 0 1px oklch(0.69 0.15 194 / 0.18);
-}
-
-.hub-skill-delete-button {
-  --btn-height: 36px;
-  --btn-min-width: 0;
-  --btn-padding-x: 14px;
-
-  border-radius: 14px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
+  border-color: var(--state-border);
+  box-shadow: var(--state-ring);
 }
 
 .hub-skill-list-page {
@@ -19,7 +9,7 @@
   flex-direction: column;
   gap: 16px;
   min-height: 0;
-  color: var(--gray-700);
+  color: var(--text-1);
 }
 
 .hub-skill-list-header {
@@ -33,8 +23,6 @@
 
 .hub-skill-list-header :global(.btn) {
   --btn-min-width: 0;
-  --btn-padding-x: 16px;
-  border-radius: 6px;
 }
 
 .hub-skill-list-heading {
@@ -52,8 +40,8 @@
 
 .hub-skill-list-heading h1 {
   margin: 0;
-  color: var(--gray-900);
-  font-size: 18px;
+  color: var(--text-1);
+  font-size: var(--type-body-lg);
   font-weight: 500;
   line-height: 28px;
 }
@@ -62,15 +50,15 @@
   height: 22px;
   min-width: 32px;
   padding: 1px 8px;
-  border: 1px solid #d0d5dd;
-  border-radius: 999px;
-  background: #f9fafb;
-  color: #344054;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-full);
+  background: var(--surface-2);
+  color: var(--text-2);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-weight: 500;
   line-height: 18px;
 }
@@ -79,15 +67,15 @@
   content: "";
   width: 6px;
   height: 6px;
-  border-radius: 999px;
-  background: #17b26a;
+  border-radius: var(--radius-full);
+  background: var(--success-500);
 }
 
 .hub-skill-list-heading p {
   margin: 0;
-  color: var(--gray-500);
-  font-size: 14px;
-  font-weight: 300;
+  color: var(--muted);
+  font-size: var(--type-body);
+  font-weight: 400;
   line-height: 22px;
 }
 
@@ -105,7 +93,6 @@
 }
 
 .hub-skill-search-input::-webkit-search-decoration,
-.hub-skill-search-input::-webkit-search-cancel-button,
 .hub-skill-search-input::-webkit-search-results-button,
 .hub-skill-search-input::-webkit-search-results-decoration {
   appearance: none;
@@ -123,8 +110,8 @@
 
 .hub-skill-list-section h2 {
   margin: 0;
-  color: var(--gray-700);
-  font-size: 12px;
+  color: var(--text-2);
+  font-size: var(--type-caption);
   font-weight: 600;
   line-height: 18px;
 }
@@ -148,7 +135,7 @@
   left: 4px;
   width: 32px;
   height: 32px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--brand-700);
   transform: rotate(15deg);
 }
@@ -159,10 +146,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 0.75px solid rgb(255 255 255 / 0.6);
-  border-radius: 6px;
-  background: rgb(255 255 255 / 0.6);
-  color: #fff;
+  border: 1px solid color-mix(in srgb, var(--white) 60%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--white) 60%, transparent);
+  color: var(--white);
   /* Figma BACKGROUND_BLUR radius 16 exports as CSS blur(8px). */
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
@@ -196,8 +183,8 @@
 
 .hub-skill-card-title {
   overflow: hidden;
-  color: var(--gray-700);
-  font-size: 14px;
+  color: var(--text-1);
+  font-size: var(--type-body);
   font-weight: 500;
   line-height: 22px;
   text-overflow: ellipsis;
@@ -206,9 +193,9 @@
 
 .hub-skill-card-description {
   overflow: hidden;
-  color: var(--gray-600);
-  font-size: 14px;
-  font-weight: 300;
+  color: var(--muted);
+  font-size: var(--type-body);
+  font-weight: 400;
   line-height: 22px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -218,11 +205,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--gray-400);
+  color: var(--muted);
 }
 
 .hub-skill-detail-overlay {
-  background: rgb(12 17 29 / 0.7);
+  background: var(--dialog-backdrop);
 }
 
 .hub-skill-detail-dialog {
@@ -232,21 +219,53 @@
   max-height: min(904px, calc(100dvh - 32px));
   overflow: hidden;
   border: 0;
-  border-radius: 12px;
-  background: var(--white);
-  box-shadow: var(--shadow-xl);
+  border-radius: var(--radius-xl);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-lg);
 }
 
 .hub-resource-detail-dialog {
   width: min(760px, calc(100vw - 32px));
 }
 
+.backdrop {
+  backdrop-filter: blur(3px) saturate(0.9);
+}
+
+.hub-standard-skill-dialog :global(.csg-dialog-close) {
+  width: var(--button-height-md);
+  min-width: var(--button-height-md);
+  height: var(--button-height-md);
+  min-height: var(--button-height-md);
+}
+
 .hub-standard-skill-dialog {
+  --csgclaw-ui-dialog-close-icon-size: 18px;
   display: flex;
   flex-direction: column;
   width: min(860px, calc(100vw - 40px));
   height: min(760px, calc(100dvh - 40px));
   overflow: hidden;
+  border-color: var(--dialog-outline);
+  box-shadow:
+    var(--shadow),
+    0 0 0 1px var(--dialog-ring);
+}
+
+.detail-header > div {
+  min-width: 0;
+  max-height: min(24dvh, 160px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.detail-header :global(.csg-dialog-title) {
+  font-size: var(--type-body-lg);
+  line-height: var(--type-body-lg-line-height);
+}
+
+.detail-header :global(.csg-dialog-description) {
+  font-size: var(--type-body);
 }
 
 .hub-standard-resource-dialog-body {
@@ -270,6 +289,7 @@
 }
 
 .hub-skill-detail-file-panels > :global(.workspace-file-tree) {
+  --file-type-icon-size: 22px;
   overflow: auto;
 }
 
@@ -290,7 +310,7 @@
   gap: 16px;
   padding: 24px 24px 20px;
   border-bottom: 1px solid var(--line);
-  background: var(--white);
+  background: var(--surface-1);
 }
 
 .hub-skill-detail-pattern {
@@ -299,8 +319,8 @@
   left: -120px;
   width: 336px;
   height: 336px;
-  border-radius: 999px;
-  background: repeating-radial-gradient(circle, transparent 0 18px, var(--gray-200) 19px 20px);
+  border-radius: var(--radius-full);
+  background: repeating-radial-gradient(circle, transparent 0 18px, var(--surface-3) 19px 20px);
   opacity: 0.45;
   pointer-events: none;
 }
@@ -313,10 +333,10 @@
   justify-content: center;
   width: 48px;
   height: 48px;
-  border: 1px solid var(--gray-200);
-  border-radius: 10px;
-  background: var(--white);
-  color: var(--gray-700);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+  color: var(--text-1);
   box-shadow: var(--shadow-xs);
 }
 
@@ -330,8 +350,8 @@
 }
 
 .hub-skill-detail-copy :global(.csg-dialog-title) {
-  color: var(--gray-900);
-  font-size: 18px;
+  color: var(--text-1);
+  font-size: var(--type-body-lg);
   font-weight: 500;
   line-height: 28px;
 }
@@ -339,9 +359,9 @@
 .hub-skill-detail-copy :global(.csg-dialog-description) {
   max-width: 100%;
   margin: 0;
-  color: var(--gray-600);
-  font-size: 14px;
-  font-weight: 300;
+  color: var(--muted);
+  font-size: var(--type-body);
+  font-weight: 400;
   line-height: 22px;
 }
 
@@ -363,27 +383,27 @@
   height: 20px;
   padding: 2px;
   border: 0;
-  border-radius: 12px;
-  background: var(--brand-600);
+  border-radius: var(--radius-full);
+  background: var(--primary);
 }
 
 .hub-skill-enable-switch span {
   width: 16px;
   height: 16px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--white);
   box-shadow: var(--shadow-sm);
 }
 
 .hub-skill-detail-icon-button,
 .hub-skill-detail-tools :global(.csg-dialog-close) {
-  --btn-height: 40px;
-  --btn-min-width: 40px;
+  --btn-height: var(--button-height-md);
+  --btn-min-width: var(--button-height-md);
   --btn-padding-x: 0;
-  width: 40px;
-  min-width: 40px;
-  border-radius: 8px;
-  color: var(--gray-500);
+  width: var(--button-height-md);
+  min-width: var(--button-height-md);
+  border-radius: var(--radius-md);
+  color: var(--muted);
 }
 
 .hub-skill-detail-body {
@@ -408,10 +428,10 @@
   max-height: min(598px, calc(100dvh - 260px));
   overflow: auto;
   padding: 16px;
-  border: 1px solid var(--gray-400);
-  border-radius: 16px;
-  background: var(--gray-50);
-  color: var(--gray-700);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  color: var(--text-2);
 }
 
 .hub-skill-document-panel pre {
@@ -422,7 +442,7 @@
 
 .hub-skill-document-panel code {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 1.55;
 }
 
@@ -430,8 +450,8 @@
   display: grid;
   min-height: 220px;
   place-items: center;
-  color: var(--gray-500);
-  font-size: 14px;
+  color: var(--muted);
+  font-size: var(--type-body);
 }
 
 .hub-skill-detail-actions {
@@ -441,7 +461,7 @@
   gap: 16px;
   padding: 24px;
   border-top: 0;
-  background: var(--white);
+  background: var(--surface-1);
 }
 
 .hub-skill-detail-actions :global(.btn-danger) {
@@ -453,50 +473,6 @@
   --btn-min-width: 0;
   --btn-padding-x: 16px;
   gap: 6px;
-}
-
-:root[data-theme="dark"] .hub-skill-list-heading h1,
-:root[data-theme="dark"] .hub-skill-card-title {
-  color: var(--gray-100);
-}
-
-:root[data-theme="dark"] .hub-skill-list-count-badge {
-  border-color: color-mix(in srgb, var(--success-600) 36%, var(--line));
-  background: color-mix(in srgb, var(--success-600) 14%, var(--surface));
-  color: var(--gray-200);
-}
-
-:root[data-theme="dark"] .hub-skill-list-count-badge::before {
-  background: var(--success-500);
-}
-
-:root[data-theme="dark"] .hub-skill-list-heading p,
-:root[data-theme="dark"] .hub-skill-card-description {
-  color: var(--gray-400);
-}
-
-:root[data-theme="dark"] .hub-skill-detail-dialog,
-:root[data-theme="dark"] .hub-skill-detail-header,
-:root[data-theme="dark"] .hub-skill-detail-actions {
-  background: var(--gray-900);
-}
-
-:root[data-theme="dark"] .hub-skill-search-input::placeholder {
-  color: var(--input-text-placeholder);
-}
-
-:root[data-theme="dark"] .hub-skill-detail-copy :global(.csg-dialog-title) {
-  color: var(--gray-100);
-}
-
-:root[data-theme="dark"] .hub-skill-detail-copy :global(.csg-dialog-description) {
-  color: var(--gray-400);
-}
-
-:root[data-theme="dark"] .hub-skill-detail-icon,
-:root[data-theme="dark"] .hub-skill-document-panel {
-  background: var(--gray-950);
-  color: var(--gray-200);
 }
 
 @media (max-width: 720px) {
@@ -519,4 +495,14 @@
   .hub-skill-detail-actions {
     padding: 20px;
   }
+}
+
+.hub-skill-delete-button {
+  --btn-height: 36px;
+  --btn-min-width: 0;
+  --btn-padding-x: 14px;
+
+  border-radius: 14px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
 }

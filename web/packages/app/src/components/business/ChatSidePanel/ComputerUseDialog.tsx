@@ -7,6 +7,7 @@ import {
   Checkbox,
   Combobox,
   DialogBody,
+  DialogClose,
   DialogFooter,
   DialogCloseButton,
   Field,
@@ -610,19 +611,27 @@ function Desktop({
         {notice === "desktop_screen_permission" || notice === "desktop_input_permission" ? (
           <DesktopPermissionHelp key={room + ":" + notice} room={room} code={notice} t={t} />
         ) : notice ? (
-          <p role="alert">{tr(notice)}</p>
+          <p className={styles.failure} role="alert">
+            {tr(notice)}
+          </p>
         ) : null}
       </DialogBody>
       {shared ? (
         <DialogFooter>
-          <Button variant="outlineDanger" disabled={stopping} onClick={() => void stop?.()}>
+          <Button variant="outlineDanger" loading={stopping} onClick={() => void stop?.()}>
             {tr("stop")}
           </Button>
         </DialogFooter>
       ) : (
         <DialogFooter>
+          <DialogClose asChild>
+            <Button variant="secondaryGray" disabled={busy}>
+              {t("cancel")}
+            </Button>
+          </DialogClose>
           <Button
             variant="primary"
+            loading={busy}
             disabled={busy || approvalExpired || (scope !== "desktop" && !selection?.selection)}
             onClick={() => {
               if (scope === "desktop") void run({ action: "share" });

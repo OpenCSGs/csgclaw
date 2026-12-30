@@ -1,14 +1,16 @@
 .dialog {
   width: min(600px, calc(100vw - 32px));
+  overflow-wrap: anywhere;
 }
 .headerCopy {
+  min-width: 0;
   display: grid;
   gap: var(--space-1);
 }
 .body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--space-3);
 }
 .footer,
 .inlineActions {
@@ -22,6 +24,7 @@
   flex-basis: 100%;
 }
 .submissionActions {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -47,17 +50,24 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.submissionStatus[data-warning="true"] {
-  border-color: var(--notice-warning-border);
-  background: var(--notice-warning-background);
+.submissionStatus[data-tone="warning"] {
+  border-color: var(--warning-border);
+  background: var(--warning-background);
 }
 .submissionStatus > svg {
   flex: 0 0 auto;
   margin-block-start: 2px;
   color: var(--muted);
 }
-.submissionStatus[data-warning="true"] > svg {
+.submissionStatus[data-tone="warning"] > svg {
   color: var(--warning-text);
+}
+.submissionStatus[data-tone="success"] {
+  border-color: var(--success-border);
+  background: var(--success-background);
+}
+.submissionStatus[data-tone="success"] > svg {
+  color: var(--success-text);
 }
 .submissionStatus:empty {
   position: absolute;
@@ -110,7 +120,7 @@
 }
 .attachments {
   display: grid;
-  gap: 10px;
+  gap: var(--space-2-5);
 }
 .attachmentsHead {
   display: flex;
@@ -134,12 +144,13 @@
   font-variant-numeric: tabular-nums;
 }
 .dropzone {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2-5);
   padding: 12px;
   border: 1px dashed var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--panel-soft);
 }
 .dropzoneIcon {
@@ -152,7 +163,7 @@
   color: var(--muted);
 }
 .dropzoneCopy {
-  flex: 1;
+  flex: 1 1 10rem;
   min-width: 0;
 }
 .dropzoneTitle {
@@ -172,20 +183,10 @@
   color: var(--muted);
   font: var(--text-xs-normal);
 }
-.label textarea {
-  width: 100%;
-  resize: vertical;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
-  color: inherit;
-  font: inherit;
-}
 .images {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: var(--space-3);
 }
 .image {
   position: relative;

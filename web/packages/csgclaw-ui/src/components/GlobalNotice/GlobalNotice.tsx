@@ -2,7 +2,9 @@
 import { classNames } from "../../lib/classNames.js";
 import styles from "./GlobalNotice.module.css";
 import { Toast as RadixToast } from "radix-ui";
-import { AlertTriangle, Info, X } from "lucide-react";
+import { X } from "lucide-react";
+import { noticeIcons } from "../../lib/notice.js";
+import { Button } from "../Button/index.js";
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { GlobalNoticeContext } from "./GlobalNoticeContext.js";
@@ -28,7 +30,7 @@ export function GlobalNoticeProvider({
     setNotice({ ...input, id: nextID.current });
   }, []);
   const value = useMemo(() => ({ showNotice }), [showNotice]);
-  const Icon = notice?.tone === "warning" ? AlertTriangle : Info;
+  const Icon = noticeIcons[notice?.tone ?? "info"];
 
   return (
     <GlobalNoticeContext.Provider value={value}>
@@ -37,6 +39,7 @@ export function GlobalNoticeProvider({
         {notice ? (
           <RadixToast.Root
             key={notice.id}
+            data-global-notice={notice.tone ?? "info"}
             className={classNames(
               styles["global-notice"],
               styles[notice.tone ?? "info"],
@@ -44,7 +47,9 @@ export function GlobalNoticeProvider({
             )}
             open
             onOpenChange={(open) => {
-              if (!open) setNotice(null);
+              if (!open) {
+                setNotice((current) => current?.id === notice.id ? null : current);
+              }
             }}
           >
             {notice.icon ?? (
@@ -78,17 +83,17 @@ export function GlobalNoticeProvider({
                   className={styles["global-notice-actions"]}
                 >
                   {notice.dismissLabel && (
-                    <RadixToast.Close type="button">
-                      {notice.dismissLabel}
+                    <RadixToast.Close asChild>
+                      <Button size="sm" variant="tertiaryGray">{notice.dismissLabel}</Button>
                     </RadixToast.Close>
                   )}
                   {notice.action && (
                     <RadixToast.Action
-                      type="button"
+                      asChild
                       altText={notice.action.label}
                       onClick={notice.action.onSelect}
                     >
-                      {notice.action.label}
+                      <Button size="sm" variant="secondaryGray">{notice.action.label}</Button>
                     </RadixToast.Action>
                   )}
                 </div>

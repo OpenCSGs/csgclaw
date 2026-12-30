@@ -1,4 +1,5 @@
 .page {
+  min-width: 0;
   grid-column: 1 / -1;
   grid-row: 1 / -1;
   min-height: 0;
@@ -7,7 +8,7 @@
   display: flex;
   background: var(--panel);
   color: var(--text);
-  --input-text-placeholder: var(--muted);
+  --csgclaw-ui-input-text-placeholder: var(--workspace-search-placeholder);
 }
 .main {
   position: relative;
@@ -23,9 +24,9 @@
   inset-inline-end: 12px;
 }
 .inner {
-  width: min(880px, 100%);
+  width: min(840px, 100%);
   min-width: 0;
-  padding: 44px 32px 56px;
+  padding: 24px 24px 32px;
   margin: auto;
   display: flex;
   flex-direction: column;
@@ -34,14 +35,14 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   text-align: center;
   overflow-wrap: anywhere;
-  margin-bottom: 22px;
+  margin-bottom: 14px;
 }
 .head h1 {
   margin: 0;
-  font-size: 26px;
+  font-size: var(--type-title-lg);
   font-weight: 600;
   line-height: 34px;
   letter-spacing: -0.01em;
@@ -49,45 +50,45 @@
 .head p {
   margin: 0;
   color: var(--muted);
-  font-size: 14px;
+  font-size: var(--type-body);
   line-height: 21px;
 }
 .pane {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 10px;
 }
 .composerGroup {
   position: relative;
 }
 .composer {
-  --composer-content-inset: 16px;
-  container: start-task-composer / inline-size;
+  --composer-content-inset: 12px;
+  --composer-add-control-size: var(--button-height-md);
+  --composer-add-icon-size: 16px;
+  --composer-send-control-size: 32px;
+  --composer-send-icon-size: 16px;
+  position: relative;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--input-border);
-  border-radius: 18px;
-  background: var(--input-background);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
   box-shadow: var(--shadow-xs);
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
 }
-@supports (color: color-mix(in srgb, black, white)) {
-  .composer {
-    border-color: color-mix(in srgb, var(--text) 16%, transparent);
-  }
+.composer:focus-within {
+  border-color: color-mix(in srgb, var(--text-1) 42%, var(--line-strong));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--text-1) 9%, transparent);
 }
-@supports not (color: color-mix(in srgb, black, white)) {
-  .composer:hover {
-    border-color: var(--input-border-hover);
-  }
-  .composer:focus-within {
-    border-color: var(--input-border-focus);
-    outline: 2px solid var(--input-border-focus);
-    outline-offset: 2px;
-  }
+:global(:root[data-theme="dark"]) .composer:focus-within {
+  border-color: color-mix(in srgb, var(--text-1) 30%, var(--line-strong));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-1) 16%, transparent);
 }
 .resourceSearch {
-  min-height: 148px;
-  padding: 16px 16px 8px;
+  min-height: 100px;
+  padding: 10px 12px 6px;
 }
 .mentionAnchor {
   position: absolute;
@@ -95,7 +96,7 @@
   pointer-events: none;
 }
 .mentionPopover {
-  width: min(360px, calc(100vw - 24px));
+  width: var(--radix-popover-trigger-width, min(360px, calc(100vw - 24px)));
   border: 0;
   background: transparent;
   box-shadow: none;
@@ -111,7 +112,7 @@
 .mentionStatus {
   padding: 12px;
   border: 1px solid var(--input-border);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--input-background);
   box-shadow: var(--shadow-xs);
   overflow-wrap: anywhere;
@@ -135,8 +136,8 @@
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 6px;
-  min-height: 148px;
-  padding: 16px var(--composer-content-inset) 8px;
+  min-height: 100px;
+  padding: 10px var(--composer-content-inset) 6px;
 }
 .actionSuggestions {
   display: flex;
@@ -195,7 +196,7 @@
   display: block;
   width: 100%;
   min-width: 0;
-  min-height: 116px;
+  min-height: 72px;
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -203,9 +204,8 @@
   box-shadow: none;
   color: var(--text);
   font: inherit;
-  font-size: 15.5px;
-  line-height: var(--text-lg-line-height);
-  text-indent: var(--prompt-first-line-indent, 0px);
+  font-size: var(--type-body-lg);
+  line-height: 25px;
   resize: none;
   white-space: pre-wrap;
   overflow-wrap: break-word;
@@ -228,17 +228,12 @@
 }
 .promptEditor[data-highlighted] textarea::selection {
   color: transparent;
-  background: color-mix(in srgb, var(--primary) 30%, transparent);
+  background: color-mix(in srgb, var(--text-1) 22%, transparent);
 }
-.fileMention {
-  color: var(--primary);
-}
+.fileMention,
 .slashCommand {
   color: var(--mention);
-  padding-inline: var(--command-inline-padding);
-  margin-inline: calc(-1 * var(--command-inline-padding));
-  background: var(--primary-soft);
-  border-radius: var(--radius-sm);
+  font-weight: 600;
 }
 @media (forced-colors: active) {
   .page .composer .promptMirror {
@@ -265,29 +260,32 @@
   gap: 4px;
   padding: 4px 10px 8px;
 }
-.cloudActions .addButton {
-  margin-right: auto;
+
+.actions > :global(.btn) {
+  flex: 0 0 auto;
+}
+
+.actions button:global(.btn) {
+  --btn-height: var(--button-height-md);
+  height: var(--button-height-md);
+  min-height: var(--button-height-md);
 }
 .addButton {
-  --composer-add-control-size: 36px;
+  --composer-add-control-size: var(--button-height-md);
   --composer-add-icon-size: 16px;
   flex: 0 0 auto;
   align-self: center;
+}
+.cloudActions .addButton {
+  margin-right: auto;
 }
 .attachmentFeedback {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-top: 6px;
-  color: var(--text-secondary);
-  font-size: 12px;
-}
-.preset {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 12px;
-  color: var(--primary);
+  color: var(--text-2);
+  font-size: var(--type-caption);
 }
 .setup {
   border: 1px solid var(--line);
@@ -299,27 +297,15 @@
 .setup p {
   margin: 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--type-caption);
 }
 .setup > button {
   justify-self: start;
 }
 .error {
   color: var(--danger);
-  font-size: 13px;
+  font-size: var(--type-caption);
   margin: 0;
-}
-.emptyRoom {
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-.emptyRoomHint {
-  color: var(--muted);
-  font-size: 12px;
 }
 .examples {
   margin-top: 34px;
@@ -329,7 +315,7 @@
   align-items: center;
   gap: 10px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 .examples > span {
   flex-shrink: 0;
@@ -348,14 +334,14 @@
   overflow-wrap: anywhere;
   padding: 5px 12px 5px 9px;
   border: 1px solid var(--line);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--muted);
+  border-radius: var(--radius-full);
+  background: var(--surface-1);
+  color: var(--text-2);
   display: inline-flex;
   align-items: center;
   gap: 6px;
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--type-caption);
   line-height: 20px;
   cursor: pointer;
 }
@@ -364,9 +350,9 @@
   color: var(--primary);
 }
 .chip:hover {
-  border-color: var(--primary);
+  border-color: var(--line-strong);
   color: var(--text);
-  background: var(--primary-soft);
+  background: var(--surface-2);
 }
 .examplesClose {
   flex: 0 0 24px;
@@ -375,10 +361,17 @@
   color: var(--muted);
   display: grid;
   place-items: center;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   width: 24px;
   height: 24px;
   cursor: pointer;
+}
+@media (pointer: coarse) {
+  .examplesClose {
+    flex-basis: 44px;
+    width: 44px;
+    height: 44px;
+  }
 }
 @media (max-width: 960px) {
   .inner {
@@ -401,4 +394,71 @@
   align-items: center;
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+
+.quickActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding-inline: 2px;
+}
+button.quickAction[data-csg-control] {
+  --btn-min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 3px 12px 3px 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
+  background: var(--surface-1);
+  color: var(--text-2);
+  font: var(--text-sm-medium);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+button.quickAction[data-csg-control]:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  background: var(--surface-2);
+  color: var(--text);
+}
+button.quickAction[data-csg-control]:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+button.quickAction[data-csg-control]:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.quickActionIcon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-full);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  overflow: hidden;
+}
+.quickActionIcon img {
+  width: 15px;
+  height: 15px;
+  object-fit: contain;
+}
+.quickAction :global(.btn-content) {
+  gap: 7px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .actions,
+  .actions * {
+    transition-property: none;
+  }
 }

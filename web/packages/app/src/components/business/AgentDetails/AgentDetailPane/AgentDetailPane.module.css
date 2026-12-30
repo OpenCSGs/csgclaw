@@ -38,12 +38,12 @@
   align-items: center;
   justify-content: center;
   padding: 0 7px;
-  border: 1px solid var(--gray-200);
-  border-radius: 999px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
   background: var(--gray-50);
-  color: var(--gray-600);
+  color: var(--muted);
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-weight: 600;
   line-height: 18px;
   font-variant-numeric: tabular-nums;
@@ -96,8 +96,8 @@
 }
 
 :root[data-theme="dark"] .agent-profile-section-tab-count {
-  border-color: rgba(208, 213, 221, 0.16);
-  background: rgba(208, 213, 221, 0.08);
+  border-color: var(--line-strong);
+  background: var(--surface-2);
   color: var(--gray-300);
 }
 

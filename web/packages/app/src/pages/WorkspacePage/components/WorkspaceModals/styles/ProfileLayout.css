@@ -30,8 +30,8 @@
 
 .profile-section-title {
   color: var(--muted);
-  font-size: 11px;
-  font-weight: 780;
+  font-size: var(--type-micro);
+  font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -42,29 +42,21 @@
 }
 
 .profile-section-heading .profile-section-title {
-  color: var(--gray-700);
+  color: var(--text-1);
   font: var(--text-lg-medium);
   letter-spacing: 0;
   text-transform: none;
 }
 
 .profile-modal.agent-modal .profile-section-heading .profile-section-title {
-  font-size: 16px;
+  font-size: var(--type-body-lg);
   line-height: 24px;
-}
-
-:root[data-theme="dark"] .profile-modal.agent-modal .profile-section-heading .profile-section-title {
-  color: var(--gray-200);
 }
 
 .profile-section-description {
   margin: 0;
-  color: var(--gray-600);
+  color: var(--muted);
   font: var(--text-sm-light);
-}
-
-:root[data-theme="dark"] .profile-modal.agent-modal .profile-section-description {
-  color: var(--gray-300);
 }
 
 .agent-section-form {
@@ -79,7 +71,7 @@
   height: auto;
   padding: 0;
   overflow: hidden;
-  border: 1px solid var(--gray-200);
+  border: 1px solid var(--line);
   border-radius: var(--radius-xl);
   background: var(--white);
   box-shadow: var(--shadow-xs);
@@ -142,7 +134,7 @@
 
 .agent-advanced-summary:focus-visible {
   border-radius: var(--radius-sm);
-  outline: 2px solid var(--input-border-focus);
+  outline: 1px solid var(--focus-border);
   outline-offset: var(--space-1);
 }
 
@@ -226,9 +218,9 @@
   justify-content: space-between;
   gap: var(--space-4);
   padding: 12px 14px;
-  border: 1px solid color-mix(in oklab, var(--brand-500) 26%, var(--line));
-  border-radius: var(--radius-md);
-  background: color-mix(in oklab, var(--brand-500) 8%, var(--field));
+  border: 1px solid var(--info-border);
+  border-radius: var(--radius-lg);
+  background: var(--info-background);
   flex-wrap: wrap;
 }
 
@@ -257,8 +249,8 @@
 }
 
 .agent-runtime-install-notice.is-error {
-  border-color: color-mix(in oklab, var(--error-500) 28%, var(--line));
-  background: color-mix(in oklab, var(--error-500) 9%, var(--field));
+  border-color: var(--danger-border);
+  background: var(--danger-background);
 }
 
 .profile-modal.agent-modal .field-hint:where(:not([data-csg-field-part])) {
@@ -316,7 +308,7 @@
   margin: 0;
   padding: 9px 11px;
   border-radius: var(--radius-md);
-  color: var(--error-700);
+  color: var(--danger-text);
   font-size: var(--text-xs-size);
   font-weight: var(--font-weight-semibold);
   line-height: 1.35;
@@ -329,8 +321,8 @@
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 10px;
   align-items: center;
-  min-height: 40px;
-  padding: var(--space-2) 10px;
+  min-height: 32px;
+  padding: 5px 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--field);
@@ -340,11 +332,11 @@
   width: 9px;
   height: 9px;
   border-radius: var(--radius-full);
-  background: var(--warning-500);
+  background: var(--warning-text);
 }
 
 .auth-status-row.connected .auth-status-dot {
-  background: var(--success-600);
+  background: var(--success-text);
 }
 
 .auth-status-message {
@@ -381,10 +373,10 @@
   display: flex;
   align-items: center;
   min-width: 0;
-  padding: 9px 11px;
+  padding: 5px 10px;
   color: color-mix(in oklab, var(--text) 54%, var(--muted));
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 13px;
+  font-size: var(--type-caption);
   line-height: 1;
   pointer-events: none;
 }
@@ -392,7 +384,7 @@
 .api-key-mask-prefix {
   flex: 0 0 auto;
   color: var(--muted);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .api-key-mask-dots {
@@ -400,8 +392,8 @@
   min-width: 0;
   margin-left: 1px;
   color: var(--text);
-  font-size: 16px;
-  font-weight: 900;
+  font-size: var(--type-body-lg);
+  font-weight: 600;
   letter-spacing: 0.08em;
   overflow: hidden;
   text-overflow: clip;
@@ -412,40 +404,42 @@
   .field:where(:not([data-csg-field]))
   input:where(:not([data-csg-control])):not([type="checkbox"], [type="radio"]),
 .profile-section .field:where(:not([data-csg-field])) select:where(:not([data-csg-control])) {
-  min-height: 38px;
-  padding: 9px 11px;
-  font-size: 13px;
+  height: 32px;
+  min-height: 32px;
+  padding: 5px 10px;
+  font-size: var(--type-body);
+  line-height: 20px;
 }
 
 .profile-section .field:where(:not([data-csg-field])) textarea:where(:not([data-csg-control])).compact-textarea {
-  min-height: 116px;
-  padding: var(--textarea-padding-md);
-  font-size: 16px;
-  font-weight: 300;
-  line-height: 24px;
+  min-height: 76px;
+  padding: 8px 10px;
+  font-size: var(--type-body);
+  font-weight: 400;
+  line-height: 20px;
 }
 
 .profile-modal.agent-modal
   .field:where(:not([data-csg-field])):has(textarea:where(:not([data-csg-control])))
   > .field-hint:where(:not([data-csg-field-part])) {
-  color: var(--gray-600);
-  font-size: 14px;
-  font-weight: 300;
+  color: var(--muted);
+  font-size: var(--type-body);
+  font-weight: 400;
   line-height: 22px;
 }
 
 .profile-section .field:where(:not([data-csg-field])) textarea:where(:not([data-csg-control])).compact-json {
-  min-height: 132px;
+  min-height: 112px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 
 .compact-toggle-row {
-  min-height: 38px;
+  min-height: 32px;
   grid-template-columns: auto 1fr;
   align-self: end;
   margin: 0;
-  padding: 9px 11px;
+  padding: 5px 10px;
 }
 
 .profile-model-row {
@@ -455,7 +449,7 @@
 }
 
 .profile-refresh {
-  height: 48px;
+  height: 32px;
   margin-top: 18px;
   white-space: nowrap;
 }
@@ -477,12 +471,12 @@
   gap: 12px;
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--field);
 }
 
 .detection-row span {
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .detection-row.ok span {
@@ -490,7 +484,7 @@
 }
 
 .detection-row.failed span {
-  color: var(--warning-700);
+  color: var(--warning-text);
 }
 
 .detection-row small {
@@ -509,7 +503,7 @@
   gap: 12px;
   padding: 14px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--surface);
 }
 
@@ -519,7 +513,7 @@
   justify-content: space-between;
   gap: 16px;
   color: var(--muted);
-  font-size: 14px;
+  font-size: var(--type-body);
   line-height: 20px;
 }
 

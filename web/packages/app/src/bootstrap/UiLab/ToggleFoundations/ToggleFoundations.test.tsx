@@ -27,6 +27,8 @@ describe("ToggleFoundations", () => {
     await user.click(demo.getByRole("button", { name: "重置示例" }));
     expect(toggle).not.toBeChecked();
     expect(toggle).toBeEnabled();
+    expect(toggle).toHaveAttribute("data-size", "md");
+    expect(demo.getByRole("combobox", { name: "开关类型" })).toHaveTextContent("Default");
   });
 
   it("edits labels, hides supporting text and provides all eight source states per selection", async () => {

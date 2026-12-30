@@ -2,7 +2,7 @@
   position: fixed;
   inset: 0;
   z-index: 2000;
-  background: #f4f5ee;
+  background: var(--bg);
   pointer-events: auto;
   -webkit-app-region: no-drag;
   color-scheme: light;
@@ -32,9 +32,22 @@
   z-index: 1;
 }
 
+.close button {
+  --btn-padding-x: calc(var(--space-2-5) - 1px);
+  --btn-font-size: var(--type-caption);
+  --btn-font-weight: var(--font-weight-normal);
+  --btn-line-height: var(--type-micro-line-height);
+}
+
 @media (max-width: 560px) {
   .close {
     top: 30px;
     right: max(18px, calc(var(--desktop-window-controls-width, 0px) + 16px));
+  }
+}
+
+@media (pointer: coarse) {
+  .close button {
+    min-height: 44px;
   }
 }

@@ -1,33 +1,34 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
-import { FileTypeIcon } from "@/components/business/FileTypeIcon";
+import { render } from "@testing-library/react";
+import { FileTypeIcon, FolderIcon } from "@/components/business/FileTypeIcon";
 
 describe("FileTypeIcon", () => {
-  it("uses the Figma folder icon without a document page or generic mark", () => {
-    const { container } = render(<FileTypeIcon isFolder />);
-
+  it.each([
+    ["README.md", "text", "file-text"],
+    ["folder/report.PDF", "document", "file-text"],
+    ["table.xlsx", "spreadsheet", "file-spreadsheet"],
+    ["deck.pptx", "presentation", "presentation"],
+    ["photo.png", "image", "file-image"],
+    ["video.mp4", "video", "file-play"],
+    ["music.mp3", "audio", "file-headphone"],
+    ["archive.tar.gz", "archive", "file-archive"],
+    ["C:\\folder\\index.js", "code", "file-code"],
+    ["unknown.bin", "file", "file"],
+    ["no-extension", "file", "file"],
+    ["file.constructor", "file", "file"],
+  ])("uses a decorative Lucide glyph for %s", (name, kind, glyph) => {
+    const { container } = render(<FileTypeIcon name={name} />);
     expect(container.firstElementChild).toHaveAttribute("aria-hidden", "true");
-    expect(container.querySelector("img")).not.toBeInTheDocument();
+    expect(container.firstElementChild).toHaveAttribute("data-kind", kind);
+    expect(container.querySelector("svg")).toHaveClass("lucide-" + glyph);
+    expect(container.querySelector("img")).toBeNull();
   });
 
-  it("uses a format-specific label instead of the generic document mark for Markdown", () => {
-    const { container } = render(<FileTypeIcon name="README.md" />);
-
-    expect(screen.getByText("MD")).toBeInTheDocument();
-    expect(container.querySelectorAll("img")).toHaveLength(1);
-  });
-
-  it("uses the matching SVG automatically when an asset exists for the extension", () => {
-    render(<FileTypeIcon name="snippet.js" />);
-
-    expect(screen.getByText("JS")).toBeInTheDocument();
-    expect(document.querySelectorAll("img")).toHaveLength(1);
-  });
-
-  it("keeps generic marks for formats without a dedicated icon", () => {
-    const { container } = render(<FileTypeIcon name="notes.odt" />);
-
-    expect(screen.queryByText("ODT")).not.toBeInTheDocument();
-    expect(container.querySelectorAll("img")).toHaveLength(2);
+  it("falls back to media type and prioritizes a folder over both filename and media type", () => {
+    const { container, rerender } = render(<FileTypeIcon name="download" mediaType="IMAGE/PNG" />);
+    expect(container.firstElementChild).toHaveAttribute("data-kind", "image");
+    rerender(<FileTypeIcon name="photo.png" mediaType="image/png" isFolder />);
+    expect(container.querySelector("svg")).toHaveClass("lucide-folder");
+    rerender(<FolderIcon size={16} />);
+    expect(container.querySelector("svg")).toHaveAttribute("width", "16");
   });
 });

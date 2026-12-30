@@ -57,3 +57,7 @@ describe("workspace sidebar dimensions", () => {
     expect(normalizeStoredPrimarySidebarWidth("320")).toBe(300);
   });
 });
+
+it("reserves only the 64px rail when the workspace sidebar is collapsed", () => {
+  expect(SidebarWidth.collapsedPrimary).toBe(64);
+});

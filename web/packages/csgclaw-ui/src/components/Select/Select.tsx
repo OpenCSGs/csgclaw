@@ -97,6 +97,25 @@ export type SelectContentProps = ComponentPropsWithoutRef<typeof RadixSelect.Con
   portalContainer?: ComponentPropsWithoutRef<typeof RadixSelect.Portal>["container"];
 };
 
+// Radix hides the trigger's background from screen readers while the list is
+// open. Keep the same region out of the tab order until focus returns.
+function isolateSelectBackground(viewport: HTMLDivElement | null) {
+  const list = viewport?.closest('[role="listbox"]');
+  if (!list?.id || !list.isConnected) return;
+  let background: HTMLElement | null = null;
+  const frame = requestAnimationFrame(() => {
+    const trigger = list.ownerDocument.querySelector(`[aria-controls="${CSS.escape(list.id)}"][data-csg-control="select"]`);
+    const region = trigger?.closest<HTMLElement>('[data-aria-hidden][aria-hidden="true"]');
+    if (!region || region.inert || region.contains(list)) return;
+    background = region;
+    region.inert = true;
+  });
+  return () => {
+    cancelAnimationFrame(frame);
+    if (background) background.inert = false;
+  };
+}
+
 export const SelectContent = forwardRef<ComponentRef<typeof RadixSelect.Content>, SelectContentProps>(
   function SelectContent(
     { children, className, header, portalContainer, position = "popper", sideOffset = 6, ...props },
@@ -108,11 +127,19 @@ export const SelectContent = forwardRef<ComponentRef<typeof RadixSelect.Content>
           ref={ref}
           className={classNames(styles["csg-select-content"], className)}
           position={position}
+          collisionPadding={12}
           sideOffset={sideOffset}
           {...props}
         >
           {header}
-          <RadixSelect.Viewport className={styles["csg-select-viewport"]}>{children}</RadixSelect.Viewport>
+          <RadixSelect.Viewport
+            ref={isolateSelectBackground}
+            className={styles["csg-select-viewport"]}
+            role="group"
+            tabIndex={0}
+          >
+            {children}
+          </RadixSelect.Viewport>
         </RadixSelect.Content>
       </RadixSelect.Portal>
     );

@@ -17,7 +17,15 @@ import {
   StepsFoundations,
 } from "./NavigationFoundations/NavigationFoundations";
 import { LabLocaleProvider, useLabTranslation } from "./LabLocale";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type MouseEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Plus } from "lucide-react";
 import {
   Button,
@@ -33,6 +41,7 @@ import {
   DialogTitle,
   EmptyState,
   Field,
+  InlineNotice,
   PanelHeader,
   SegmentedControl,
   Select,
@@ -164,6 +173,14 @@ function UiLabContent() {
   const [model, setModel] = useState("qwen-3.5");
   const [reasoning, setReasoning] = useState("");
   const [dialog, setDialog] = useState(false);
+  const dialogOpener = useRef<HTMLButtonElement | null>(null);
+  const resetModel = useRef<HTMLButtonElement>(null);
+  function openDialog(event: MouseEvent<HTMLButtonElement>) {
+    dialogOpener.current = event.currentTarget;
+    setDialog(true);
+  }
+  const [dialogModel, setDialogModel] = useState("model-1");
+  const [addedModel, setAddedModel] = useState("");
   const [cloudPrivacyDialog, setCloudPrivacyDialog] = useState(false);
   const [error, setError] = useState(false);
   const [showDemoConversation, setShowDemoConversation] = useState(true);
@@ -342,7 +359,7 @@ function UiLabContent() {
               </UiLabPanel>
               <UiLabPanel id="secondary-gray" active={destination} visible={isVisible("secondary-gray")}>
                 <section className={styles.card} id="secondary-gray">
-                  <h2>{labText("Secondary gray · Figma")}</h2>
+                  <h2>{labText("Secondary gray · v1.2")}</h2>
                   <div className={canvasStyles.previewCanvas}>
                     <p className={styles.intro}>
                       {labText("Default, leading icon, disabled, loading, icon only and navigation.")}
@@ -358,10 +375,10 @@ function UiLabContent() {
                         <Button size={size} disabled>
                           {labText("登录账号")}
                         </Button>
-                        <Button size={size} loading loadingLabel={`Saving ${size}`}>
+                        <Button size={size} loading loadingLabel={`${labText("Saving")} ${size}`}>
                           {labText("登录账号")}
                         </Button>
-                        <IconButton size={size} icon={<Plus />} label={`Add ${size}`} />
+                        <IconButton size={size} icon={<Plus />} label={`${labText("Add item")} ${size}`} />
                         <LinkButton size={size} href="#selection-controls">
                           {labText("View items")}
                         </LinkButton>
@@ -399,7 +416,7 @@ function UiLabContent() {
                       </Field>
                     </div>
                     <label className={styles.row}>
-                      <input type="checkbox" checked={error} onChange={(event) => setError(event.target.checked)} />
+                      <Checkbox checked={error} onCheckedChange={(next) => setError(next === true)} />
                       {labText("Show validation errors")}
                     </label>
                     <FieldHelpTooltip
@@ -500,6 +517,7 @@ function UiLabContent() {
                           value={value}
                           onValueChange={setValue}
                           options={options}
+                          placeholder={labText("Choose a model")}
                           searchPlaceholder={labText("Search models")}
                           emptyLabel={labText("No matching models")}
                         />
@@ -558,12 +576,29 @@ function UiLabContent() {
                 <section className={styles.card} id="dialogs-and-empty">
                   <h2>{labText("Dialog and empty state")}</h2>
                   <div className={canvasStyles.previewCanvas}>
-                    <Button onClick={() => setDialog(true)}>{labText("Open nested dialog")}</Button>
-                    <EmptyState
-                      title={labText("No items yet")}
-                      description={labText("Add an item to see it here.")}
-                      actions={<Button variant="secondaryGray">{labText("Add item")}</Button>}
-                    />
+                    <Button onClick={openDialog}>{labText("Open nested dialog")}</Button>
+                    {addedModel ? (
+                      <InlineNotice
+                        tone="success"
+                        action={
+                          <Button ref={resetModel} size="sm" onClick={() => setAddedModel("")}>
+                            {labText("重置示例")}
+                          </Button>
+                        }
+                      >
+                        {options.find((item) => item.value === addedModel)?.label}
+                      </InlineNotice>
+                    ) : (
+                      <EmptyState
+                        title={labText("No items yet")}
+                        description={labText("Add an item to see it here.")}
+                        actions={
+                          <Button variant="primary" onClick={openDialog}>
+                            {labText("Add item")}
+                          </Button>
+                        }
+                      />
+                    )}
                   </div>
                 </section>
                 <section className={styles.card}>
@@ -621,7 +656,17 @@ function UiLabContent() {
               </Button>
             )}
             <DialogRoot open={dialog} onOpenChange={setDialog}>
-              <DialogContent aria-describedby={undefined}>
+              <DialogContent
+                aria-describedby={undefined}
+                scrollBody
+                onCloseAutoFocus={(event) => {
+                  const target = dialogOpener.current?.isConnected ? dialogOpener.current : resetModel.current;
+                  if (target) {
+                    event.preventDefault();
+                    target.focus({ preventScroll: true });
+                  }
+                }}
+              >
                 <DialogHeader>
                   <DialogTitle>{labText("Nested selection")}</DialogTitle>
                   <DialogCloseButton label={labText("Close dialog")} />
@@ -629,8 +674,8 @@ function UiLabContent() {
                 <DialogBody>
                   <Field label={labText("Dialog model")} required>
                     <Combobox
-                      value={value}
-                      onValueChange={setValue}
+                      value={dialogModel}
+                      onValueChange={setDialogModel}
                       options={options}
                       searchPlaceholder={labText("Search dialog models")}
                       emptyLabel={labText("No matches")}
@@ -638,7 +683,16 @@ function UiLabContent() {
                       name="model"
                     />
                   </Field>
-                  <Button>{labText("Next dialog field")}</Button>
+                  <Button
+                    variant="primary"
+                    disabled={!dialogModel}
+                    onClick={() => {
+                      setAddedModel(dialogModel);
+                      setDialog(false);
+                    }}
+                  >
+                    {labText("Add item")}
+                  </Button>
                 </DialogBody>
               </DialogContent>
             </DialogRoot>

@@ -81,6 +81,7 @@ export const ConversationHeader = memo(function ConversationHeader({
   const messageCountLabel =
     visibleCount === selectedMessageCount ? String(selectedMessageCount) : `${visibleCount}/${selectedMessageCount}`;
   const isDirect = isDirectConversation(conversation);
+  const singleLine = !isDirect || Boolean(conversation.scion_repository);
   const peer = isDirect
     ? conversation.cloud_agent
       ? resolveUserByLocalIdentity(conversation.cloud_agent.user_id, usersById)
@@ -97,35 +98,56 @@ export const ConversationHeader = memo(function ConversationHeader({
       <div className={conversationHeaderStyles["chat-header-main"]}>
         <div className={`chat-title-bar ${conversationHeaderStyles["chat-title-bar"]}`}>
           <div className={`chat-title-row ${conversationHeaderStyles["chat-title-row"]}`}>
-            <div className={`chat-title-group ${conversationHeaderStyles["chat-title-group"]}`}>
-              <div className={`chat-kicker ${conversationHeaderStyles["chat-kicker"]}`}>
-                {headerName ? (
-                  <span className="truncate" title={headerName}>
-                    {headerName}
-                  </span>
-                ) : (
-                  <>
-                    <span>{isDirectConversation(conversation) ? t("directMessagesSection") : t("iaRoomsTab")}</span>
-                    <Tooltip content={messageCountLabel}>
-                      <strong>{messageCountLabel}</strong>
-                    </Tooltip>
-                  </>
-                )}
-                <CollaborationModeBadge conversation={conversation} t={t} />
-              </div>
-              <Tooltip
-                content={conversation.title}
-                contentProps={{
-                  align: "start",
-                  className: conversationHeaderStyles["chat-title-tooltip"],
-                  side: "bottom",
-                  sideOffset: 6,
-                }}
-              >
-                <div className={`chat-title ${conversationHeaderStyles["chat-title"]} truncate`} tabIndex={0}>
-                  {conversation.title}
+            <div
+              className={`chat-title-group ${conversationHeaderStyles["chat-title-group"]} ${singleLine ? conversationHeaderStyles["chat-title-group-single"] : ""}`}
+            >
+              {singleLine ? null : (
+                <div className={`chat-kicker ${conversationHeaderStyles["chat-kicker"]}`}>
+                  {headerName ? (
+                    <span className="truncate" title={headerName}>
+                      {headerName}
+                    </span>
+                  ) : (
+                    <>
+                      <span>{isDirectConversation(conversation) ? t("directMessagesSection") : t("iaRoomsTab")}</span>
+                      <Tooltip content={messageCountLabel}>
+                        <strong>{messageCountLabel}</strong>
+                      </Tooltip>
+                    </>
+                  )}
                 </div>
-              </Tooltip>
+              )}
+              <div className={conversationHeaderStyles.titleLine}>
+                <Tooltip
+                  content={
+                    description ? (
+                      <>
+                        {conversation.title}
+                        <br />
+                        {description}
+                      </>
+                    ) : (
+                      conversation.title
+                    )
+                  }
+                  contentProps={{
+                    align: "start",
+                    className: conversationHeaderStyles["chat-title-tooltip"],
+                    side: "bottom",
+                    sideOffset: 6,
+                  }}
+                >
+                  <div className={`chat-title ${conversationHeaderStyles["chat-title"]} truncate`} tabIndex={0}>
+                    {conversation.title}
+                  </div>
+                </Tooltip>
+                {singleLine ? (
+                  <>
+                    <span className="sr-only chat-kicker">{headerName}</span>
+                    <CollaborationModeBadge conversation={conversation} t={t} />
+                  </>
+                ) : null}
+              </div>
               {showMemberListAction ? (
                 <div ref={memberMenuRef} className={conversationHeaderStyles["header-menu"]}>
                   <Tooltip content={t("membersTitle")}>
@@ -279,9 +301,6 @@ export const ConversationHeader = memo(function ConversationHeader({
             ) : null}
           </div>
         </div>
-        {description ? (
-          <div className={`chat-subtitle ${conversationHeaderStyles["chat-subtitle"]}`}>{description}</div>
-        ) : null}
       </div>
     </PanelHeader>
   );

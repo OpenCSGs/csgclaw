@@ -101,9 +101,11 @@ export function NotificationParticipantDetailPane({
               variant="primary"
               size="md"
               disabled={saving || !draft || !notifierFormIsComplete(draft, item)}
+              loading={saving}
+              loadingLabel={t("agentSavingChanges")}
               onClick={onSave}
             >
-              {saving ? t("profileLoadingModels") : t("agentUpdateSave")}
+              {t("agentUpdateSave")}
             </Button>
             <Button
               variant="secondaryGray"

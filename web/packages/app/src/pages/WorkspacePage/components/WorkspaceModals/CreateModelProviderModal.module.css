@@ -32,16 +32,21 @@
   align-items: center;
   text-align: left;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   padding: 16px;
   color: var(--text);
   background: var(--panel);
   cursor: pointer;
 }
-.brand:hover,
-.brand:focus-visible {
-  border-color: var(--primary);
+.brand:hover {
+  border-color: var(--line-strong);
   background: var(--panel-soft);
+}
+.brand:focus-visible {
+  border-color: var(--focus-border);
+  background: var(--surface-2);
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 .brand img {
   grid-row: span 2;
@@ -140,7 +145,7 @@
 }
 .body a {
   color: var(--primary);
-  font-size: 13px;
+  font-size: var(--type-caption);
 }
 .secret {
   display: flex;
@@ -167,7 +172,7 @@
 .error {
   color: var(--danger);
   margin: 0;
-  font-size: 13px;
+  font-size: var(--type-caption);
 }
 .footer {
   padding: 16px 24px;
@@ -194,4 +199,15 @@
 
 .back {
   flex-shrink: 0;
+}
+
+.backdrop {
+  backdrop-filter: blur(3px) saturate(0.9);
+}
+
+.close:global(.csg-dialog-close) {
+  width: var(--button-height-md);
+  min-width: var(--button-height-md);
+  height: var(--button-height-md);
+  min-height: var(--button-height-md);
 }

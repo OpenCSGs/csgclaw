@@ -2,11 +2,11 @@
   margin: 12px auto;
   width: min(100%, 560px);
   border: 1px solid var(--line);
-  border-radius: var(--radius-md, 10px);
+  border-radius: var(--radius-md);
   padding: 12px 16px;
   background: var(--panel);
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--type-caption);
   overflow-wrap: anywhere;
 }
 .heading {

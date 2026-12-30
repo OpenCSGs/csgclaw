@@ -86,6 +86,7 @@ export function RecurrencePicker({
         <button
           ref={triggerRef}
           type="button"
+          aria-invalid={invalid || undefined}
           className={classNames(styles.trigger, invalid && styles.triggerInvalid)}
           aria-label={t("scheduledTaskRecurrenceLabel")}
           aria-haspopup="dialog"

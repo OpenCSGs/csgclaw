@@ -42,16 +42,16 @@
   align-items: center;
   gap: 12px;
   padding: 12px 8px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   cursor: pointer;
 }
 
 .option:hover {
-  background: var(--gray-50);
+  background: var(--surface-2);
 }
 
 .option:focus-within {
-  outline: 2px solid var(--brand-300);
+  outline: 1px solid var(--focus-border);
   outline-offset: 1px;
 }
 
@@ -59,19 +59,19 @@
   width: 16px;
   height: 16px;
   margin: 0;
-  accent-color: var(--brand-600);
+  accent-color: var(--primary);
 }
 
 .option strong {
-  color: var(--gray-800);
-  font-size: 14px;
+  color: var(--text-1);
+  font-size: var(--type-body);
   font-weight: 500;
   line-height: 20px;
 }
 
 .error {
-  color: var(--error-600);
-  font-size: 13px;
+  color: var(--danger-text);
+  font-size: var(--type-caption);
   line-height: 20px;
 }
 
@@ -85,16 +85,4 @@
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
-}
-
-:root[data-theme="dark"] .option:hover {
-  background: var(--panel-strong);
-}
-
-:root[data-theme="dark"] .option strong {
-  color: var(--gray-100);
-}
-
-:root[data-theme="dark"] .error {
-  color: var(--error-400);
 }

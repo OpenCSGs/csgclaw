@@ -4,8 +4,8 @@
 }
 
 .message-author {
-  font-size: 15px;
-  font-weight: 650;
+  font-size: var(--type-body);
+  font-weight: 600;
 }
 
 .conversation-preview,
@@ -14,7 +14,7 @@
 }
 
 .message-author {
-  font-weight: 680;
+  font-weight: 600;
 }
 
 .message-bubble {
@@ -34,10 +34,4 @@
 
 :global(:root[data-theme="dark"]) .message-row:global(.own) .message-card .message-meta .message-author {
   color: var(--gray-300);
-}
-
-:global(:root[data-theme="dark"]) .message-row:global(.own) .message-bubble {
-  border-color: #3250bd;
-  background: #3250bd;
-  color: #ffffff;
 }

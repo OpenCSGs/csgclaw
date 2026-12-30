@@ -1,63 +1,20 @@
 .toastViewport {
-  position: fixed;
-  top: calc(var(--desktop-titlebar-height, 0px) + 16px);
-  right: 16px;
-  z-index: var(--z-tooltip);
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 10px;
-  width: min(420px, calc(100vw - 32px));
   max-width: 420px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 
 .toastRoot {
-  position: relative;
-  width: 100%;
-  border: 1px solid color-mix(in oklab, var(--line) 75%, var(--surface) 25%);
-  border-radius: 14px;
-  background:
-    linear-gradient(
-      125deg,
-      color-mix(in oklab, var(--surface) 88%, white 12%),
-      color-mix(in oklab, var(--surface) 96%, black 4%)
-    ),
-    var(--surface);
-  color: var(--text);
-  box-shadow:
-    0 18px 44px color-mix(in oklab, var(--shadow) 18%, transparent),
-    inset 0 1px 0 color-mix(in oklab, #ffffff 16%, transparent);
-  list-style: none;
-  backdrop-filter: blur(2px);
-  padding: 12px 12px 12px 14px;
   display: flex;
-  align-items: center;
-  gap: 10px;
-  overflow: hidden;
-  isolation: isolate;
-  animation: toastEnter 200ms cubic-bezier(0.2, 1, 0.2, 1) both;
-}
-
-.toastRoot::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: linear-gradient(
-    120deg,
-    color-mix(in oklab, var(--success-50) 22%, transparent),
-    transparent 55%,
-    color-mix(in oklab, var(--brand-100) 22%, transparent)
-  );
-  opacity: 0.3;
+  align-items: flex-start;
+  gap: var(--space-2-5);
+  padding: var(--space-3);
+  border: 1px solid var(--success-border);
+  border-radius: var(--radius-lg);
+  background: var(--success-background);
+  color: var(--text);
+  animation: toastEnter 160ms ease-out;
 }
 
 .toastBody {
-  position: relative;
-  z-index: 1;
   min-width: 0;
   display: grid;
   grid-template-columns: 36px 1fr;
@@ -69,7 +26,7 @@
 .toastAvatar {
   width: 34px;
   height: 34px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--line);
   display: inline-flex;
   align-items: center;
@@ -88,24 +45,25 @@
 .toastAvatar :global(.agent-avatar-fallback) {
   width: 100%;
   height: 100%;
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-size: 12px;
-  font-weight: 700;
-  color: var(--brand-700);
-  background: color-mix(in oklab, var(--brand-100) 30%, transparent);
+  font-weight: var(--font-weight-semibold);
+  color: var(--success-text);
+  background: var(--panel);
 }
 
 .toastText {
+  overflow-wrap: anywhere;
   min-width: 0;
   display: grid;
 }
 
 .toastTitle {
   font-size: 13px;
-  font-weight: 700;
+  font-weight: var(--font-weight-semibold);
   letter-spacing: 0.01em;
   color: var(--text);
 }
@@ -118,14 +76,12 @@
 }
 
 .toastClose {
-  position: relative;
-  z-index: 1;
-  align-self: flex-start;
-  margin-left: 8px;
-  width: 24px;
-  height: 24px;
+  flex: none;
+  width: var(--button-height-sm);
+  height: var(--button-height-sm);
+  padding: 0;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-md);
   color: var(--muted);
   background: transparent;
   display: inline-flex;
@@ -135,12 +91,12 @@
 }
 
 .toastClose:hover {
-  background: color-mix(in oklab, var(--surface) 86%, black 14%);
+  background: var(--control-hover-background);
   color: var(--text);
 }
 
 .toastClose:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--primary) 50%, transparent);
+  outline: 2px solid var(--focus-border);
   outline-offset: 2px;
 }
 

@@ -121,6 +121,34 @@ describe("ProfilePreviewPopover", () => {
     expect(left).toBeGreaterThan(anchorRect.right);
   });
 
+  it("keeps actions inside the viewport for a long name at the bottom right", () => {
+    const anchorRect = {
+      top: window.innerHeight - 32,
+      right: window.innerWidth,
+      bottom: window.innerHeight,
+      left: window.innerWidth - 32,
+    };
+    const onOpenAgent = vi.fn();
+    render(
+      <ProfilePreviewPopover
+        previewRef={createRef<HTMLElement>()}
+        agent={{ id: "agent-1", name: "Builder".repeat(40), role: "worker", status: "running" }}
+        user={{ id: "u-builder" }}
+        anchorRect={anchorRect}
+        t={t}
+        onClose={vi.fn()}
+        onOpenAgent={onOpenAgent}
+        onOpenDM={vi.fn()}
+      />,
+    );
+
+    const preview = screen.getByRole("dialog", { name: "Profile preview" });
+    expect(parseFloat(preview.style.left) + parseFloat(preview.style.width)).toBeLessThan(anchorRect.left);
+    expect(parseFloat(preview.style.top)).toBeLessThanOrEqual(window.innerHeight - 420 - 16);
+    within(preview).getByRole("button", { name: "Open" }).click();
+    expect(onOpenAgent).toHaveBeenCalledOnce();
+  });
+
   it("shows compact agent runtime/provider/model fields with reasoning in model", () => {
     render(
       <ProfilePreviewPopover

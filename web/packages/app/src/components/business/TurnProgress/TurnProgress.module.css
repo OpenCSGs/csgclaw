@@ -13,13 +13,17 @@
   box-shadow: none;
 }
 
+.historyToggle {
+  margin: 0 0 8px 32px;
+}
+
 .shell button.heading,
 .shell button.summaryToggle,
 .shell button.toolToggle {
   --btn-height: auto;
   --btn-min-width: 0;
   --btn-padding-x: 0;
-  --btn-font-size: 14px;
+  --btn-font-size: var(--type-body);
   --btn-line-height: 22px;
   height: auto;
   min-height: 0;
@@ -128,10 +132,6 @@
 
 .body {
   margin-bottom: 20px;
-}
-
-.historyToggle {
-  margin: 0 0 8px 32px;
 }
 
 .shell button.summaryToggle,
@@ -274,8 +274,9 @@
 
 .shell button.toolToggle {
   width: 100%;
-  padding-block: 5px;
-  padding-inline: 0 6px;
+  padding: 9px 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
 }
 
 .toolToggle > :global(.btn-content) {
@@ -337,7 +338,10 @@
 }
 
 .toolDetails {
-  position: relative;
+  margin: 0 0 10px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--panel-strong);
 }
 
 .detailSection + .detailSection {
@@ -349,14 +353,14 @@
 .detailLabel {
   display: block;
   margin-bottom: 5px;
-  font-size: 12px;
+  font-size: var(--type-caption);
   color: var(--muted);
 }
 
 .toolDetails small,
 .emptyOutput {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--type-caption);
   color: var(--muted);
 }
 
@@ -365,7 +369,7 @@
   flex-wrap: wrap;
   gap: 6px 14px;
   margin-top: 12px;
-  font-size: 12px;
+  font-size: var(--type-caption);
   color: var(--muted);
 }
 
@@ -386,13 +390,13 @@
 
 .waiting {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--type-caption);
   margin: 8px 0;
 }
 
 .error {
   color: var(--danger);
-  font-size: 13px;
+  font-size: var(--type-caption);
 }
 
 .answer {
@@ -461,4 +465,11 @@
   padding: 0;
   list-style: none;
   font-variant-numeric: tabular-nums;
+}
+
+@media (pointer: coarse) {
+  .shell button.summaryToggle,
+  .shell button.toolToggle {
+    min-height: 44px;
+  }
 }

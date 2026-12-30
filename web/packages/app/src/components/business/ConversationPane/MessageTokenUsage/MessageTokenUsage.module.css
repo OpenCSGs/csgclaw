@@ -4,7 +4,7 @@
   min-width: 0;
   max-width: 100%;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-variant-numeric: tabular-nums;
 }
 .trigger.trigger {
@@ -17,11 +17,12 @@
   background: transparent;
   color: inherit;
   font: inherit;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
   white-space: nowrap;
 }
 .trigger:focus-visible {
-  outline: 2px solid var(--primary);
+  outline: 1px solid var(--focus-border);
   outline-offset: 2px;
 }
 .measure {

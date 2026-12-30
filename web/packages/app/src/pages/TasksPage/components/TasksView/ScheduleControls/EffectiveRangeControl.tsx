@@ -60,6 +60,7 @@ export function EffectiveRangeControl({ start, end, invalid, t, onChange }: Effe
       <PopoverTrigger asChild>
         <button
           type="button"
+          aria-invalid={invalid || undefined}
           className={classNames(styles.trigger, invalid && styles.triggerInvalid)}
           aria-label={t("scheduledTaskEffectiveLabel")}
           aria-haspopup="dialog"

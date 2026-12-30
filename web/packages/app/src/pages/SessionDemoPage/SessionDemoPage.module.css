@@ -85,7 +85,7 @@
 .chatState > span {
   width: 7px;
   height: 7px;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   background: var(--success-500);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--success-500) 14%, transparent);
 }
@@ -107,6 +107,7 @@
 }
 
 .setupCard {
+  --csgclaw-ui-field-label-font-weight: var(--font-weight-medium);
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
@@ -152,8 +153,28 @@
   gap: var(--space-2);
 }
 
+.setupCard [data-csg-control="combobox"] {
+  font: var(--text-sm-normal);
+}
+
+.sessionInputRow button,
+.sessionActions button {
+  --btn-icon-size: 14px;
+}
+
 .sessionActions button {
   min-width: 0;
+}
+
+.sessionActions button,
+.composerFooter button {
+  --btn-padding-x: var(--space-3);
+  --btn-font-size: var(--type-body);
+  --btn-line-height: var(--type-caption-line-height);
+}
+
+.sessionActions button:first-child {
+  --btn-padding-x: calc(var(--space-3) - 1px);
 }
 
 .sessionActions :global(.btn-content),
@@ -186,7 +207,7 @@
   overflow-wrap: anywhere;
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 1.65;
 }
 
@@ -219,11 +240,13 @@
 
 .identityNotice strong {
   font: var(--text-sm-semibold);
+  line-height: var(--type-caption-line-height);
 }
 
 .identityNotice span {
   color: var(--muted);
   font: var(--text-xs-normal);
+  line-height: var(--type-micro-line-height);
   overflow-wrap: anywhere;
 }
 
@@ -257,13 +280,14 @@
   height: 40px;
   place-items: center;
   border-radius: var(--radius-xl);
-  color: var(--white);
+  color: var(--on-primary);
   font: var(--text-md-semibold);
   background: linear-gradient(145deg, var(--primary), var(--primary-strong));
   box-shadow: 0 8px 20px color-mix(in srgb, var(--primary) 24%, transparent);
 }
 
 .chatHeader h2 {
+  overflow-wrap: anywhere;
   margin: 0;
   font: var(--text-md-semibold);
 }
@@ -277,7 +301,7 @@
   overflow: hidden;
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--type-micro);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -356,7 +380,7 @@
 .message > div {
   padding: 11px 14px;
   border: 1px solid var(--line);
-  border-radius: 5px var(--radius-xl) var(--radius-xl) var(--radius-xl);
+  border-radius: var(--radius-sm) var(--radius-xl) var(--radius-xl) var(--radius-xl);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: var(--text);
@@ -367,8 +391,8 @@
 
 .message[data-role="user"] > div {
   border-color: color-mix(in srgb, var(--primary) 52%, var(--line));
-  border-radius: var(--radius-xl) 5px var(--radius-xl) var(--radius-xl);
-  color: var(--white);
+  border-radius: var(--radius-xl) var(--radius-sm) var(--radius-xl) var(--radius-xl);
+  color: var(--on-primary);
   background: var(--primary);
 }
 
@@ -388,7 +412,7 @@
 .thinking span {
   width: 5px;
   height: 5px;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   background: var(--muted);
   animation: thinkingDot 1.15s ease-in-out infinite;
 }
@@ -423,7 +447,7 @@
 
 .composer {
   overflow: hidden;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: var(--radius-xl);
   background: var(--surface);
   box-shadow: var(--shadow-soft);
@@ -433,8 +457,8 @@
 }
 
 .composer:focus-within {
-  border-color: color-mix(in srgb, var(--primary) 65%, var(--line));
-  box-shadow: 0 0 0 3px var(--primary-soft);
+  border-color: var(--focus-border);
+  box-shadow: var(--focus-ring);
 }
 
 .page .composer textarea {
@@ -447,6 +471,10 @@
   color: var(--text);
   font: var(--text-sm-normal);
   background: transparent;
+}
+
+.page .composer textarea:focus {
+  box-shadow: none;
 }
 
 .composerFooter {
@@ -491,9 +519,8 @@
 
 @media (max-width: 900px) {
   .page {
-    height: auto;
-    min-height: var(--app-ui-viewport-height);
     overflow: auto;
+    background-attachment: local;
   }
 
   .shell {
@@ -517,7 +544,7 @@
   }
 
   .chatCard {
-    min-height: 680px;
+    height: max(680px, 85dvh);
   }
 }
 
@@ -568,5 +595,20 @@
 
   .composerFooter {
     justify-content: flex-end;
+  }
+}
+
+@media (pointer: coarse) {
+  .page button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message,
+  .thinking span,
+  .chatState[data-busy="true"] > span {
+    animation: none;
   }
 }

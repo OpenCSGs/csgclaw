@@ -1,5 +1,5 @@
 .taskCreateDialog {
-  width: min(600px, calc(100vw - 40px));
+  width: min(760px, calc(100vw - 40px));
 }
 
 .taskCreateForm {
@@ -45,6 +45,6 @@
   width: 24px;
   height: 24px;
   overflow: hidden;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   flex-shrink: 0;
 }

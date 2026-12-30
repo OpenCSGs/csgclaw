@@ -12,10 +12,10 @@
   min-height: 56px;
   padding: 12px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 .card:hover {
-  background: var(--gray-100);
+  background: var(--surface-2);
 }
 .active {
   background: var(--gray-50);
@@ -57,9 +57,9 @@
   cursor: pointer;
 }
 .content:focus-visible {
-  outline: 2px solid var(--brand-600);
+  outline: 1px solid var(--focus-border);
   outline-offset: 4px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 .content:disabled {
   cursor: default;
@@ -85,26 +85,20 @@
 }
 .title {
   min-width: 0;
-  color: var(--gray-700);
-  font-size: 14px;
+  color: var(--text-1);
+  font-size: var(--type-body);
   font-weight: 500;
   line-height: 22px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-:global(:root[data-theme="dark"]) .title {
-  color: var(--gray-100);
-}
 .description {
-  font-size: 12px;
-  color: var(--gray-500);
+  font-size: var(--type-caption);
+  color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-:global(:root[data-theme="dark"]) .description {
-  color: var(--gray-400);
 }
 .actions {
   display: flex;
@@ -129,7 +123,7 @@
   min-width: 0;
   max-width: 60%;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-weight: 400;
   line-height: 18px;
   overflow: hidden;

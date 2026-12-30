@@ -68,7 +68,7 @@
 .document-preview-resize-handle:hover::after,
 .document-preview-resize-handle:focus-visible::after,
 .document-preview-panel:global(.is-resizing) .document-preview-resize-handle::after {
-  background: var(--primary);
+  background: var(--resize-handle-active);
 }
 
 .document-preview-panel:global(.is-resizing),
@@ -95,6 +95,10 @@
   flex: 1 1 auto;
   display: grid;
   gap: 1px;
+}
+
+.document-preview-title-group:not(:first-child) {
+  flex-basis: 9rem;
 }
 
 .document-preview-title-group strong {
@@ -376,7 +380,7 @@
 
 .document-preview-sheet-tabs button {
   padding: 5px 10px;
-  border: 1px solid transparent;
+  border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--muted);
@@ -385,9 +389,9 @@
 }
 
 .document-preview-sheet-tabs button:global(.active) {
-  border-color: var(--primary);
-  background: var(--primary-soft);
-  color: var(--primary-strong);
+  border-color: var(--state-border);
+  background: var(--surface-2);
+  color: var(--text-1);
 }
 
 .document-preview-table-wrap {

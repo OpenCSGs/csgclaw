@@ -19,6 +19,8 @@
 | 强调色 | `--primary` | `--csgclaw-ui-primary` |
 | 8px 间距 | `--space-2` | `--csgclaw-ui-space-2` |
 | 8px 圆角 | `--radius-md` | `--csgclaw-ui-radius-md` |
+| 正文字号与行高 | `--type-body`、`--type-body-line-height` | `--csgclaw-ui-type-body`、`--csgclaw-ui-type-body-line-height` |
+| 输入框聚焦 | `--input-shadow-focus` | `--csgclaw-ui-input-shadow-focus` |
 | 小阴影 | `--shadow-sm` | `--csgclaw-ui-shadow-sm` |
 
 例如分组数量属于辅助信息，使用 `color: var(--muted)`。固定灰色可能只适合浅色主题，不能仅凭色值相同替换。页面使用应用变量，组件库内部使用带前缀的主题变量。独立 HTML 无法加载应用主题时复用本地语义变量，预览仅检查宿主界面。
@@ -62,3 +64,7 @@
 - 在仓库根目录执行 `pnpm --dir web/packages/app check`。若应用已声明 design:check 脚本，针对评审目标同时运行 `pnpm --dir web/packages/app design:check`。分别记录跳过和失败项。
 - 浏览器实测任务完成、取消、重试、Tab、Escape、明暗主题、中英文、长内容、窄屏和中等宽度。共享组件还要检查 UI Lab 和实际使用页面。
 - Scion 评审中写明版本、任务、复用组件和变量、例外、浏览器、语言、主题、窗口尺寸及缩放。对适用的 LAY、TXT、LOC、FORM、FLOW 规则标注通过、失败、不适用或未验证，并解释原因。可见问题附修复前后证据。
+
+### 评审证据
+
+两版使用相同入口、数据、视口、缩放、主题和语言。通过 [UI Lab](packages/app/ui-lab.html) 对照产品字阶、实际控件和标明来源的设计参考。在应用目录运行 `design:test`、`design:registry`、`design:check --all --summary`。按[评审流程](../docs/tech/web/design-check.md)检查新增项，在[覆盖表](../docs/tech/web/design-coverage.md)按任务记录浏览器结果。扫描完成后仍需人工验收。

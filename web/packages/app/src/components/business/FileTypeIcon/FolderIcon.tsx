@@ -1,5 +1,5 @@
-import styles from "./FileTypeIcon.module.css";
+import { Folder } from "lucide-react";
 
 export function FolderIcon({ size = 24 }: { size?: number }) {
-  return <span className={styles.folderIcon} style={{ width: size, height: size }} aria-hidden="true" />;
+  return <Folder size={size} aria-hidden="true" />;
 }

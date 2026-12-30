@@ -59,7 +59,7 @@ export function ToggleSample({
     >
       <Switch
         id={id}
-        className={styles.switch}
+        className={referenceState || type === "Slim" ? styles.switch : undefined}
         size={size}
         checked={checked}
         disabled={disabled || referenceState === "Disabled"}

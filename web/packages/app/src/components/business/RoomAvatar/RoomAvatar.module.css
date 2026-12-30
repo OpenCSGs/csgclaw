@@ -54,7 +54,7 @@
   background: var(--white);
   color: var(--gray-700);
   font-family: var(--font-sans);
-  font-size: 10px;
+  font-size: var(--type-micro);
   font-weight: var(--font-weight-medium);
   line-height: var(--space-4);
   text-align: center;

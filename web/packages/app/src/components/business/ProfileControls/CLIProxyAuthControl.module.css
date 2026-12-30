@@ -1,7 +1,7 @@
 .auth-status-row {
   border-color: var(--line);
-  border-radius: 8px;
-  background: linear-gradient(180deg, oklch(1 0 0 / 0.025), transparent), var(--surface);
+  border-radius: var(--radius-md);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--white) 2.5%, transparent), transparent), var(--surface);
 }
 
 .auth-status-row {

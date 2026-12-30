@@ -17,7 +17,7 @@
 .rule {
   margin: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 1.6;
 }
 .comparison {
@@ -42,27 +42,27 @@
   padding: 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius-base);
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 .comparison li.active {
-  border-color: var(--primary);
+  border-color: var(--state-border);
 }
 .row {
   color: var(--text);
 }
 .comparison code {
   overflow-wrap: anywhere;
-  font-size: 11px;
+  font-size: var(--type-micro);
   color: var(--muted);
 }
 .activeBadge {
   padding: 1px 7px;
-  border-radius: 999px;
-  color: var(--accent-text);
-  background: var(--control-selected-background);
-  font-size: 11px;
+  border-radius: var(--radius-full);
+  color: var(--text-1);
+  background: var(--surface-2);
+  font-size: var(--type-micro);
 }
 .updated {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-micro);
 }

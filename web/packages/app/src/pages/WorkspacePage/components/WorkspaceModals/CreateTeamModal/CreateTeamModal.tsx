@@ -85,6 +85,7 @@ export function CreateTeamModal({
     >
       <DialogContent
         scrollBody
+        overlayClassName={styles.backdrop}
         aria-modal="true"
         onCloseAutoFocus={creationExit.restoreOpener}
         onFocusCapture={creationExit.rememberEditingFocus}
@@ -98,7 +99,13 @@ export function CreateTeamModal({
             <DialogTitle>{editing ? t("teamEdit") : t("teamCreate")}</DialogTitle>
             <DialogDescription>{editing ? t("teamEditSubtitle") : t("teamMembersSubtitle")}</DialogDescription>
           </div>
-          <DialogCloseButton label={t("close")} variant="tertiaryGray" size="sm" disabled={teamActionBusy} />
+          <DialogCloseButton
+            className={styles.close}
+            label={t("close")}
+            variant="tertiaryGray"
+            size="sm"
+            disabled={teamActionBusy}
+          />
         </DialogHeader>
         <DialogBody
           className={[styles.body, candidates.length <= 1 ? styles.compact : "", submitError ? styles.withError : ""]

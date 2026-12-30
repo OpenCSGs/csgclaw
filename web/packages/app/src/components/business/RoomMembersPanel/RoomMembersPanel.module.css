@@ -132,12 +132,12 @@
 .candidateRow:has(:checked),
 .candidateRow:has([data-state="checked"]),
 .selectAll {
-  border-color: color-mix(in srgb, var(--primary) 50%, var(--line));
-  background: color-mix(in srgb, var(--primary) 10%, var(--panel));
+  border-color: var(--state-border);
+  background: var(--surface-2);
 }
 
 .memberRow:focus-within {
-  outline: 2px solid var(--primary);
+  outline: 1px solid var(--focus-border);
   outline-offset: 2px;
 }
 
@@ -288,7 +288,7 @@
   margin-bottom: var(--space-3);
   padding: 0 var(--space-2);
   min-height: var(--space-8);
-  border: 1px solid var(--button-neutral-border);
+  border: 1px solid var(--input-border);
   border-radius: var(--radius-md);
   background: var(--field);
   color: var(--muted);

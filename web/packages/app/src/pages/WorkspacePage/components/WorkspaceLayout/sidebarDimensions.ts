@@ -13,7 +13,7 @@ const SidebarChrome = {
   badge: 24,
   betweenItemsGap: 12,
   breathingRoom: 8,
-  collapsedPrimary: 80,
+  collapsedPrimary: 64,
   defaultExpanded: 600,
   groupLabelInlinePadding: 24,
   header: 24 + 106 + 16 + 32 + 20,

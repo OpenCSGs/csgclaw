@@ -44,6 +44,10 @@
 
 执行操作使用 `Button` 或 `IconButton`，页面导航使用 `LinkButton`。`LinkButton` 渲染原生链接，保留 `href`、`target`、`rel` 和键盘激活行为，与 Button 共用局部的变体、尺寸、内容及焦点样式。不要通过给原生元素添加全局 `btn` 类来复刻按钮。
 
+v1.2 普通按钮、图标按钮和带外框的导航链接按 sm/md/lg/xl/2xl 使用 28/32/36/38/42 px 高度，圆角为 8 px。文字链接保留自然高度，不加内边距。UI Lab 中的 Figma 静态参考保留原始尺寸，便于对照。
+
+单行输入、Select 和 Combobox 触发器与同档按钮对齐，sm 为 28 px，md 为 32 px。组合搜索框可单独设置内部 plain 输入的高度。打开列表后，长选项自动换行。默认分段控件高 32 px，常规开关轨道为 40 × 22 px，滑块为 18 px。
+
 ## Breadcrumb
 
 `Breadcrumb` 是组件库中的语义化导航样式；Radix Primitives 没有专门的面包屑 primitive。使用 `home` 表示首页/根目录操作，使用 `items` 表示路径层级；当前层级设置 `current`，可跳转层级提供 `href` 或 `onClick`。路径过长时，中间层级会折叠到共享的 Radix Dropdown Menu 中；调用方可通过 `maxVisibleItems` 调整折叠阈值，并通过 `overflowLabel` 提供本地化的无障碍名称。
@@ -100,6 +104,14 @@ PanelHeader 提供内容与 actions 布局，EmptyState 提供标题、描述和
 
 在 web/packages/app 运行 `corepack pnpm ui:lab`，打开独立 ui-lab.html 展示生产组件和真实工作区 CSS 的组合场景；无需应用数据，也不进入生产构建。
 
+## 行内提示与顶部通知
+
+从 `@/components/ui` 引入 `InlineNotice`，通过 `tone` 选择 `info`、`success`、`warning` 或 `error`。前两种使用 `role="status"`，后两种使用 `role="alert"`。用 `action` 放重试按钮或业务链接。字段错误继续交给 `Field error`，关闭提示时保留输入和校验结果。
+
+默认提示持续显示。传入本地化的 `closeLabel` 可允许关闭，`onDismiss` 用于通知业务层。同一提示关闭后保持隐藏。新一次提交失败时更新 `messageKey`，即使文案相同也能重新显示。
+
+跨页面的短时反馈使用 `useGlobalNotice().showNotice`，支持相同的四种 `tone`。撤销等操作由 `action.onSelect` 处理。桌面端保留标题栏顶部偏移和通知的 `no-drag` 点击区域。
+
 ## Dropdown Menu
 
 `DropdownMenu` 基于 `radix-ui` 包里的 `DropdownMenu` namespace 实现。菜单应组合共享的 `DropdownMenuRoot`、`DropdownMenuTrigger`、`DropdownMenuContent`、`DropdownMenuItem` 和 `DropdownMenuSeparator`，让页面继承一致的 hover、键盘、danger 状态、portal 和焦点行为。
@@ -109,3 +121,11 @@ PanelHeader 提供内容与 actions 布局，EmptyState 提供标题、描述和
 `Dialog` 基于 `radix-ui` 包里的 `Dialog` namespace 实现。modal 流程应使用共享 dialog exports，让页面继承一致的 backdrop、portal、focus trap、关闭按钮、标题、描述和布局行为。dialog 或嵌套 floating child 需要留在特定层级内时，暴露并使用 `portalContainer`。
 
 用 `DialogHeader`、`DialogBody` 和 `DialogFooter` 组合弹窗。长表单可在 `DialogContent` 上开启 `scrollBody`，让内容区单独滚动，标题和操作保持可见。按钮顺序、文案、禁用状态和提交逻辑由对应业务维护。
+
+## 验证公共组件示例
+
+在 `ui-lab.html#input-foundations` 检查禁用、校验失败和键盘聚焦。实际 TextInput 的 sm 和 md 高度分别为 28 和 32 px。组合输入用 `variant="plain"` 时由容器显示一次焦点样式，强制颜色模式下保留可见提示。带复制按钮的字段使用 `Field as="div"`，让按钮位于标签之外。
+
+在 `#toggle-foundations` 检查共享 Switch，sm 轨道为 36 × 20 px，md 为 40 × 22 px。Slim 仅供参考。在 `#button-foundations` 检查 Button 的 `loading` 和 `loadingLabel`。在 `#typography-foundations` 切换到“现有代码”，对照产品八档语义字号与历史 Figma 样例。
+
+导出新控件时维护[注册表元数据](design-check.md)，运行示例类型检查，并在明暗主题下验证真实使用入口。

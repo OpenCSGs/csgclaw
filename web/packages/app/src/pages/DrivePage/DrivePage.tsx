@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import {
   Checkbox,
+  TextInput,
   IconButton,
   Button,
   DropdownMenuCheckboxItem,
@@ -841,7 +842,8 @@ function DriveBrowser({
         {(currentDir || hasRootFiles || searching) && (
           <label className={styles.search}>
             <Search size={15} />
-            <input
+            <TextInput
+              variant="plain"
               ref={searchInput}
               aria-label={t("driveSearchProjects")}
               placeholder={t("driveSearchProjects")}

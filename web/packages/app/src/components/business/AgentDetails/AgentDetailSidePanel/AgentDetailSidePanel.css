@@ -33,7 +33,7 @@
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: var(--radius-2xl);
+  border-radius: var(--radius-xl);
   background: var(--surface);
   box-shadow:
     -24px 0 64px color-mix(in srgb, var(--gray-900) 20%, transparent),
@@ -125,7 +125,7 @@
     inset: var(--app-overlay-top-inset, 0px) 0 0;
     width: 100%;
     border-width: 0;
-    border-radius: 0;
+    border-radius: var(--radius-xl);
   }
 
   .agent-detail-side-panel .agent-detail-pane {

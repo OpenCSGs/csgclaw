@@ -106,9 +106,6 @@ function CodeButton({ item }: { item: Entry }) {
   const image = imageName && assets[`./assets/${imageName}`];
   return (
     <Button
-      className={styles.codeButton}
-      data-figma-variant={item.family === "standard" || item.family === "destructive" ? codeVariant(item) : undefined}
-      data-figma-state={item.state}
       variant={codeVariant(item)}
       size={item.size as ButtonSize}
       iconOnly={item.iconOnly}
@@ -167,9 +164,7 @@ export function ButtonFoundations() {
           </p>
           <p>{labText("按钮参考保留 Figma 的原始图标和尺寸，已核验的颜色随主题切换。")}</p>
           <p>
-            {labText(
-              "已同步：sm/md/lg/xl 高度 36/40/44/48px，普通按钮圆角 8px，加载态显示转圈与文案。Secondary 映射到 secondaryGray。设计参考已更新为 PingFang SC Medium 500；现有代码样本继续使用生产 Button 字体 token，便于对照。阴影及完整主题映射仍需验收。",
-            )}
+            {labText("v1.2 代码样本中，sm/md/lg/xl/2xl 高度为 28/32/36/38/42 px，圆角为 8 px。文字链接保留自然高度。")}
           </p>
           <p>
             {labText("Figma 调用额度已达上限，其余 ")}

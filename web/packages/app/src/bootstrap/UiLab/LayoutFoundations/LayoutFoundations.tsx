@@ -45,14 +45,8 @@ export function LayoutFoundations() {
       </DesignOnly>
       <div className={styles.notice}>
         <strong>{labText("先建立映射，再迁移组件")}</strong>
-        <p>
-          {labText(
-            "同名 token 与等值候选分别列出；等值仅供映射参考，不代表用途一致。本次只扩充设计基础，不修改产品全局 token。",
-          )}
-        </p>
-        <p>
-          {labText("命名冲突：Figma radius-xs = 4px、radius-sm = 6px；代码同名值为 2px、4px。6px 间距尚无 space-1-5。")}
-        </p>
+        <p>{labText("按用途选择间距和圆角。下方分别列出同名变量和数值相同的候选项。")}</p>
+        <p>{labText("产品圆角为 6、8、12、16 和 999 px。旧变量 radius-xs 与 radius-sm 均为 6 px。")}</p>
       </div>
       <div className={styles.controls}>
         <SegmentedControl

@@ -1,70 +1,21 @@
 .icon {
-  position: relative;
-  display: flex;
-  width: 40px;
-  height: 40px;
-  flex: 0 0 40px;
+  display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  transform: scale(0.6);
+  width: var(--file-type-icon-size, 32px);
+  height: var(--file-type-icon-size, 32px);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  color: var(--text-2);
 }
 
-.icon > img:first-child {
+.icon > svg {
   display: block;
-  width: 32px;
-  height: 40px;
+  width: 60%;
+  height: 60%;
 }
 
 .folder {
-  transform: none;
-}
-
-.folder::before {
-  content: "";
-  width: 24px;
-  height: 24px;
-}
-
-.folder::before,
-.folderIcon {
-  display: block;
-  background: var(--primary-strong);
-  -webkit-mask: url("../../../assets/file-types/folder.svg") center / contain no-repeat;
-  mask: url("../../../assets/file-types/folder.svg") center / contain no-repeat;
-}
-
-.folderIcon {
-  flex: 0 0 auto;
-  background: currentColor;
-}
-
-.icon > span:not(.mark) {
-  position: absolute;
-  inset: 57.5% 10% 15%;
-  color: #fff;
-  font-size: 9px;
-  font-weight: 700;
-  line-height: normal;
-  text-align: center;
-  word-break: break-word;
-}
-
-.mark {
-  position: absolute;
-  inset: 40% 30% 20%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.mark img {
-  display: block;
-  width: 16px;
-  height: 16px;
-}
-
-.wideMark img {
-  width: 14.4px;
-  height: 9.6px;
-  transform: translateY(0.8px);
+  color: var(--text-2);
 }

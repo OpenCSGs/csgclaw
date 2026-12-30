@@ -165,6 +165,7 @@ export function CreateModelProviderModal({
       }}
     >
       <DialogContent
+        overlayClassName={styles.backdrop}
         scrollBody
         className={styles.dialog}
         onCloseAutoFocus={(event) => {
@@ -190,7 +191,7 @@ export function CreateModelProviderModal({
             </DialogTitle>
             <DialogDescription>{t("modelConnectSubtitle")}</DialogDescription>
           </div>
-          <DialogCloseButton label={t("close")} disabled={busy} />
+          <DialogCloseButton className={styles.close} label={t("close")} disabled={busy} />
         </DialogHeader>
         <DialogBody className={styles.body}>
           {!preset ? (
@@ -473,7 +474,13 @@ export function CreateModelProviderModal({
           <Button variant="secondaryGray" disabled={busy} onClick={close}>
             {t("cancel")}
           </Button>
-          <Button variant="primary" loading={busy} disabled={!canConnect} onClick={connect}>
+          <Button
+            variant="primary"
+            loading={busy}
+            loadingLabel={t("modelConnectChecking")}
+            disabled={!canConnect || busy}
+            onClick={connect}
+          >
             {t("modelConnectAction")}
           </Button>
         </DialogFooter>

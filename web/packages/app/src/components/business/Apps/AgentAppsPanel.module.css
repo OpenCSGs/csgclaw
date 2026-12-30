@@ -28,7 +28,7 @@
 }
 .card {
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   padding: 18px;
   display: flex;
   flex-direction: column;
@@ -40,7 +40,7 @@
   width: 42px;
   height: 42px;
   flex: 0 0 42px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--panel-soft);
   display: flex;
   align-items: center;
@@ -54,29 +54,29 @@
   min-width: 0;
 }
 .cardTitle strong {
-  font-size: 14px;
+  font-size: var(--type-body);
   color: var(--text);
 }
 .cardTitle > span {
-  font-size: 12px;
+  font-size: var(--type-caption);
   color: var(--muted);
   overflow-wrap: anywhere;
 }
 .status {
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: var(--radius-full);
   padding: 3px 8px;
   white-space: nowrap;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 .status[data-status="connected"] {
-  color: var(--success-700);
-  background: var(--success-50);
-  border-color: var(--success-200);
+  color: var(--success-text);
+  background: var(--success-background);
+  border-color: color-mix(in srgb, var(--success-text) 32%, var(--line));
 }
 .status[data-status="error"] {
-  color: var(--error-700);
+  color: var(--danger-text);
 }
 .actions {
   flex-wrap: wrap;
@@ -84,7 +84,7 @@
 .empty {
   padding: 38px 20px;
   background: var(--panel-soft);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   display: flex;
   align-items: center;
   flex-direction: column;
@@ -98,13 +98,13 @@
 .empty p,
 .hint {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 1.6;
   margin: 0;
 }
 .cardError {
-  color: var(--error-700);
-  font-size: 12px;
+  color: var(--danger-text);
+  font-size: var(--type-caption);
   line-height: 1.6;
   overflow-wrap: anywhere;
   margin: 0;
@@ -117,7 +117,7 @@
   height: auto;
   min-height: 84px;
   padding: 16px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   text-align: left;
   white-space: normal;
 }
@@ -135,7 +135,7 @@
   justify-content: center;
   width: 32px;
   height: 32px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   overflow: hidden;
 }
 .catalogIcon img {
@@ -148,14 +148,14 @@
 }
 .catalogCopy strong {
   display: block;
-  font-size: 14px;
+  font-size: var(--type-body);
   line-height: 20px;
 }
 .catalogItem:hover {
   background: var(--panel-soft);
 }
 .catalogItem:focus-visible {
-  outline: 2px solid var(--primary);
+  outline: 1px solid var(--focus-border);
   outline-offset: 2px;
 }
 .catalogEmpty {
@@ -165,7 +165,7 @@
   gap: 12px;
   padding: 28px 20px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--panel-soft) 72%, transparent);
   text-align: center;
 }
@@ -176,7 +176,7 @@
   width: 40px;
   height: 40px;
   border: 1px solid color-mix(in srgb, var(--primary) 24%, var(--line));
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   color: var(--primary);
   background: color-mix(in srgb, var(--primary) 10%, var(--panel));
 }
@@ -187,14 +187,14 @@
 }
 .catalogEmptyCopy strong {
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--type-body);
   font-weight: 600;
   line-height: 22px;
 }
 .catalogEmptyCopy p {
   margin: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 20px;
 }
 .catalogManageAction {
@@ -279,14 +279,14 @@ fieldset.fields {
 }
 .advanced {
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   padding: 12px 14px;
 }
 .advanced > summary,
 .tools > summary {
   cursor: pointer;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--type-caption);
   font-weight: 500;
 }
 .advanced > .fields {
@@ -302,7 +302,7 @@ fieldset.fields {
   min-width: 0;
 }
 .smallTitle {
-  font-size: 13px;
+  font-size: var(--type-caption);
   color: var(--text);
 }
 .addValue {
@@ -332,7 +332,7 @@ fieldset.fields {
   flex: none;
   margin: 0;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--type-caption);
   font-weight: 500;
 }
 .toolsScrollViewport {
@@ -349,17 +349,17 @@ fieldset.fields {
 }
 .tools li {
   padding: 9px 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--panel-soft);
   overflow-wrap: anywhere;
 }
 .tools li strong {
-  font-size: 12px;
+  font-size: var(--type-caption);
   color: var(--text);
 }
 .tools li p {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: var(--type-caption);
   color: var(--muted);
   line-height: 1.5;
   white-space: pre-wrap;
@@ -372,7 +372,7 @@ fieldset.fields {
 }
 .managedRow {
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   padding: 14px;
 }
 @media (max-width: 600px) {
@@ -400,13 +400,13 @@ fieldset.fields {
 }
 .sectionHeading h3 {
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--type-body);
   font-weight: 600;
   margin: 0;
 }
 .sectionHeading p {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 1.6;
   margin: 5px 0 0;
 }
@@ -433,7 +433,7 @@ fieldset.fields {
 }
 .resourcePage h1 {
   margin: 0 0 8px;
-  font-size: 20px;
+  font-size: var(--type-title);
 }
 .bindingList {
   padding: 0;
@@ -447,7 +447,7 @@ fieldset.fields {
   display: flex;
   justify-content: space-between;
   gap: 16px;
-  font-size: 12px;
+  font-size: var(--type-caption);
   color: var(--muted);
 }
 
@@ -460,7 +460,7 @@ fieldset.fields {
 .sectionTitle {
   margin: 0;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--type-caption);
   font-weight: 500;
 }
 .applicationGrid {
@@ -490,23 +490,23 @@ fieldset.fields {
   min-width: 0;
   min-height: 56px;
   padding: 12px;
-  border: 1px solid transparent;
-  border-radius: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text);
 }
 .connectorCard:hover,
 .connectorCard:focus-within {
-  background: var(--gray-100);
+  background: var(--surface-2);
 }
 .connectorOpen {
   text-align: left;
   cursor: pointer;
 }
 .connectorOpen:focus-visible {
-  outline: 2px solid var(--brand-600);
+  outline: 1px solid var(--focus-border);
   outline-offset: 4px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 .connectorToggle {
   display: inline-flex;
@@ -525,11 +525,11 @@ fieldset.fields {
   min-width: 0;
   gap: 8px;
   padding: 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 .resourceConnectorRow:hover,
 .resourceConnectorRow:focus-within {
-  background: var(--gray-100);
+  background: var(--surface-2);
 }
 .resourceConnectorRow > .resourceConnectorCard {
   display: grid;
@@ -539,7 +539,7 @@ fieldset.fields {
   min-width: 0;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: inherit;
 }
@@ -554,9 +554,9 @@ fieldset.fields {
   pointer-events: auto;
 }
 .resourceConnectorCard:focus-visible {
-  outline: 2px solid var(--brand-600);
+  outline: 1px solid var(--focus-border);
   outline-offset: 4px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 .connectorIcon {
   display: inline-flex;
@@ -566,8 +566,8 @@ fieldset.fields {
   height: 32px;
   flex: 0 0 32px;
   overflow: hidden;
-  border-radius: 8px;
-  color: var(--brand-600);
+  border-radius: var(--radius-md);
+  color: var(--primary);
 }
 .connectorIcon > img {
   width: 100%;
@@ -575,7 +575,7 @@ fieldset.fields {
   object-fit: cover;
 }
 .gitlabIcon {
-  color: var(--warning-500);
+  color: var(--warning-text);
 }
 .connectorCopy {
   display: grid;
@@ -583,8 +583,8 @@ fieldset.fields {
   min-width: 0;
 }
 .connectorTitle {
-  color: var(--gray-700);
-  font-size: 14px;
+  color: var(--text-1);
+  font-size: var(--type-body);
   font-weight: 500;
   line-height: 22px;
   overflow: hidden;
@@ -592,66 +592,54 @@ fieldset.fields {
   white-space: nowrap;
 }
 .connectorDescription {
-  font-size: 12px;
-  color: var(--gray-500);
+  font-size: var(--type-caption);
+  color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 :global(:root[data-theme="dark"]) .connectorCard:hover,
 :global(:root[data-theme="dark"]) .connectorCard:focus-within {
-  background: var(--gray-800);
+  background: var(--surface-2);
 }
 :global(:root[data-theme="dark"]) .resourceConnectorRow:hover,
 :global(:root[data-theme="dark"]) .resourceConnectorRow:focus-within {
-  background: var(--gray-800);
+  background: var(--surface-2);
 }
 :global(:root[data-theme="dark"]) .resourceConnectorRow > .resourceConnectorCard {
   background: transparent;
-}
-:global(:root[data-theme="dark"]) .connectorTitle {
-  color: var(--gray-100);
-}
-:global(:root[data-theme="dark"]) .connectorDescription {
-  color: var(--gray-400);
 }
 .connectorCard .status {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   align-self: center;
-  min-height: 22px;
+  min-height: 24px;
   gap: 4px;
-  padding: 2px 6px;
-  border: 1px solid var(--gray-300);
-  border-radius: 6px;
-  background: var(--white);
-  color: var(--gray-700);
-  font-size: 12px;
+  padding: 2px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-full);
+  background: var(--surface-1);
+  color: var(--text-2);
+  font-size: var(--type-caption);
   font-weight: 400;
   line-height: 18px;
   white-space: nowrap;
-  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05);
+  box-shadow: var(--shadow-xs);
 }
 .status[data-status="connected"]::before {
   content: "";
   display: inline-block;
   width: 8px;
   height: 8px;
-  border-radius: 50%;
-  background: var(--success-500);
+  border-radius: var(--radius-full);
+  background: var(--success-text);
   vertical-align: middle;
-}
-:global(:root[data-theme="dark"]) .connectorCard .status {
-  border-color: var(--gray-600);
-  background: var(--gray-900);
-  color: var(--gray-100);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
 }
 .catalogDescription {
   display: block;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-weight: 400;
   margin-top: 5px;
   white-space: normal;
@@ -679,7 +667,7 @@ fieldset.fields {
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--panel-soft);
-  color: var(--text-secondary);
+  color: var(--text-2);
   font: var(--text-sm-normal);
 }
 .cliNotice > svg {
@@ -712,18 +700,18 @@ fieldset.fields {
   gap: 10px;
   padding: 14px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--panel-soft);
 }
 .authorizationStepsHeader strong {
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--type-body);
   font-weight: 600;
 }
 .authorizationStepsHeader p {
   margin: 4px 0 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 1.5;
 }
 .authorizationStep {
@@ -734,7 +722,7 @@ fieldset.fields {
   min-height: 52px;
   padding: 10px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--panel);
 }
 .authorizationStepNumber {
@@ -743,9 +731,9 @@ fieldset.fields {
   justify-content: center;
   width: 24px;
   height: 24px;
-  border-radius: 50%;
-  border: 1.5px solid var(--gray-200);
-  background: var(--white);
+  border-radius: var(--radius-full);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-1);
 }
 .authorizationStepNumber img {
   display: block;
@@ -760,13 +748,13 @@ fieldset.fields {
   align-items: center;
   gap: 8px;
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--type-body);
   font-weight: 500;
 }
 .authorizationStepCopy span {
   overflow: hidden;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -777,20 +765,20 @@ fieldset.fields {
   gap: 4px;
   padding: 2px 6px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--panel);
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-weight: 400;
   line-height: 18px;
   white-space: nowrap;
-  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05);
+  box-shadow: var(--shadow-xs);
 }
 .authorizationStep[data-state="completed"] .authorizationStepState,
 .authorizationStep[data-state="current"] .authorizationStepState {
-  border-color: var(--gray-300);
-  background: var(--white);
-  color: var(--gray-700);
+  border-color: var(--line-strong);
+  background: var(--surface-1);
+  color: var(--text-1);
 }
 .authorizationStep[data-state="completed"] .authorizationStepState::before,
 .authorizationStep[data-state="current"] .authorizationStepState::before {
@@ -798,11 +786,11 @@ fieldset.fields {
   width: 8px;
   height: 8px;
   flex-shrink: 0;
-  border-radius: 50%;
-  background: var(--brand-500);
+  border-radius: var(--radius-full);
+  background: var(--primary);
 }
 .authorizationStep[data-state="completed"] .authorizationStepState::before {
-  background: var(--success-500);
+  background: var(--success-text);
 }
 .authorizationStepActions {
   display: flex;
@@ -817,25 +805,16 @@ fieldset.fields {
 }
 .authorizationStep[data-state="completed"] .authorizationStepNumber {
   border: 0;
-  background: var(--brand-50);
-}
-:global(:root[data-theme="dark"]) .authorizationStep .authorizationStepState {
-  border-color: var(--gray-600);
-  background: var(--gray-900);
-  color: var(--gray-100);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
-}
-:global(:root[data-theme="dark"]) .authorizationStep[data-state="pending"] .authorizationStepNumber {
-  border-color: var(--gray-600);
-  background: var(--gray-900);
+  background: var(--primary-soft);
 }
 .authorizationStep[data-state="current"] {
-  border-color: var(--brand-500);
+  border-color: var(--state-border);
 }
 .authorizationStep[data-state="current"] .authorizationStepNumber {
-  border-color: var(--brand-600);
-  background: var(--brand-600);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand-500) 24%, transparent);
+  border-color: var(--state-border);
+  background: var(--surface-3);
+  color: var(--text-1);
+  box-shadow: var(--state-ring);
 }
 .secretInput {
   display: flex;
@@ -869,11 +848,11 @@ fieldset.fields {
 .probeResult {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--success-300);
-  background: color-mix(in srgb, var(--success-500) 10%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--success-text) 32%, var(--line));
+  background: var(--success-background);
   padding: 12px;
   gap: 6px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 .probeResult > strong {
   display: flex;
@@ -888,11 +867,11 @@ fieldset.fields {
   display: flex;
   gap: 8px;
   padding: 12px;
-  border: 1px solid var(--warning-300);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--warning-500) 10%, var(--panel));
-  color: var(--warning-700);
-  font-size: 12px;
+  border: 1px solid color-mix(in srgb, var(--warning-text) 32%, var(--line));
+  border-radius: var(--radius-md);
+  background: var(--warning-background);
+  color: var(--warning-text);
+  font-size: var(--type-caption);
   line-height: 1.6;
 }
 .probeError svg {
@@ -905,21 +884,16 @@ fieldset.fields {
   min-height: 44px;
   gap: 8px;
   padding: 10px 13px;
-  border-color: color-mix(in oklab, var(--warning-700) 30%, var(--line));
-  border-radius: 12px;
-  background: var(--warning-50);
-  color: var(--warning-700);
-  font-size: 13px;
-  font-weight: 680;
+  border-color: color-mix(in oklab, var(--warning-text) 32%, var(--line));
+  border-radius: var(--radius-lg);
+  background: var(--warning-background);
+  color: var(--warning-text);
+  font-size: var(--type-caption);
+  font-weight: 600;
   line-height: 18px;
 }
 .resourceError {
   width: 100%;
-}
-:global(:root[data-theme="dark"]) .cliError {
-  border-color: color-mix(in oklab, var(--warning-700) 38%, var(--line));
-  background: color-mix(in oklab, var(--warning-700) 14%, transparent);
-  color: color-mix(in oklab, var(--warning-700) 78%, var(--text));
 }
 @media (max-width: 1100px) {
   .applicationGrid {
@@ -933,12 +907,6 @@ fieldset.fields {
   }
 }
 
-:global(:root[data-theme="dark"]) .probeResult > strong {
-  color: var(--success-300);
-}
-:global(:root[data-theme="dark"]) .probeError {
-  color: var(--warning-300);
-}
 .authSection {
   display: flex;
   flex-direction: column;
@@ -946,5 +914,11 @@ fieldset.fields {
   min-width: 0;
   padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
+}
+
+@media (pointer: coarse) {
+  .resourceConnectorRow > .resourceConnectorCard {
+    min-height: 44px;
+  }
 }

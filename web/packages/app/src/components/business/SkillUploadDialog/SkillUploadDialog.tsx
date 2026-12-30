@@ -173,7 +173,7 @@ export function SkillUploadDialog({
 
   return (
     <DialogRoot open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={styles.dialog}>
+      <DialogContent scrollBody className={styles.dialog} overlayClassName={styles.backdrop}>
         <DialogHeader>
           <div>
             <DialogTitle>{t("resourcesSkillUpload")}</DialogTitle>
@@ -272,7 +272,7 @@ export function SkillUploadDialog({
                     closeLabel={t("close")}
                   >
                     <AlertCircle size={16} aria-hidden="true" />
-                    <span>{localError || error}</span>
+                    <span role="alert">{localError || error}</span>
                   </DismissibleAlert>
                 ) : null}
               </>
@@ -387,9 +387,10 @@ export function SkillUploadDialog({
                 size="md"
                 onClick={() => void handleSubmit()}
                 loading={busy}
+                loadingLabel={t("resourcesSkillUploadSubmitting")}
                 disabled={busy || !selectedFile}
               >
-                {busy ? t("resourcesSkillUploadSubmitting") : t("resourcesSkillUploadSubmit")}
+                {t("resourcesSkillUploadSubmit")}
               </Button>
             ) : null}
           </div>

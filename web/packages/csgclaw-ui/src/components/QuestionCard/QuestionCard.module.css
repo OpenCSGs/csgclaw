@@ -102,7 +102,7 @@
   cursor: pointer;
 }
 
-.option:enabled:hover,
+.option:enabled:hover:not([aria-pressed="true"], [aria-checked="true"]),
 .navButton:enabled:hover {
   background: var(--csgclaw-ui-panel-strong);
 }
@@ -118,7 +118,7 @@
 }
 
 .card button:focus-visible {
-  outline: 2px solid var(--csgclaw-ui-primary);
+  outline: 2px solid var(--csgclaw-ui-focus-border);
   outline-offset: 2px;
 }
 
@@ -172,7 +172,7 @@
   flex: none;
   width: 14px;
   height: 14px;
-  border: 1.5px solid var(--csgclaw-ui-line);
+  border: 1.5px solid var(--csgclaw-ui-input-border);
   border-radius: 50%;
 }
 
@@ -238,7 +238,7 @@
 .navButton,
 .answer {
   display: inline-grid;
-  height: 30px;
+  height: var(--csgclaw-ui-button-height-sm);
   place-items: center;
   border: 0;
   border-radius: var(--csgclaw-ui-radius-md);
@@ -265,6 +265,11 @@
   color: var(--csgclaw-ui-on-primary);
 }
 
-.answer:hover {
+.answer:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.answer:enabled:hover {
   background: var(--csgclaw-ui-primary-button-hover-background);
 }

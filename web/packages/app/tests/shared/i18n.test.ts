@@ -8,6 +8,22 @@ import {
 import { messages } from "@/shared/i18n/messages";
 
 describe("i18n messages", () => {
+  it.each(["zh", "en"])("localizes model refresh and progress controls in %s", (locale) => {
+    const t = createTranslator(locale);
+    for (const key of [
+      "iaModelRefreshing",
+      "iaModelRefreshRetry",
+      "iaModelRefreshStaleRetry",
+      "iaModelNoModels",
+      "iaModelUnavailable",
+      "iaModelUnavailableTag",
+      "progressShowAll",
+      "progressShowLatest",
+    ]) {
+      expect(t(key, { count: 2 })).not.toBe(key);
+    }
+  });
+
   it("keeps the human profile subtitle concise", () => {
     expect(createTranslator("en")("humanDetailSubtitle")).toBe("How you appear in chats, mentions, and collaboration.");
     expect(createTranslator("zh")("humanDetailSubtitle")).toBe("你在聊天、提及和协作中的显示方式。");

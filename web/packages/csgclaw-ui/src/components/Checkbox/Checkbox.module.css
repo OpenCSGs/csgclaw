@@ -1,20 +1,29 @@
 /*! Derived from CSGClaw. Modified for standalone csgclaw-ui distribution. */
 .csg-checkbox {
+  position: relative;
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 16px;
   height: 16px;
+  flex: none;
   min-width: 16px;
   min-height: 16px;
   padding: 0;
   border: 1px solid var(--csgclaw-ui-input-border);
-  border-radius: 4px;
+  border-radius: var(--csgclaw-ui-radius-xs);
   background: var(--csgclaw-ui-field);
   color: var(--csgclaw-ui-on-primary);
   box-shadow: none;
   cursor: pointer;
+}
+
+/* Keep a 24px pointer target without changing dense row geometry. */
+.csg-checkbox::after {
+  position: absolute;
+  inset: min(0px, 50% - 12px);
+  content: "";
 }
 
 .csg-checkbox:hover:not(:disabled) {
@@ -23,7 +32,7 @@
 
 .csg-checkbox:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--csgclaw-ui-primary) 72%, var(--csgclaw-ui-on-primary));
+  box-shadow: var(--csgclaw-ui-focus-ring);
 }
 
 .csg-checkbox[data-state="checked"],

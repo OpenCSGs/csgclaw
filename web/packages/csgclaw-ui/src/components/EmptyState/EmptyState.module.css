@@ -8,6 +8,8 @@
   padding: var(--csgclaw-ui-space-6);
   color: var(--csgclaw-ui-muted);
   text-align: center;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .csg-empty-state h2 {
   margin: 0;
@@ -21,6 +23,9 @@
 }
 .csg-empty-state-actions {
   display: flex;
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: var(--csgclaw-ui-space-2);
   margin-top: var(--csgclaw-ui-space-2);
 }

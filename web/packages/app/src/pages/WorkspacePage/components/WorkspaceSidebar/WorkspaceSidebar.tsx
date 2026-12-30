@@ -1,6 +1,6 @@
 import { TaskWorkspaceSidebar } from "../TaskWorkspaceSidebar";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { PanelLeftOpen, Plus, Search } from "lucide-react";
+import { Plus, Search } from "lucide-react";
 import {
   ConnectorBoxesIcon,
   SidebarAlertTriangleIcon,
@@ -19,7 +19,7 @@ import {
 import { SidebarRailControlButton } from "./SidebarRailControlButton";
 import { WorkspaceAccountFooter } from "../WorkspaceUserMenu";
 import { KnowledgeBaseDiscoveryDialog } from "@/components/business/KnowledgeBaseDiscoveryDialog";
-import { LogoMark, LogoWordmark } from "./WorkspaceSidebarBrand";
+import { LogoMark } from "./WorkspaceSidebarBrand";
 import { SkillUploadDialog } from "@/components/business/SkillUploadDialog";
 import { WorkspacePrimaryNavigation } from "./WorkspacePrimaryNavigation";
 import { WorkspaceTabPanels } from "./WorkspaceTabPanels";
@@ -32,6 +32,7 @@ import type { ComponentType, ReactNode } from "react";
 
 import type { PrimaryNavigationItem, PrimaryNavigationSection } from "./WorkspacePrimaryNavigation";
 import type { WorkspaceSidebarProps } from "@/hooks/workspace/contracts/sidebar";
+import { formatSidebarVersionLabel } from "@/models/upgradeStatus";
 import { WorkspaceContextSectionId } from "./types";
 type SidebarNavigationIcon = ComponentType<{ size?: number | string }>;
 
@@ -77,6 +78,7 @@ function LegacyWorkspaceSidebar({
   taskCount,
   scheduledTaskCount,
   activeTaskBoardView,
+  appVersion = "",
   channels,
   directMessages,
   threadGroups,
@@ -413,18 +415,18 @@ function LegacyWorkspaceSidebar({
                       aria-label={t("expandSidebar")}
                       onClick={onExpandSidebar}
                     >
-                      <span className={styles.logoMarkExpandIcon} aria-hidden="true">
-                        <PanelLeftOpen size={20} strokeWidth={1.75} />
+                      <span className={styles.logoMarkVisual} aria-hidden="true">
+                        <LogoMark />
                       </span>
                     </button>
                   </Tooltip>
-                  <span className={styles.logoMarkVisual} aria-hidden="true">
-                    <LogoMark />
-                  </span>
                 </span>
               ) : (
                 <>
-                  <LogoWordmark />
+                  <div className={styles.brand}>
+                    <span className={styles.brandTitle}>CSGClaw</span>
+                    <span className={styles.brandVersion}>{formatSidebarVersionLabel(appVersion)}</span>
+                  </div>
                   <SidebarRailControlButton
                     className={styles.primaryHeaderControl}
                     label={t("collapseSidebar")}

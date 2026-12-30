@@ -13,7 +13,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  font-size: 13px;
+  font-size: var(--type-caption);
   font-weight: var(--font-weight-semibold);
 }
 
@@ -41,7 +41,7 @@
   flex-wrap: wrap;
   gap: 6px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-micro);
 }
 
 .agent-create-progress-steps span {
@@ -53,7 +53,7 @@
 
 .agent-create-progress-steps span.active {
   color: var(--text);
-  border-color: color-mix(in oklab, var(--primary) 56%, var(--line));
+  border-color: var(--state-border);
 }
 
 .agent-create-progress-steps span.complete {
@@ -85,9 +85,8 @@
 }
 
 .selection-all-item {
-  border-color: color-mix(in oklab, var(--primary) 34%, var(--line));
-  background:
-    linear-gradient(90deg, color-mix(in oklab, var(--primary) 13%, transparent), transparent 72%), var(--field);
+  border-color: var(--state-border);
+  background: var(--surface-2);
 }
 
 .profile-backdrop {

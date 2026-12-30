@@ -5,7 +5,7 @@
   gap: 16px;
   padding: 20px;
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: var(--shadow-xs);
 }
@@ -21,8 +21,8 @@
 .header h2 {
   margin: 0;
   color: var(--text);
-  font-size: 16px;
-  font-weight: 720;
+  font-size: var(--type-body-lg);
+  font-weight: 600;
   line-height: 22px;
 }
 
@@ -30,7 +30,7 @@
   margin: 4px 0 0;
   max-width: 52rem;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--type-caption);
   line-height: 19px;
 }
 
@@ -41,10 +41,10 @@
   gap: 7px;
   min-height: 28px;
   padding: 4px 9px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--panel-soft);
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-weight: 600;
 }
 
@@ -68,7 +68,7 @@
   padding: 18px;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: color-mix(in oklab, var(--surface) 84%, var(--panel-soft));
 }
 
@@ -81,11 +81,11 @@
 }
 
 .codexCard::before {
-  background: linear-gradient(90deg, var(--brand-400), var(--violet-400));
+  background: linear-gradient(90deg, var(--brand-400), var(--brand-300));
 }
 
 .claudeCard::before {
-  background: linear-gradient(90deg, var(--warning-400), var(--orange-400));
+  background: linear-gradient(90deg, var(--warning-400), var(--warning-400));
 }
 
 .cardHeader {
@@ -103,8 +103,8 @@
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  border: 1px solid color-mix(in oklab, var(--line) 80%, transparent);
-  border-radius: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
   background: var(--white);
   color: var(--muted);
   box-shadow: var(--shadow-xs);
@@ -129,15 +129,15 @@
 .identity h3 {
   margin: 0;
   color: var(--text);
-  font-size: 15px;
-  font-weight: 720;
+  font-size: var(--type-body);
+  font-weight: 600;
   line-height: 20px;
 }
 
 .identity p {
   margin: 4px 0 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 17px;
 }
 
@@ -148,31 +148,31 @@
   gap: 6px;
   padding: 4px 9px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   color: var(--muted);
   background: var(--field);
-  font-size: 12px;
-  font-weight: 650;
+  font-size: var(--type-caption);
+  font-weight: 600;
   line-height: 17px;
   white-space: nowrap;
 }
 
 .status.success {
-  border-color: color-mix(in oklab, var(--success-700) 28%, var(--line));
-  background: var(--success-50);
-  color: var(--success-700);
+  border-color: color-mix(in oklab, var(--success-text) 32%, var(--line));
+  background: var(--success-background);
+  color: var(--success-text);
 }
 
 .status.progress {
-  border-color: color-mix(in oklab, var(--brand-600) 28%, var(--line));
-  background: color-mix(in oklab, var(--brand-600) 9%, var(--surface));
-  color: var(--brand-700);
+  border-color: color-mix(in oklab, var(--primary) 32%, var(--line));
+  background: var(--primary-soft);
+  color: var(--accent-text);
 }
 
 .status.danger {
-  border-color: color-mix(in oklab, var(--error-600) 28%, var(--line));
-  background: var(--error-50);
-  color: var(--error-700);
+  border-color: color-mix(in oklab, var(--danger-text) 32%, var(--line));
+  background: var(--danger-background);
+  color: var(--danger-text);
 }
 
 .cardBody {
@@ -190,10 +190,10 @@
   gap: 7px;
   padding: 8px 10px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   background: var(--field);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-micro);
   line-height: 16px;
 }
 
@@ -202,7 +202,7 @@
   overflow: hidden;
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--type-micro);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -213,11 +213,11 @@
   align-items: flex-start;
   gap: 8px;
   padding: 9px 10px;
-  border: 1px solid color-mix(in oklab, var(--error-600) 26%, var(--line));
-  border-radius: 9px;
-  background: var(--error-50);
-  color: var(--error-700);
-  font-size: 12px;
+  border: 1px solid color-mix(in oklab, var(--danger-text) 28%, var(--line));
+  border-radius: var(--radius-md);
+  background: var(--danger-background);
+  color: var(--danger-text);
+  font-size: var(--type-caption);
   line-height: 17px;
   overflow-wrap: anywhere;
 }
@@ -228,11 +228,11 @@
   align-items: flex-start;
   gap: 8px;
   padding: 10px 11px;
-  border: 1px solid color-mix(in oklab, var(--brand-500) 24%, var(--line));
-  border-radius: 9px;
+  border: 1px solid color-mix(in oklab, var(--primary) 24%, var(--line));
+  border-radius: var(--radius-md);
   background: color-mix(in oklab, var(--brand-500) 8%, var(--field));
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 18px;
 }
 
@@ -256,8 +256,14 @@
   padding-top: 14px;
   border-top: 1px solid var(--line);
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 17px;
+}
+
+.footerActions a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
 }
 
 .footerActions {
@@ -275,10 +281,10 @@
   justify-content: center;
   gap: 9px;
   border: 1px dashed var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--field);
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--type-caption);
 }
 
 .loadError {
@@ -288,11 +294,11 @@
   justify-content: space-between;
   gap: 14px;
   padding: 10px 12px;
-  border: 1px solid color-mix(in oklab, var(--error-600) 26%, var(--line));
-  border-radius: 10px;
-  background: var(--error-50);
-  color: var(--error-700);
-  font-size: 12px;
+  border: 1px solid color-mix(in oklab, var(--danger-text) 28%, var(--line));
+  border-radius: var(--radius-md);
+  background: var(--danger-background);
+  color: var(--danger-text);
+  font-size: var(--type-caption);
   line-height: 17px;
 }
 
@@ -329,26 +335,6 @@
 :global(:root[data-theme="dark"]) .emptyState {
   background: var(--panel-strong);
   box-shadow: none;
-}
-
-:global(:root[data-theme="dark"]) .status.success {
-  border-color: color-mix(in oklab, var(--success-500) 34%, var(--line));
-  background: color-mix(in oklab, var(--success-500) 14%, transparent);
-  color: color-mix(in oklab, var(--success-500) 86%, var(--text));
-}
-
-:global(:root[data-theme="dark"]) .status.progress {
-  border-color: color-mix(in oklab, var(--brand-400) 36%, var(--line));
-  background: color-mix(in oklab, var(--brand-400) 14%, transparent);
-  color: color-mix(in oklab, var(--brand-300) 88%, var(--text));
-}
-
-:global(:root[data-theme="dark"]) .status.danger,
-:global(:root[data-theme="dark"]) .runtimeError,
-:global(:root[data-theme="dark"]) .loadError {
-  border-color: color-mix(in oklab, var(--error-500) 34%, var(--line));
-  background: color-mix(in oklab, var(--error-500) 13%, transparent);
-  color: color-mix(in oklab, var(--error-400) 88%, var(--text));
 }
 
 @media (max-width: 900px) {
@@ -395,4 +381,16 @@
     min-height: 0;
     padding: 16px;
   }
+}
+
+.cardFooter a {
+  color: var(--accent-text);
+  font-size: var(--type-caption);
+  text-decoration: none;
+}
+
+.cardFooter a:hover,
+.cardFooter a:focus-visible {
+  color: var(--accent-text-strong);
+  text-decoration: underline;
 }

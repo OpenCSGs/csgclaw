@@ -31,8 +31,8 @@
 .header h2 {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 20px;
-  font-weight: 650;
+  font-size: var(--type-title);
+  font-weight: 600;
   line-height: 1.25;
 }
 

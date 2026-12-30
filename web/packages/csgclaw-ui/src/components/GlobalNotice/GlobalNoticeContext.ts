@@ -1,3 +1,4 @@
+import type { NoticeTone } from "../../lib/notice.js";
 import type { ReactNode } from "react";
 import { createContext, useContext } from "react";
 
@@ -8,7 +9,7 @@ export type GlobalNoticeInput = {
   icon?: ReactNode;
   dismissLabel?: string;
   action?: { label: string; onSelect: () => void };
-  tone?: "info" | "warning";
+  tone?: NoticeTone;
 };
 
 export type GlobalNoticeContextValue = {

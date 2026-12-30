@@ -1,0 +1,9 @@
+{
+  "Button": {
+    "usage": "Execute a command with visible feedback.",
+    "exception": "Use LinkButton for navigation to a URL.",
+    "strategy": "Check keyboard activation and prevent resubmission while loading.",
+    "example": "<Button variant=\"primary\" loading loadingLabel=\"Saving\">Save</Button>",
+    "tokens": ["--csgclaw-ui-button-height-md", "--csgclaw-ui-radius-md"]
+  }
+}

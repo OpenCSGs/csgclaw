@@ -76,7 +76,7 @@ export function InputFoundations() {
           <strong>{labText("尺寸、字体与状态基线")}</strong>
           <p>
             {labText(
-              "单行 sm / md：40 / 44px；圆角 8px；多行文本区域 128px。正文 16/24px、标签 14/20px，PingFang SC Regular 400；提示为 Light 300。聚焦描边 2px，普通描边 1px。",
+              "设计参考中的单行输入框为 40 / 44 px。下方交互试用使用产品的 Field、TextInput 和 TextArea，单行 sm 为 28 px，md 为 32 px。",
             )}
           </p>
           <p>
@@ -86,7 +86,7 @@ export function InputFoundations() {
             {snapshot.entries.length - verified.length}{" "}
             {labText("个节点仅建立索引，样式待读取。组合输入与验证码为静态参考，后续补充交互与状态。")}
           </p>
-          <p>{labText("输入框试用复用 Field、TextInput 和 TextArea，已核验的设计颜色随主题切换。")}</p>
+          <p>{labText("点击或按 Tab 查看聚焦阴影。切换主题、尺寸和状态时保留输入内容。")}</p>
         </div>
       </DesignOnly>
       <section className={styles.demo} aria-label={labText("输入框交互试用")}>
@@ -113,8 +113,8 @@ export function InputFoundations() {
             value={size}
             onChange={(value) => setSize(value === "sm" ? "sm" : "md")}
             options={[
-              { value: "sm", label: "sm · 40px" },
-              { value: "md", label: "md · 44px" },
+              { value: "sm", label: "sm · 28px" },
+              { value: "md", label: "md · 32px" },
             ]}
           />
           <LabOptionSelect

@@ -71,6 +71,7 @@ describe("model context row", () => {
     await user.type(screen.getByRole("textbox"), "-1{Enter}");
     expect(onChange).not.toHaveBeenCalled();
     expect(screen.getByRole("alert")).toHaveTextContent("modelContextInvalid");
+    expect(screen.getByRole("textbox")).toHaveAccessibleDescription("modelContextInvalid");
     await user.click(screen.getByRole("button", { name: "modelMetadataReset" }));
     expect(onChange).toHaveBeenCalledWith(undefined);
     view.rerender(

@@ -8,13 +8,14 @@ import { resolveAgentChannelUserID, agentRuntimeOptions, isManagerAgent } from "
 import { resolveConversationUser, agentMatchesUser, userIDForLocalIdentity } from "@/models/conversations";
 import { pathForPane, WorkspacePaneTypes } from "@/models/routing";
 import { Tooltip } from "@/components/ui";
+import { formatSidebarVersionLabel } from "@/models/upgradeStatus";
 import type { WorkspaceSidebarProps } from "@/hooks/workspace/contracts/sidebar";
 import type { TaskEntryController } from "@/hooks/workspace/useTaskEntry";
 import type { IMConversation } from "@/models/conversations";
 import styles from "./TaskWorkspaceSidebar.module.css";
 import { ManagerSetupNotice } from "../ManagerSetupNotice";
 import { WorkspaceAccountFooter } from "../WorkspaceUserMenu";
-import { LogoMark, LogoWordmark } from "../WorkspaceSidebar/WorkspaceSidebarBrand";
+import { LogoMark } from "../WorkspaceSidebar/WorkspaceSidebarBrand";
 
 function AgentNavigationIcon({ size = 16 }: { size?: number }) {
   return (
@@ -108,9 +109,10 @@ export function TaskWorkspaceSidebar(props: WorkspaceSidebarProps & { entry: Tas
     >
       <header>
         {!isSidebarCollapsed ? (
-          <span className={styles.brand}>
-            <LogoWordmark />
-          </span>
+          <div className={styles.brand}>
+            <span className={styles.brandTitle}>CSGClaw</span>
+            <span className={styles.brandVersion}>{formatSidebarVersionLabel(props.appVersion)}</span>
+          </div>
         ) : null}
         <Tooltip content={t(isSidebarCollapsed ? "expandSidebar" : "collapseSidebar")}>
           <button
@@ -123,8 +125,9 @@ export function TaskWorkspaceSidebar(props: WorkspaceSidebarProps & { entry: Tas
               <span className={styles.logoMark} aria-hidden="true">
                 <LogoMark />
               </span>
-            ) : null}
-            <SidebarChevronIcon className={styles.toggleIcon} direction={isSidebarCollapsed ? "right" : "left"} />
+            ) : (
+              <SidebarChevronIcon className={styles.toggleIcon} direction="left" />
+            )}
           </button>
         </Tooltip>
       </header>

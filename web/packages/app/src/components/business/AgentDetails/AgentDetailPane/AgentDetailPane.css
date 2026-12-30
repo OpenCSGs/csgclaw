@@ -1,7 +1,7 @@
 .agent-page-editor {
   margin-top: 0;
   display: grid;
-  gap: 20px;
+  gap: 12px;
 }
 
 .entity-toolbar {
@@ -22,7 +22,7 @@
   align-content: stretch;
   justify-items: center;
   overflow: hidden;
-  padding: var(--space-6) var(--space-8) 28px;
+  padding: 16px 20px 18px;
   background: var(--white);
 }
 
@@ -57,7 +57,7 @@
 
 .agent-profile-scroll-region::-webkit-scrollbar-thumb {
   background-color: transparent;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 
 .agent-profile-scroll-region.is-scrolling {
@@ -87,10 +87,10 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  border: 1px solid color-mix(in oklab, var(--warning-700) 30%, var(--line));
+  border: 1px solid color-mix(in oklab, var(--warning-text) 30%, var(--line));
   border-radius: var(--radius-xl);
-  background: var(--warning-50);
-  color: var(--warning-700);
+  background: var(--warning-background);
+  color: var(--warning-text);
   padding: var(--space-3) 14px;
   font: var(--text-sm-medium);
   line-height: 1.5;
@@ -101,15 +101,15 @@
 }
 
 .agent-profile-fixed-header > .form-warning.success {
-  border-color: color-mix(in oklab, var(--success-700) 30%, var(--line));
-  background: var(--success-50);
-  color: var(--success-700);
+  border-color: color-mix(in oklab, var(--success-text) 30%, var(--line));
+  background: var(--success-background);
+  color: var(--success-text);
 }
 
 .agent-profile-fixed-header > .form-warning.info {
-  border-color: color-mix(in oklab, var(--primary) 28%, var(--line));
-  background: color-mix(in oklab, var(--primary) 8%, var(--surface));
-  color: color-mix(in oklab, var(--primary-strong) 60%, var(--text));
+  border-color: color-mix(in oklab, var(--primary) 20%, var(--line));
+  background: var(--surface-2);
+  color: var(--text-2);
 }
 
 .agent-detail-pane .entity-header {
@@ -170,7 +170,7 @@
   background: transparent;
   color: var(--gray-500);
   font-family: var(--font-sans);
-  font-size: 14px;
+  font-size: var(--type-body);
   font-weight: 500;
   line-height: 22px;
   white-space: nowrap;
@@ -180,7 +180,7 @@
 
 .agent-profile-section-tab:hover {
   background: transparent;
-  color: var(--brand-700);
+  color: var(--text-1);
 }
 
 .agent-profile-section-tab:active {
@@ -188,14 +188,14 @@
 }
 
 .agent-profile-section-tab:focus-visible {
-  outline: 2px solid var(--brand-300);
+  outline: 1px solid var(--focus-border);
   outline-offset: -2px;
 }
 
 .agent-profile-section-tab.active {
-  border-bottom-color: var(--brand-600);
+  border-bottom-color: var(--state-border);
   background: transparent;
-  color: var(--brand-700);
+  color: var(--text-1);
 }
 
 .agent-profile-scroll-spacer {
@@ -204,11 +204,9 @@
 }
 
 .agent-detail-pane .entity-toolbar .btn {
-  --btn-height: 40px;
+  --btn-height: var(--button-height-md);
   --btn-min-width: 80px;
   --btn-padding-x: 16px;
-
-  border-radius: var(--radius-lg);
 }
 
 .agent-save-status {
@@ -219,19 +217,19 @@
   justify-content: center;
   gap: 6px;
   padding: 0 14px;
-  color: var(--success-700);
+  color: var(--success-text);
   font: var(--text-sm-medium);
   white-space: nowrap;
 }
 
 .agent-save-status.warn {
-  color: var(--warning-700);
+  color: var(--warning-text);
 }
 
 .field-hint.error {
   display: block;
   margin-top: 6px;
-  color: var(--warning-700);
+  color: var(--warning-text);
 }
 
 .agent-actions-menu-badge {
@@ -240,15 +238,15 @@
   border-radius: var(--radius-full);
   background: var(--warning-50);
   color: var(--warning-700);
-  font-size: 11px;
+  font-size: var(--type-micro);
   font-weight: var(--font-weight-semibold);
   white-space: nowrap;
 }
 
 .agent-channels-title {
   margin: 0;
-  font-size: 11px;
-  font-weight: 760;
+  font-size: var(--type-micro);
+  font-weight: 600;
   line-height: 16px;
   text-transform: uppercase;
 }
@@ -256,7 +254,7 @@
 .agent-detail-pane .entity-avatar {
   width: 48px;
   height: 48px;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   display: grid;
   place-items: center;
   overflow: hidden;
@@ -276,10 +274,10 @@
 .agent-detail-pane .agent-header-avatar-picker .agent-avatar-picker,
 .agent-detail-pane .agent-header-avatar-picker .agent-avatar-trigger,
 .agent-detail-pane .agent-header-avatar-picker .agent-avatar-trigger-image {
-  width: 48px;
-  min-width: 48px;
-  height: 48px;
-  min-height: 48px;
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  min-height: 36px;
 }
 
 .agent-detail-pane .agent-header-avatar-picker .agent-avatar-picker-panel {
@@ -296,7 +294,7 @@
 .agent-detail-pane .entity-avatar .agent-avatar-image {
   width: 48px;
   height: 48px;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   object-fit: cover;
 }
 
@@ -306,7 +304,7 @@
 }
 
 .agent-detail-pane .entity-title-row h1 {
-  font-size: 20px;
+  font-size: var(--type-title);
   line-height: var(--text-xl-line-height);
 }
 
@@ -334,8 +332,8 @@
   min-width: 0;
   overflow: hidden;
   font-family: var(--font-display);
-  font-size: 20px;
-  font-weight: 700;
+  font-size: var(--type-title);
+  font-weight: 600;
   line-height: var(--text-xl-line-height);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -378,12 +376,12 @@
   height: 36px;
   padding: 3px 10px;
   border: 1px solid var(--input-border-focus);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--field);
   color: var(--text);
   font-family: var(--font-display);
-  font-size: 20px;
-  font-weight: 700;
+  font-size: var(--type-title);
+  font-weight: 600;
   line-height: var(--text-xl-line-height);
   outline: none;
   box-shadow: var(--input-shadow-focus);
@@ -410,6 +408,7 @@
 }
 
 .agent-detail-pane .entity-description-display {
+  position: relative;
   display: flex;
   width: 100%;
   min-width: 0;
@@ -422,6 +421,11 @@
   color: var(--muted);
   text-align: left;
   cursor: pointer;
+}
+.agent-detail-pane .entity-description-display::after {
+  content: "";
+  position: absolute;
+  inset: min(0px, 50% - 12px) 0;
 }
 
 .agent-detail-pane .entity-description-display:hover,
@@ -484,7 +488,7 @@
 
 .agent-skills-summary-empty strong {
   color: var(--gray-700);
-  font-size: 13px;
+  font-size: var(--type-caption);
   font-weight: 600;
   line-height: 20px;
 }
@@ -492,7 +496,7 @@
 .agent-skills-summary-empty p {
   margin: 2px 0 0;
   color: var(--gray-500);
-  font-size: 13px;
+  font-size: var(--type-caption);
   line-height: 20px;
   text-wrap: pretty;
 }
@@ -531,12 +535,12 @@
   align-items: center;
   justify-content: center;
   padding: 0 7px;
-  border: 1px solid var(--gray-200);
-  border-radius: 999px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
   background: var(--gray-50);
-  color: var(--gray-600);
+  color: var(--muted);
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-weight: 600;
   line-height: 18px;
 }
@@ -592,7 +596,7 @@
   align-items: stretch;
   overflow: hidden;
   border: 1px solid var(--hub-workspace-border);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--hub-workspace-panel-bg);
 }
 
@@ -653,7 +657,7 @@
   min-height: 74px;
   gap: 0;
   padding: var(--space-3) 14px;
-  border: 1px solid var(--gray-300);
+  border: 1px solid var(--line-strong);
   border-radius: var(--radius-xl);
   background: var(--white);
   box-shadow: var(--shadow-xs);
@@ -676,12 +680,12 @@
 }
 
 .agent-skill-add-button {
-  --btn-height: 28px;
-  --btn-min-width: 28px;
+  --btn-height: var(--button-height-sm);
+  --btn-min-width: var(--button-height-sm);
   --btn-padding-x: 0;
 
-  width: 28px;
-  min-width: 28px;
+  width: var(--button-height-sm);
+  min-width: var(--button-height-sm);
   padding: 0;
 }
 
@@ -726,9 +730,9 @@
 .agent-skill-description {
   margin: 0;
   overflow: hidden;
-  color: var(--gray-600);
-  font-size: 14px;
-  font-weight: 300;
+  color: var(--muted);
+  font-size: var(--type-body);
+  font-weight: 400;
   line-height: 22px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -736,7 +740,7 @@
 
 .agent-mcp-card .agent-skill-description {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 
 .agent-skills-empty {
@@ -766,8 +770,8 @@
 }
 
 .agent-skill-candidate.selected {
-  border-color: color-mix(in oklab, var(--primary) 28%, var(--line));
-  background: color-mix(in oklab, var(--primary) 5%, var(--surface));
+  border-color: var(--state-border);
+  background: var(--surface-2);
 }
 
 .agent-skill-candidate input {
@@ -789,8 +793,8 @@
 }
 
 .agent-detail-pane .agent-status-dot.online {
-  background: var(--success-700);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success-700) 12%, transparent);
+  background: var(--success-500);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success-500) 18%, transparent);
 }
 
 .agent-detail-pane .status-pill {
@@ -804,14 +808,14 @@
 
 .agent-detail-pane .profile-state-pill.ready {
   border-color: color-mix(in srgb, var(--success-500) 28%, transparent);
-  background: var(--success-50);
-  color: var(--success-700);
+  background: color-mix(in srgb, var(--success-500) 12%, var(--surface-1));
+  color: var(--success-text);
 }
 
 .agent-detail-pane .profile-state-pill.warn {
-  border-color: color-mix(in oklab, var(--warning-700) 28%, var(--line));
-  background: var(--warning-50);
-  color: var(--warning-700);
+  border-color: color-mix(in oklab, var(--warning-500) 30%, transparent);
+  background: color-mix(in srgb, var(--warning-500) 12%, var(--surface-1));
+  color: var(--warning-text);
 }
 
 .agent-detail-pane .profile-section {
@@ -846,7 +850,7 @@
 .agent-detail-pane .profile-section-title {
   margin-bottom: 0;
   color: var(--gray-700);
-  font-size: 16px;
+  font-size: var(--type-body-lg);
   font-weight: 500;
   line-height: 28px;
   letter-spacing: 0;
@@ -859,9 +863,9 @@
 
 .agent-detail-pane .profile-section-description {
   margin: 0;
-  color: var(--gray-600);
-  font-size: 14px;
-  font-weight: 300;
+  color: var(--muted);
+  font-size: var(--type-body);
+  font-weight: 400;
   line-height: 22px;
   text-wrap: pretty;
 }
@@ -877,8 +881,8 @@
   width: 100%;
   min-width: 0;
   overflow: hidden;
-  border: 1px solid var(--gray-200);
-  border-radius: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
   background: var(--white);
   box-shadow: var(--shadow-xs);
 }
@@ -911,16 +915,28 @@
 .agent-detail-pane .field input,
 .agent-detail-pane .field textarea:where(:not([data-agent-introduction-editor])),
 .agent-detail-pane .csg-select-trigger {
-  min-height: 42px;
-  border-radius: var(--radius-lg);
+  height: var(--input-height-md);
+  min-height: var(--input-height-md);
+  padding: 5px 10px;
+  border-radius: var(--radius-md);
+  font-size: var(--type-body);
+  line-height: 20px;
 }
 
-.agent-detail-pane .profile-section .field textarea.compact-textarea {
-  min-height: 78px;
+.agent-detail-pane .field textarea {
+  border-radius: var(--radius-md);
+}
+
+.agent-detail-pane .profile-section .field textarea.compact-textarea,
+.agent-detail-pane .entity-description-field textarea.compact-textarea {
+  min-height: 76px;
+  padding: 8px 10px;
+  font-size: var(--type-body);
+  line-height: 20px;
 }
 
 .agent-detail-pane .profile-section .field textarea.compact-json {
-  min-height: 142px;
+  min-height: 112px;
 }
 
 .agent-detail-pane .profile-advanced-grid {
@@ -933,7 +949,7 @@
 }
 
 .agent-detail-pane .profile-env-field .env-editor {
-  max-height: 142px;
+  max-height: 112px;
   overflow-y: auto;
   padding-right: 4px;
 }
@@ -974,17 +990,17 @@
 }
 
 .agent-detail-pane .env-remove-button {
-  width: 34px;
-  min-width: 34px;
-  height: 34px;
-  min-height: 34px;
+  width: var(--button-height-md);
+  min-width: var(--button-height-md);
+  height: var(--button-height-md);
+  min-height: var(--button-height-md);
 }
 
 .agent-detail-pane .agent-avatar-option {
-  width: 54px;
-  min-width: 54px;
-  height: 54px;
-  min-height: 54px;
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+  min-height: 40px;
 }
 
 :root[data-theme="dark"] .agent-detail-pane {
@@ -1006,8 +1022,8 @@
 }
 
 :root[data-theme="dark"] .agent-section-count-badge {
-  border-color: rgba(208, 213, 221, 0.16);
-  background: rgba(208, 213, 221, 0.08);
+  border-color: var(--line-strong);
+  background: var(--surface-2);
   color: var(--gray-300);
 }
 
@@ -1084,11 +1100,11 @@
 }
 
 :root[data-theme="dark"] .agent-profile-section-nav {
-  border-bottom-color: #373a41;
+  border-bottom-color: var(--line-strong);
 }
 
 :root[data-theme="dark"] .agent-profile-section-tab {
-  color: #85888e;
+  color: var(--text-2);
 }
 
 :root[data-theme="dark"] .agent-profile-section-tab:hover,
@@ -1102,7 +1118,7 @@
 }
 
 :root[data-theme="dark"] .agent-profile-section-tab:focus-visible {
-  outline-color: #0e9384;
+  outline-color: var(--focus-border);
 }
 
 @media (max-width: 1100px) {
@@ -1172,9 +1188,15 @@
 .agent-detail-pane
   :is(#agent-profile-skills, #agent-profile-apps, #agent-profile-mcp, #agent-profile-knowledge)
   .profile-section-title {
-  font-size: 18px;
+  font-size: var(--type-body-lg);
 }
 
 .agent-detail-pane .profile-recreate-button {
   border-radius: var(--radius-full);
+}
+
+@media (pointer: coarse) {
+  .agent-detail-pane .entity-description-display {
+    min-height: 44px;
+  }
 }

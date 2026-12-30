@@ -37,7 +37,7 @@
   gap: 12px;
   padding: 12px 14px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--panel);
 }
 .row > :first-child {
@@ -75,7 +75,7 @@ button.copy:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--gray-700);
-  font-size: 14px;
+  font-size: var(--type-body);
   font-weight: 500;
   line-height: 22px;
 }
@@ -83,16 +83,16 @@ button.copy:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--gray-600);
-  font-size: 14px;
-  font-weight: 300;
+  color: var(--muted);
+  font-size: var(--type-body);
+  font-weight: 400;
   line-height: 22px;
 }
 .metadata {
   flex: 0 0 auto;
   min-width: 0;
   max-width: 60%;
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-weight: 400;
   line-height: 18px;
   color: var(--muted);

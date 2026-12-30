@@ -1,0 +1,23 @@
+{
+  "Field": {
+    "usage": "Associate a visible label and feedback with one control.",
+    "exception": "Give multi-control groups a separate group name.",
+    "strategy": "Check label, description and error associations.",
+    "example": "<Field label=\"Email\" error=\"Enter an address\"><TextInput type=\"email\" /></Field>",
+    "tokens": ["--csgclaw-ui-text"]
+  },
+  "TextInput": {
+    "usage": "Edit one line. Use plain inside a composed search field.",
+    "exception": "Preserve file input and other specialized browser controls.",
+    "strategy": "Check idle, Tab focus, invalid and disabled states in both themes.",
+    "example": "<TextInput aria-label=\"Search\" type=\"search\" size=\"sm\" />",
+    "tokens": ["--csgclaw-ui-input-height-sm", "--csgclaw-ui-input-height-md", "--csgclaw-ui-input-shadow-focus"]
+  },
+  "TextArea": {
+    "usage": "Edit multiline content.",
+    "exception": "Keep rich text editors and their selection behavior.",
+    "strategy": "Verify Enter, composition and long text.",
+    "example": "<TextArea aria-label=\"Description\" rows={3} />",
+    "tokens": ["--csgclaw-ui-input-shadow-focus"]
+  }
+}

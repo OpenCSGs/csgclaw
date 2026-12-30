@@ -7,14 +7,14 @@
   padding: 9px 10px;
   border: 0;
   background: transparent;
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   cursor: pointer;
   text-align: left;
 }
 
 .mention-option:hover,
 .mention-option:global(.active) {
-  background: var(--primary-soft);
+  background: var(--popover-item-hover);
 }
 
 .mention-option:focus-visible {
@@ -47,7 +47,7 @@
   gap: 10px;
   min-height: 58px;
   padding: 9px 10px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
 }
 
 .mention-option :global(.avatar) {
@@ -55,11 +55,11 @@
   height: 38px;
   flex-basis: 38px;
   overflow: hidden;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   background: var(--avatar-default-bg);
   color: var(--avatar-default-fg);
   font-weight: var(--avatar-default-weight);
-  font-size: 13px;
+  font-size: var(--type-caption);
 }
 
 .mention-option .mention-person-avatar {
@@ -69,49 +69,43 @@
 }
 
 .mention-option :global(.message-author) {
-  font-size: 14px;
-  font-weight: 650;
+  font-size: var(--type-body);
+  font-weight: 600;
   line-height: 20px;
 }
 
 .mention-option :global(.conversation-preview) {
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 18px;
 }
 
 .mention-picker {
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   border-color: var(--line);
-  background:
-    linear-gradient(180deg, oklch(1 0 0 / 0.04), transparent),
-    color-mix(in oklab, var(--panel) 94%, oklch(0.04 0.006 82));
+  background: var(--popover-background);
   box-shadow: var(--shadow);
   backdrop-filter: blur(18px);
 }
 
-:global(:root[data-theme="light"]) .mention-picker {
-  background: color-mix(in oklab, var(--panel) 96%, oklch(1 0 0));
-}
-
 .mention-picker,
 :global(:root[data-theme="light"]) .mention-picker {
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-lg);
   border-color: var(--line);
-  background: var(--panel);
+  background: var(--popover-background);
   box-shadow: var(--shadow-md);
   backdrop-filter: none;
 }
 
 :global(:root[data-theme="dark"]) .mention-picker {
   border-color: var(--line);
-  background: var(--panel);
+  background: var(--popover-background);
   color: var(--text);
 }
 
 .mention-group {
   padding: 6px 12px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-micro);
   font-weight: 600;
 }
 .mention-icon {
@@ -122,8 +116,8 @@
   flex: 0 0 28px;
   height: 28px;
   border-radius: var(--radius-sm);
-  background: var(--panel-strong);
-  color: var(--primary);
+  background: var(--surface-3);
+  color: var(--muted);
 }
 
 .scionPicker {

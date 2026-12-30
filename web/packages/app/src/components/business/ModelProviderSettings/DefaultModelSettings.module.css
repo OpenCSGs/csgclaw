@@ -3,7 +3,7 @@
   gap: var(--space-3);
   padding: var(--space-5);
   border: 1px solid var(--line);
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-lg);
   background: var(--panel);
 }
 .heading {
@@ -15,12 +15,13 @@
 }
 .heading h2 {
   margin: 0;
-  font: var(--text-md-semibold);
+  font-size: var(--type-body);
+  font-weight: 600;
   color: var(--text);
 }
 .heading p {
   margin: 0;
-  font: var(--text-sm-normal);
+  font-size: var(--type-caption);
   color: var(--muted);
 }
 .panel .row {
@@ -41,7 +42,7 @@
   align-items: center;
   gap: var(--space-2);
   color: var(--danger-text);
-  font: var(--text-sm-normal);
+  font-size: var(--type-caption);
 }
 @media (max-width: 640px) {
   .panel {

@@ -2,6 +2,7 @@
 
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
+@import "./fonts.css";
 @import "./tokens.css";
 
 * {
@@ -19,9 +20,9 @@
 }
 
 *::-webkit-scrollbar-thumb {
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: transparent;
-  transition: background-color 160ms ease;
+  transition: background-color var(--duration-fast) var(--ease-standard);
 }
 
 *[data-scrollbar-active="true"]::-webkit-scrollbar-thumb {
@@ -63,8 +64,8 @@ body {
   margin: 0;
   min-height: var(--app-ui-viewport-height);
   color: var(--text);
-  font-size: var(--text-md-size);
-  font-family: var(--font-sans);
+  font-size: var(--type-body);
+  line-height: var(--type-body-line-height);
   overflow: hidden;
   background: var(--bg);
   background-size: auto;
@@ -72,16 +73,30 @@ body {
   text-autospace: normal;
 }
 
-#root {
-  min-height: var(--app-ui-viewport-height);
+::selection {
+  background: color-mix(in srgb, var(--text-1) 22%, transparent);
 }
 
-html,
-button:where(:not([data-csg-control])),
-input:where(:not([data-csg-control])),
-textarea:where(:not([data-csg-control])),
-select:where(:not([data-csg-control])) {
-  font-family: var(--font-sans);
+/* Shared fields draw focus on the input or its composed search container. */
+:where(a, button, input, textarea, select, [tabindex]):not(
+    :where([data-csg-control="input"], [data-csg-control="textarea"], [data-csg-control="select"])
+  ):focus-visible {
+  outline: 2px solid var(--focus-border);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  :is(input, textarea, button)[data-csg-control]:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}
+
+:where([aria-invalid="true"]):focus-visible {
+  outline-color: var(--input-border-error);
+}
+
+#root {
+  min-height: var(--app-ui-viewport-height);
 }
 
 .truncate {
@@ -119,7 +134,7 @@ select:where(:not([data-csg-control])) {
 
 .app-error-state strong {
   color: var(--text);
-  font-size: 18px;
+  font-size: var(--type-title);
 }
 
 @keyframes rise-in {
@@ -152,6 +167,8 @@ select:where(:not([data-csg-control])) {
   *::before,
   *::after {
     animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    transition-delay: 0ms !important;
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;
     transition-duration: 1ms !important;
@@ -182,10 +199,10 @@ body::after {
   max-width: min(320px, calc(100vw - 24px));
   padding: 8px 12px;
   border: 1px solid var(--tooltip-border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--tooltip-background);
   color: var(--tooltip-text);
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-weight: 400;
   line-height: 16px;
   text-align: center;
@@ -283,8 +300,8 @@ button:where(:not([data-csg-control]))[disabled]:not(.csg-switch) {
 
 :root[data-theme="dark"] button:where(:not([data-csg-control])):disabled:not(.csg-switch),
 :root[data-theme="dark"] button:where(:not([data-csg-control]))[disabled]:not(.csg-switch) {
-  border-color: rgba(208, 213, 221, 0.12);
-  background: rgba(208, 213, 221, 0.08);
+  border-color: var(--line);
+  background: var(--surface-2);
   color: var(--gray-500);
   box-shadow: none;
 }

@@ -4,7 +4,7 @@ import { render as rtlRender, screen, within, waitFor } from "@testing-library/r
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { useState, type ReactNode } from "react";
-import { HubDetailPane } from "@/components/business/HubDetailPane";
+import { HubDetailPane, ResourceSearchField } from "@/components/business/HubDetailPane";
 import type { HubTemplate } from "@/models/hubWorkspace";
 
 function render(ui: ReactNode) {
@@ -1845,4 +1845,32 @@ describe("Unified connectors", () => {
     expect(screen.queryByRole("button", { name: /^Work projects/ })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /grafana/i })).toBeVisible();
   });
+});
+
+it("keeps resource search idle until Tab and clears a query before returning Escape to its dialog", async () => {
+  const user = userEvent.setup();
+  const escape = vi.fn();
+  function Search() {
+    const [query, setQuery] = useState("");
+    return (
+      <div
+        onKeyDown={(event) => {
+          if (event.key === "Escape") escape();
+        }}
+      >
+        <ResourceSearchField value={query} placeholder="Search resources" onChange={setQuery} />
+      </div>
+    );
+  }
+  render(<Search />);
+  const field = screen.getByRole("searchbox");
+  expect(field).not.toHaveFocus();
+  await user.tab();
+  expect(field).toHaveFocus();
+  await user.keyboard("query{Escape}");
+  expect(field).toHaveValue("");
+  expect(field).toHaveFocus();
+  expect(escape).not.toHaveBeenCalled();
+  await user.keyboard("{Escape}");
+  expect(escape).toHaveBeenCalledOnce();
 });

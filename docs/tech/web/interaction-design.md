@@ -52,3 +52,10 @@ Apply these rules when changing user-visible layout, controls, navigation, field
 - Report rule IDs, tested version, browser, locale, viewport/zoom and results as **pass / fail / not applicable / not verified**. Explain exclusions and blockers; do not infer browser success from compilation or code inspection.
 - Include reproduction steps and before/after evidence for visible defects; retest the original scenario and affected shared consumers after fixing them. Do not accept new screenshot baselines merely to silence failures.
 - Use a short handoff for small changes; include only applicable evidence. Missing design decisions should be stated explicitly while independently verifiable work continues. Do not claim design acceptance before it occurs.
+
+## Standalone walkthrough
+
+- **LAY-03, FORM-03** Open the guide in light and dark workspaces. The illustration uses a fixed paper palette. Check the host exit button, step selection, keyboard navigation, Escape and return focus.
+- **FORM-03, FLOW-02–04** Open `/#/session-demo` directly. Reuse a session, confirm IME input, insert a line break with Shift+Enter, send, cancel, simulate a failure, retry and reload. Check that the composer is reachable by scrolling a narrow window.
+- **LAY-01, LOC-03** For HTML previews check the host address, refresh action and isolated frame. Compare the document's own colors and fonts before and after refresh. Keep author content and user language intact.
+- **TXT-02, LOC-02, FORM-04** Switch UI Lab languages and themes with edited text. Check long labels, loading, disabled and invalid states and focus by Tab. Record any unsupported surface separately.

@@ -8,13 +8,16 @@
 }
 
 button.composer-send-button[data-csg-control] {
-  /* The slot stays the same size when switching to the danger variant. */
-  --composer-action-size: 28px;
+  --composer-action-size: 32px;
   width: var(--composer-action-size);
   min-width: var(--composer-action-size);
   height: var(--composer-action-size);
   min-height: var(--composer-action-size);
   border-radius: var(--radius-full);
+}
+
+:global(:root[data-theme="dark"]) button.composer-send-button[data-csg-control]:disabled {
+  --csgclaw-ui-input-text-disabled: var(--gray-600);
 }
 
 .composer-send-button:where(:not([data-csg-control])):disabled {
@@ -34,16 +37,16 @@ button.composer-send-button[data-csg-control] {
 }
 
 :global(:root[data-theme="dark"]) .composer-send-button:where(:not([data-csg-control])):disabled {
-  border-color: rgba(208, 213, 221, 0.12);
-  background: rgba(208, 213, 221, 0.08);
+  border-color: var(--line);
+  background: var(--surface-2);
   color: var(--gray-500);
   box-shadow: none;
 }
 
 :global(:root[data-theme="dark"]) .composer-send-button:where(:not([data-csg-control])) {
-  border-color: #3250bd;
-  background: #3250bd;
-  color: #ffffff;
+  border-color: var(--brand-600);
+  background: var(--brand-600);
+  color: var(--white);
 }
 
 .composer-send-button:where(:not([data-csg-control])):hover:not(:disabled) {
@@ -80,7 +83,7 @@ button.composer-send-button[data-csg-control] {
 }
 
 .composer-send-button:where(:not([data-csg-control])) {
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   border-color: var(--brand-600);
   background: var(--brand-600);
   color: var(--white);
@@ -100,20 +103,18 @@ button.composer-send-button[data-csg-control] {
   border-color: var(--brand-600);
   background: var(--brand-600);
   color: var(--white);
-  box-shadow:
-    var(--shadow-xs),
-    0 0 0 4px rgba(77, 106, 214, 0.2);
+  box-shadow: var(--shadow-xs), var(--focus-ring);
 }
 
 :global(:root[data-theme="dark"]) .composer-send-button:where(:not([data-csg-control])) {
-  border-color: rgba(172, 189, 255, 0.34);
+  border-color: var(--brand-600);
   background: var(--brand-600);
   color: var(--white);
 }
 
 :global(:root[data-theme="dark"]) .composer-send-button:where(:not([data-csg-control])):hover:not(:disabled),
 :global(:root[data-theme="dark"]) .composer-send-button:where(:not([data-csg-control])):active:not(:disabled) {
-  border-color: rgba(172, 189, 255, 0.44);
+  border-color: var(--brand-700);
   background: var(--brand-700);
   color: var(--white);
 }
@@ -130,8 +131,8 @@ button.composer-send-button[data-csg-control] {
 
 :global(:root[data-theme="dark"]) .composer-send-button:where(:not([data-csg-control])):disabled,
 :global(:root[data-theme="dark"]) .composer-send-button:where(:not([data-csg-control]))[disabled] {
-  border-color: rgba(208, 213, 221, 0.12);
-  background: rgba(208, 213, 221, 0.08);
+  border-color: var(--line);
+  background: var(--surface-2);
   color: var(--gray-500);
   box-shadow: none;
 }

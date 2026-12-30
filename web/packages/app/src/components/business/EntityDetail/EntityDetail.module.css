@@ -3,17 +3,17 @@
   overflow-y: auto;
   display: grid;
   align-content: start;
-  padding: 34px;
-  gap: 24px;
+  padding: 18px 20px 24px;
+  gap: 12px;
   background: var(--bg);
 }
 
 .header {
   display: grid;
-  grid-template-columns: 60px minmax(0, 1fr);
+  grid-template-columns: 44px minmax(0, 1fr);
   align-items: center;
-  gap: 16px;
-  padding-bottom: 18px;
+  gap: 12px;
+  padding-bottom: 12px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -21,10 +21,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 60px;
-  height: 60px;
+  width: 44px;
+  height: 44px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: var(--brand-25);
   color: var(--primary-strong);
 }
@@ -38,7 +38,7 @@
 .avatar :global(.agent-avatar-image) {
   width: 54px;
   height: 54px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   object-fit: cover;
 }
 
@@ -52,7 +52,7 @@
   max-width: 760px;
   margin: 0;
   color: var(--muted);
-  font-size: 14px;
+  font-size: var(--type-body);
   line-height: 1.55;
 }
 
@@ -67,8 +67,8 @@
   margin: 0;
   color: var(--text);
   font-family: var(--font-display);
-  font-size: 26px;
-  font-weight: 700;
+  font-size: var(--type-title-lg);
+  font-weight: 600;
   line-height: 34px;
 }
 
@@ -85,15 +85,15 @@
 
 .field span {
   color: var(--muted);
-  font-size: 11px;
-  font-weight: 720;
+  font-size: var(--type-micro);
+  font-weight: 600;
   text-transform: uppercase;
 }
 
 .field strong {
   min-width: 0;
   color: var(--text);
-  font-size: 15px;
+  font-size: var(--type-body);
   overflow-wrap: anywhere;
 }
 

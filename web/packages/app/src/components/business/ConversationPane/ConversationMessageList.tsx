@@ -430,6 +430,7 @@ const MessageListContent = memo(function MessageListContent({
                           message={message}
                           allowLegacyToolFormat={Boolean(messageAgent)}
                           agentFormatting={agentFormatting}
+                          collapsible={own || collaboration}
                           agentReport={agentReport}
                           chatTypography
                           copyContent={copyContent}

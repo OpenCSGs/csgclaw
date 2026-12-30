@@ -1,7 +1,7 @@
 .slash-picker-empty {
   padding: 9px 10px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--type-caption);
 }
 
 .slash-picker {
@@ -11,10 +11,10 @@
   max-height: 100dvh;
   overflow-anchor: none;
   padding: 8px;
-  border-color: rgba(148, 163, 184, 0.18);
-  border-radius: 18px;
-  background: color-mix(in oklch, var(--white) 96%, transparent);
-  box-shadow: 0 18px 42px rgba(15, 23, 42, 0.12);
+  border-color: var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--popover-background, var(--surface));
+  box-shadow: var(--shadow-lg);
 }
 
 .slash-picker:global(.mention-picker) {
@@ -26,12 +26,12 @@
   grid-template-columns: 28px minmax(0, 1fr) auto;
   gap: 12px;
   padding: 6px 8px;
-  border-radius: 14px;
+  border-radius: var(--radius-md);
 }
 
 .slash-picker .slash-option:hover,
 .slash-picker .slash-option:global(.active) {
-  background: rgba(15, 23, 42, 0.055);
+  background: var(--popover-item-hover);
 }
 
 .slash-option-mark {
@@ -58,8 +58,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text);
-  font-size: 15px;
-  font-weight: 560;
+  font-size: var(--type-body);
+  font-weight: 500;
   line-height: 24px;
 }
 
@@ -71,7 +71,7 @@
   min-width: 0;
   overflow: hidden;
   color: color-mix(in oklch, var(--muted) 86%, var(--text));
-  font-size: 14px;
+  font-size: var(--type-body);
   line-height: 24px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -80,20 +80,15 @@
 .slash-option-kind {
   align-self: center;
   color: color-mix(in oklch, var(--muted) 76%, transparent);
-  font-size: 13px;
+  font-size: var(--type-caption);
   line-height: 20px;
   white-space: nowrap;
 }
 
 :root[data-theme="dark"] .slash-picker {
-  border-color: rgba(148, 163, 184, 0.2);
-  background: color-mix(in oklch, var(--panel-strong) 92%, transparent);
-  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.32);
-}
-
-:root[data-theme="dark"] .slash-picker .slash-option:hover,
-:root[data-theme="dark"] .slash-picker .slash-option:global(.active) {
-  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--line);
+  background: var(--popover-background);
+  box-shadow: var(--shadow-lg);
 }
 
 .slash-picker .slash-option:disabled {

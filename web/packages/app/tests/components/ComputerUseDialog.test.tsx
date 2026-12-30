@@ -147,6 +147,41 @@ it("lets an operator stop sharing while screenshot requests are reconnecting", a
   }
 });
 
+it("disables Cancel while sharing is pending and restores it after a failed request", async () => {
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  const actions: string[] = [];
+  vi.stubGlobal("fetch", async (_: RequestInfo | URL, options?: RequestInit) => {
+    if (options?.method !== "POST") return Response.json({ enabled: true });
+    actions.push(JSON.parse(String(options.body)).action);
+    return pending;
+  });
+  try {
+    const { wrapper } = createQueryWrapper();
+    const user = userEvent.setup();
+    render(<ComputerUseDialog room="room" t={createTranslator("en")} />, { wrapper });
+    await user.click(await screen.findByRole("button", { name: "Computer Use" }));
+    const dialog = within(screen.getByRole("dialog"));
+    const cancel = dialog.getByRole("button", { name: "Cancel" });
+    expect(cancel).toBeEnabled();
+    await user.click(dialog.getByRole("radio", { name: /Entire desktop/ }));
+    await user.click(dialog.getByRole("button", { name: "Share entire desktop" }));
+    expect(cancel).toBeDisabled();
+    await user.click(cancel);
+    expect(screen.getByRole("dialog")).toBeVisible();
+    finish(Response.json({}, { status: 403 }));
+    expect(await dialog.findByRole("alert")).toBeVisible();
+    expect(cancel).toBeEnabled();
+    await user.click(cancel);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(actions).toEqual(["share"]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("keeps the preview read-only, closes without stopping and stops the existing share explicitly", async () => {
   const actions: string[] = [];
   const fetchDesktop = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {

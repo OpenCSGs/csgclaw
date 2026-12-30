@@ -75,8 +75,16 @@
 
     dots.forEach((d, di) => {
       d.setAttribute("aria-current", di === i ? "true" : "false");
+      d.setAttribute("aria-selected", String(di === i));
       d.tabIndex = di === i ? 0 : -1;
     });
+
+    if (dotsWrap.scrollWidth > dotsWrap.clientWidth) {
+      const active = dots[i].getBoundingClientRect();
+      const rail = dotsWrap.getBoundingClientRect();
+      dotsWrap.scrollLeft += active.left + active.width / 2 - rail.left - rail.width / 2;
+    }
+    if (dotsWrap.contains(document.activeElement)) dots[i].focus({ preventScroll: true });
 
     if (step === 0) {
       counterNow.textContent = t("nav.start");
@@ -176,7 +184,13 @@
     if (e.key === "Tab") {
       const focusable = Array.from(
         document.querySelectorAll('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'),
-      ).filter((element) => element instanceof HTMLElement && element.offsetParent !== null);
+      ).filter(
+        (element) =>
+          element instanceof HTMLElement &&
+          element.tabIndex >= 0 &&
+          element.offsetParent !== null &&
+          getComputedStyle(element).visibility !== "hidden",
+      );
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
       if (e.shiftKey && (document.activeElement === first || document.activeElement === document.body)) {
@@ -189,6 +203,7 @@
       return;
     }
     if (tag === "input" || tag === "textarea" || e.target.isContentEditable) return;
+    if (e.key === " " && tag === "button") return;
     if (["ArrowRight", "ArrowDown", "PageDown", " "].includes(e.key)) {
       e.preventDefault();
       go(current + 1);

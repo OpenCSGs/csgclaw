@@ -13,27 +13,27 @@
   min-height: 74px;
   height: auto;
   padding: 12px 16px;
-  border: 1px solid var(--gray-300);
-  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
   background: transparent;
-  color: var(--gray-700);
+  color: var(--text-1);
   box-shadow: none;
   transform: none;
 }
 
 .profile-modal.agent-modal .agent-create-kind-tabbar .workspace-tab:hover,
 .profile-modal.agent-modal .agent-create-kind-tabbar .workspace-tab:focus-visible {
-  border-color: var(--gray-300);
+  border-color: var(--line-strong);
   background: transparent;
-  color: var(--gray-700);
+  color: var(--text-1);
   box-shadow: none;
   transform: none;
 }
 
 .profile-modal.agent-modal .agent-create-kind-tabbar .workspace-tab.active {
-  border-color: var(--brand-600);
-  background: var(--brand-25);
-  color: var(--brand-600);
+  border-color: var(--state-border);
+  background: var(--surface-2);
+  color: var(--text-1);
   box-shadow: none;
 }
 
@@ -56,60 +56,12 @@
 }
 
 .profile-modal.agent-modal .agent-create-kind-tabbar .workspace-tab-copy strong {
-  color: var(--gray-700);
-  font-size: 16px;
+  color: var(--text-1);
+  font-size: var(--type-body-lg);
   font-weight: 500;
   line-height: 24px;
 }
 
 .profile-modal.agent-modal .agent-create-kind-tabbar .workspace-tab.active .workspace-tab-copy strong {
-  color: var(--brand-600);
-}
-
-:root[data-theme="dark"] .profile-modal.agent-modal .agent-create-kind-tabbar .workspace-tab-copy strong {
-  color: var(--gray-200);
-}
-
-.profile-modal.agent-modal .agent-create-kind-tabbar .workspace-tab-copy small {
-  display: block;
-  color: var(--gray-600);
-  font-family: var(--font-sans);
-  font-size: 14px;
-  font-weight: 300;
-  line-height: 22px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-:root[data-theme="dark"] .profile-modal.agent-modal .agent-create-kind-tabbar .workspace-tab {
-  border-color: rgba(208, 213, 221, 0.18);
-  background: color-mix(in oklab, var(--field) 88%, transparent);
-  color: var(--text);
-}
-
-:root[data-theme="dark"] .profile-modal.agent-modal .agent-create-kind-tabbar .workspace-tab:hover,
-:root[data-theme="dark"] .profile-modal.agent-modal .agent-create-kind-tabbar .workspace-tab:focus-visible {
-  border-color: rgba(101, 132, 248, 0.44);
-  background: color-mix(in oklab, var(--field) 84%, var(--primary) 8%);
-  color: var(--text);
-}
-
-:root[data-theme="dark"] .profile-modal.agent-modal .agent-create-kind-tabbar .workspace-tab.active {
-  border-color: rgba(101, 132, 248, 0.72);
-  background: rgba(77, 106, 214, 0.2);
-  color: var(--text);
-}
-
-:root[data-theme="dark"] .profile-modal.agent-modal .agent-create-kind-tabbar .workspace-tab-copy strong,
-:root[data-theme="dark"]
-  .profile-modal.agent-modal
-  .agent-create-kind-tabbar
-  .workspace-tab.active
-  .workspace-tab-copy
-  strong {
-  color: var(--text);
-}
-
-:root[data-theme="dark"] .profile-modal.agent-modal .agent-create-kind-tabbar .workspace-tab-copy small {
-  color: var(--muted);
+  color: var(--text-1);
 }

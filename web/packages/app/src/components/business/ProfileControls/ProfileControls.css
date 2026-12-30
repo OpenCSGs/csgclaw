@@ -4,7 +4,7 @@
   margin-top: 14px;
   padding: 12px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: color-mix(in oklab, var(--surface) 88%, var(--panel));
 }
 
@@ -13,19 +13,19 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  font-size: 13px;
-  font-weight: 650;
+  font-size: var(--type-caption);
+  font-weight: 600;
 }
 
 .agent-create-progress-header strong {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 
 .agent-create-progress-track {
   overflow: hidden;
   height: 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: color-mix(in oklab, var(--line) 52%, transparent);
 }
 
@@ -41,18 +41,18 @@
   flex-wrap: wrap;
   gap: 6px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-micro);
 }
 
 .agent-create-progress-steps span {
   padding: 3px 7px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--panel);
 }
 
 .agent-create-progress-steps span.active {
-  border-color: color-mix(in oklab, var(--primary) 56%, var(--line));
+  border-color: var(--state-border);
   color: var(--text);
 }
 
@@ -81,7 +81,7 @@
 .field .field-required-star,
 .profile-section .field .field-required-star {
   color: var(--danger);
-  font-weight: 800;
+  font-weight: 600;
   line-height: 1;
 }
 
@@ -89,7 +89,7 @@
   display: block;
   margin-top: 4px;
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
@@ -99,29 +99,29 @@
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 10px;
   align-items: center;
-  min-height: 40px;
-  padding: 8px 10px;
+  min-height: var(--button-height-md);
+  padding: 5px 10px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--field);
 }
 
 .auth-status-dot {
   width: 9px;
   height: 9px;
-  border-radius: 999px;
-  background: #d69321;
+  border-radius: var(--radius-full);
+  background: var(--warning-text);
 }
 
 .auth-status-row.connected .auth-status-dot {
-  background: #2f9e60;
+  background: var(--success-text);
 }
 
 .auth-status-message {
   min-width: 0;
   color: var(--text);
-  font-size: 12px;
-  font-weight: 650;
+  font-size: var(--type-caption);
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
@@ -135,12 +135,35 @@
   overflow: hidden;
 }
 
+.model-option-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.model-option-row > .model-option-label {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.model-option-row > [data-role="model-provider-balance"] {
+  flex: 0 0 auto;
+}
+
 .model-option-label.no-avatar {
   gap: 0;
 }
 
 .model-option-label.single-line .model-option-copy {
   display: block;
+}
+
+[class*="csg-select-item-copy"] > [class*="csg-combobox-label"] {
+  display: flex;
+  align-items: center;
+  min-height: 26px;
 }
 
 .csg-select-trigger .csg-select-value > .model-option-label {
@@ -160,7 +183,7 @@
   height: 20px;
   display: block;
   border: 1px solid color-mix(in oklab, var(--line) 72%, transparent);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   object-fit: contain;
 }
@@ -206,27 +229,31 @@ span.model-option-avatar {
 .model-option-badge {
   flex: 0 0 auto;
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--primary-soft);
   color: var(--primary);
-  font-size: 11px;
-  font-weight: 700;
+  font-size: var(--type-micro);
+  font-weight: 600;
   line-height: 16px;
 }
 
 .model-option-model {
   color: var(--text);
-  font: var(--text-sm-semibold);
+  font-size: var(--type-caption);
+  font-weight: 600;
+  line-height: 17px;
 }
 
 .model-option-provider {
   color: var(--muted);
-  font: var(--text-xs-normal);
+  font-size: var(--type-micro);
+  font-weight: 600;
+  line-height: 14px;
 }
 
 :root[data-theme="dark"] .model-option-avatar {
-  border-color: rgba(208, 213, 221, 0.16);
-  background: var(--panel);
+  border-color: var(--line-strong);
+  background: var(--panel-strong);
 }
 
 .api-key-field {
@@ -266,7 +293,7 @@ span.model-option-avatar {
   padding: 9px 44px 9px 11px;
   color: var(--input-text);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 13px;
+  font-size: var(--type-caption);
   font-weight: 400;
   line-height: 20px;
   pointer-events: none;
@@ -347,7 +374,7 @@ span.model-option-avatar {
 .execution-mode-help table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 
 .execution-mode-help th,
@@ -364,18 +391,18 @@ span.model-option-avatar {
 }
 
 .execution-mode-help td.allowed {
-  color: var(--success, #10b981);
+  color: var(--success-text);
 }
 
 .execution-mode-help td.blocked {
-  color: var(--danger, #ef4444);
+  color: var(--danger-text);
 }
 
 .notifier-route-preview {
   display: grid;
   gap: 6px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 1.45;
   word-break: break-all;
 }
@@ -386,15 +413,15 @@ span.model-option-avatar {
 }
 
 .model-provider-model-search {
-  --input-plain-height: 38px;
+  --input-plain-height: 30px;
   display: grid;
   grid-template-columns: 18px minmax(0, 1fr);
   align-items: center;
   gap: 10px;
-  min-height: 40px;
-  padding: 0 12px;
+  min-height: var(--button-height-md);
+  padding: 0 10px;
   border: 1px solid var(--input-border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--input-background);
   color: var(--muted);
   box-shadow: var(--input-shadow);
@@ -410,8 +437,8 @@ span.model-option-avatar {
   -webkit-appearance: none;
   width: 100%;
   min-width: 0;
-  min-height: 38px;
-  height: 38px;
+  min-height: 30px;
+  height: 30px;
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -419,7 +446,7 @@ span.model-option-avatar {
   color: var(--input-text);
   box-shadow: none;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--type-body);
   outline: none;
 }
 
@@ -456,7 +483,7 @@ span.model-option-avatar {
   min-height: 148px;
   overflow: auto;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--field);
 }
 
@@ -478,8 +505,8 @@ span.model-option-avatar {
   place-items: center;
   padding: 18px;
   color: var(--muted);
-  font-size: 13px;
-  font-weight: 620;
+  font-size: var(--type-caption);
+  font-weight: 600;
   line-height: 18px;
 }
 
@@ -487,8 +514,6 @@ span.model-option-avatar {
   border-color: var(--line);
   background: var(--panel-strong);
 }
-
-/* ── Model cards grid layout (skill page style) ── */
 
 .model-provider-model-grid {
   display: grid;

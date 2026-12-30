@@ -4,7 +4,7 @@
   max-width: 100%;
   min-width: 0;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--csgclaw-ui-space-2-5);
   color: var(--csgclaw-ui-text);
   font-family: var(--csgclaw-ui-font-family-text);
   overflow-wrap: anywhere;
@@ -75,7 +75,7 @@ button.frame {
 }
 
 .frame:focus-within {
-  outline: 2px solid var(--csgclaw-ui-primary);
+  outline: 2px solid var(--csgclaw-ui-focus-border);
   outline-offset: 2px;
 }
 
@@ -171,6 +171,7 @@ button.frame {
 
 .statusLine {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--csgclaw-ui-space-2);

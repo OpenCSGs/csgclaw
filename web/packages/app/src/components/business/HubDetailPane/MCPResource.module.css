@@ -11,7 +11,7 @@
   align-items: center;
   padding: 10px 12px;
   border: 1px solid color-mix(in oklab, var(--success-500) 34%, var(--line));
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: color-mix(in oklab, var(--success-500) 9%, var(--surface));
 }
 
@@ -20,7 +20,7 @@
   width: 26px;
   height: 26px;
   place-items: center;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   color: color-mix(in oklab, var(--success-500) 86%, var(--text));
   background: color-mix(in oklab, var(--success-500) 14%, var(--surface));
 }
@@ -34,14 +34,14 @@
 .mcp-probe-heading-copy strong,
 .mcp-tools-heading strong {
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--type-caption);
 }
 
 .mcp-probe-heading-copy span,
 .mcp-tools-empty,
 .mcp-tools-truncated {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 1.5;
 }
 
@@ -57,10 +57,10 @@
 .mcp-tools-heading > span {
   padding: 3px 7px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   color: var(--muted);
   background: var(--surface);
-  font-size: 11px;
+  font-size: var(--type-micro);
   line-height: 1;
 }
 
@@ -74,7 +74,7 @@
   gap: 0;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: color-mix(in oklab, var(--surface) 92%, transparent);
 }
 
@@ -108,19 +108,19 @@
 
 .mcp-tool-title-row strong {
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--type-caption);
 }
 
 .mcp-tool-title-row code {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-micro);
 }
 
 .mcp-tool-card p {
   grid-column: 2;
   margin: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 1.4;
 }
 
@@ -137,16 +137,16 @@
   gap: 4px;
   padding: 3px 6px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   color: var(--muted);
   background: var(--panel-strong);
-  font-size: 10px;
+  font-size: var(--type-micro);
   line-height: 1;
 }
 
 .mcp-tool-parameter code {
   color: var(--text);
-  font-size: 10px;
+  font-size: var(--type-micro);
 }
 
 .mcp-tool-parameter em {
@@ -201,7 +201,7 @@
   background: transparent;
   color: var(--gray-500);
   font-family: var(--font-sans);
-  font-size: 14px;
+  font-size: var(--type-body);
   font-weight: 500;
   line-height: 22px;
   white-space: nowrap;
@@ -212,20 +212,20 @@
 .mcp-form-tab:hover,
 .mcp-form-tab:global(.active) {
   background: transparent;
-  color: var(--brand-700);
+  color: var(--text-1);
 }
 
 .mcp-form-tab:global(.active) {
-  border-bottom-color: var(--brand-600);
+  border-bottom-color: var(--state-border);
 }
 
 .mcp-form-tab:focus-visible {
-  outline: 2px solid var(--brand-300);
+  outline: 1px solid var(--focus-border);
   outline-offset: -2px;
 }
 
 :root[data-theme="dark"] .mcp-form-tab {
-  color: #85888e;
+  color: var(--muted);
 }
 
 :root[data-theme="dark"] .mcp-form-tab:hover,
@@ -248,21 +248,21 @@
   border-radius: var(--radius-md);
   background: var(--surface);
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--type-caption);
   line-height: 20px;
   box-shadow: var(--shadow-xs);
 }
 
 .mcp-source-notice:global(.update-available) {
-  border-color: color-mix(in srgb, var(--warning-600) 45%, var(--line));
-  background: color-mix(in srgb, var(--warning-50) 78%, var(--surface) 22%);
-  color: var(--warning-800);
+  border-color: var(--warning-border);
+  background: var(--warning-background);
+  color: var(--warning-text);
 }
 
 .mcp-source-notice:global(.check-failed) {
-  border-color: var(--error-200);
-  background: var(--error-25);
-  color: var(--error-700);
+  border-color: var(--danger-border);
+  background: var(--danger-background);
+  color: var(--danger-text);
 }
 
 .mcp-source-notice-content {
@@ -279,19 +279,19 @@
   width: 34px;
   height: 34px;
   flex: 0 0 34px;
-  border-radius: 50%;
-  background: var(--gray-100);
+  border-radius: var(--radius-full);
+  background: var(--surface-2);
   color: var(--muted);
 }
 
 .mcp-source-notice:global(.update-available) .mcp-source-notice-icon {
-  background: var(--warning-100);
-  color: var(--warning-700);
+  background: color-mix(in oklab, var(--warning-text) 16%, transparent);
+  color: var(--warning-text);
 }
 
 .mcp-source-notice:global(.check-failed) .mcp-source-notice-icon {
-  background: var(--error-100);
-  color: var(--error-600);
+  background: color-mix(in oklab, var(--danger-text) 16%, transparent);
+  color: var(--danger-text);
 }
 
 .mcp-source-notice-copy {
@@ -306,11 +306,11 @@
 }
 
 .mcp-source-notice:global(.update-available) .mcp-source-notice-copy strong {
-  color: var(--warning-800);
+  color: var(--warning-text);
 }
 
 .mcp-source-notice:global(.check-failed) .mcp-source-notice-copy strong {
-  color: var(--error-800);
+  color: var(--danger-text);
 }
 
 .mcp-source-notice-actions {
@@ -326,49 +326,13 @@
   gap: 8px;
   min-height: 44px;
   padding: 10px 13px;
-  border: 1px solid color-mix(in oklab, var(--warning-700) 30%, var(--line));
-  border-radius: 12px;
-  background: var(--warning-50);
-  color: var(--warning-700);
-  font-size: 13px;
-  font-weight: 680;
+  border: 1px solid color-mix(in oklab, var(--danger-text) 32%, var(--line));
+  border-radius: var(--radius-lg);
+  background: var(--danger-background);
+  color: var(--danger-text);
+  font-size: var(--type-caption);
+  font-weight: 600;
   line-height: 18px;
-}
-
-:root[data-theme="dark"] .mcp-error-notice {
-  border-color: color-mix(in oklab, var(--warning-700) 38%, var(--line));
-  background: color-mix(in oklab, var(--warning-700) 14%, transparent);
-  color: color-mix(in oklab, var(--warning-700) 78%, var(--text));
-}
-
-:root[data-theme="dark"] .mcp-source-notice:global(.update-available) {
-  border-color: color-mix(in srgb, var(--warning-700) 72%, var(--line));
-  background: color-mix(in srgb, var(--warning-950) 46%, var(--surface));
-  color: var(--warning-200);
-}
-
-:root[data-theme="dark"] .mcp-source-notice:global(.check-failed) {
-  border-color: color-mix(in srgb, var(--error-700) 72%, var(--line));
-  background: color-mix(in srgb, var(--error-950) 46%, var(--surface));
-  color: var(--error-200);
-}
-
-:root[data-theme="dark"] .mcp-source-notice:global(.update-available) .mcp-source-notice-icon {
-  background: color-mix(in srgb, var(--warning-800) 48%, transparent);
-  color: var(--warning-300);
-}
-
-:root[data-theme="dark"] .mcp-source-notice:global(.check-failed) .mcp-source-notice-icon {
-  background: color-mix(in srgb, var(--error-800) 48%, transparent);
-  color: var(--error-300);
-}
-
-:root[data-theme="dark"] .mcp-source-notice:global(.update-available) .mcp-source-notice-copy strong {
-  color: var(--warning-100);
-}
-
-:root[data-theme="dark"] .mcp-source-notice:global(.check-failed) .mcp-source-notice-copy strong {
-  color: var(--error-100);
 }
 
 @container (max-width: 560px) {

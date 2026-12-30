@@ -9,7 +9,7 @@
   display: grid;
   gap: 4px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 .imageModelOption {
   display: flex;
@@ -33,8 +33,8 @@
   display: none;
 }
 .capabilityBadge {
-  --capability-badge-border: #e9eaeb;
-  --capability-badge-text: #414651;
+  --capability-badge-border: var(--line);
+  --capability-badge-text: var(--text-2);
 
   display: inline-flex;
   align-items: center;
@@ -63,8 +63,8 @@
   max-width: none;
 }
 :global([data-theme="dark"]) .capabilityBadge {
-  --capability-badge-border: #373a41;
-  --capability-badge-text: #cecfd2;
+  --capability-badge-border: var(--line-strong);
+  --capability-badge-text: var(--text-2);
 }
 :global([data-theme="dark"]) .capabilityIcon img {
   filter: brightness(0) invert(0.81);

@@ -33,15 +33,15 @@
   margin: 0;
   color: var(--text);
   font-family: var(--font-display);
-  font-size: 16px;
+  font-size: var(--type-body-lg);
   font-weight: 600;
   line-height: 24px;
 }
 
 .tasksBoardHeading p {
   margin: 4px 0 0;
-  color: var(--text-subtle);
-  font-size: 13px;
+  color: var(--muted);
+  font-size: var(--type-caption);
   line-height: 1.45;
 }
 
@@ -83,8 +83,8 @@
   display: grid;
   place-items: center;
   min-height: 160px;
-  color: var(--text-subtle);
-  font-size: 13px;
+  color: var(--muted);
+  font-size: var(--type-caption);
   line-height: 20px;
 }
 
@@ -101,7 +101,7 @@
   gap: 12px;
   padding: 16px 12px;
   border-right: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface-muted) 60%, var(--surface));
+  background: color-mix(in srgb, var(--surface-2) 60%, var(--surface));
 }
 
 .taskSideGroup {
@@ -116,7 +116,7 @@
   align-items: center;
   gap: 6px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--muted);
   padding: 7px 8px;
@@ -128,8 +128,8 @@
   min-width: 0;
   overflow: hidden;
   color: var(--text);
-  font-size: 13px;
-  font-weight: 750;
+  font-size: var(--type-caption);
+  font-weight: 600;
   line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -137,13 +137,13 @@
 
 .taskSideSectionRow strong {
   color: var(--muted);
-  font-size: 12px;
-  font-weight: 700;
+  font-size: var(--type-caption);
+  font-weight: 600;
 }
 
 .taskSideSectionRow[data-active] {
-  background: color-mix(in srgb, var(--primary) 11%, transparent);
-  color: var(--primary);
+  background: var(--surface-2);
+  color: var(--text-1);
 }
 
 .taskContentMain {

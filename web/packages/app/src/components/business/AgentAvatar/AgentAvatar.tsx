@@ -21,17 +21,40 @@ type CropOffset = { x: number; y: number };
 type CropStageSize = { width: number; height: number };
 type ImageSize = { width: number; height: number };
 
-export function AgentAvatarImage({ avatar, alt = "" }: { avatar?: string | null; alt?: string }) {
+function AvatarPhoto({
+  src,
+  alt,
+  className,
+  fallback,
+}: {
+  src: string;
+  alt: string;
+  className: string;
+  fallback: ReactNode;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return fallback;
+  return <img className={className} src={src} alt={alt} draggable={false} onError={() => setFailed(true)} />;
+}
+
+export function AgentAvatarImage({
+  avatar,
+  alt = "",
+  fallback = <AgentIcon />,
+}: {
+  avatar?: string | null;
+  alt?: string;
+  fallback?: ReactNode;
+}) {
   const src = normalizeAgentAvatarPath(avatar);
-  if (!src) {
-    return <AgentIcon />;
-  }
+  if (!src) return fallback;
   return (
-    <img
+    <AvatarPhoto
+      key={src}
       className={`agent-avatar-image${CLOUD_AVATAR_PATHS.has(src) ? ` ${agentAvatarStyles.cloudAvatar}` : ""}`}
       src={src}
       alt={alt}
-      draggable={false}
+      fallback={fallback}
     />
   );
 }
@@ -49,7 +72,13 @@ export function AgentAvatarContent({
   if (!src) {
     return <span className="agent-avatar-fallback">{fallback ?? avatar}</span>;
   }
-  return <AgentAvatarImage avatar={src} alt={alt} />;
+  return (
+    <AgentAvatarImage
+      avatar={src}
+      alt={alt}
+      fallback={fallback != null ? <span className="agent-avatar-fallback">{fallback}</span> : undefined}
+    />
+  );
 }
 
 export function AgentAvatarPicker({
@@ -267,6 +296,11 @@ export function AgentAvatarPicker({
     );
   }
 
+  const placeholder = fallback ? (
+    <span className={agentAvatarStyles["agent-avatar-trigger-fallback"]}>{fallback}</span>
+  ) : (
+    <ImagePlus aria-hidden="true" size={16} strokeWidth={1.8} />
+  );
   return (
     <div
       className={`agent-avatar-picker ${agentAvatarStyles["agent-avatar-picker"]} ${mode === "edit" ? "edit-mode" : ""} ${selected ? "has-avatar" : "empty-avatar"} ${open ? "open" : ""} ${suppressTriggerHover ? "suppress-trigger-hover" : ""}`}
@@ -286,16 +320,15 @@ export function AgentAvatarPicker({
           onPointerLeave={mode === "edit" ? handleTriggerPointerLeave : undefined}
         >
           {selected ? (
-            <img
+            <AvatarPhoto
+              key={selected}
               className={`agent-avatar-trigger-image ${agentAvatarStyles["agent-avatar-trigger-image"]}`}
               src={selected}
               alt=""
-              draggable={false}
+              fallback={placeholder}
             />
-          ) : fallback ? (
-            <span className={agentAvatarStyles["agent-avatar-trigger-fallback"]}>{fallback}</span>
           ) : (
-            <ImagePlus aria-hidden="true" size={16} strokeWidth={1.8} />
+            placeholder
           )}
           {mode === "edit" ? (
             <>

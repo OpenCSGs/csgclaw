@@ -22,11 +22,11 @@
 
 .launcher {
   position: relative;
-  width: 48px;
-  height: 48px;
+  width: 38px;
+  height: 38px;
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   display: grid;
   place-items: center;
   background: var(--panel);
@@ -42,8 +42,8 @@
 }
 
 .launcher:hover {
-  border-color: color-mix(in oklab, var(--primary) 32%, var(--line));
-  background: color-mix(in oklab, var(--primary) 5%, var(--panel));
+  border-color: var(--line-strong);
+  background: var(--surface-2);
   transform: translateY(-1px);
 }
 
@@ -61,8 +61,8 @@
   content: "";
   position: absolute;
   inset: calc(-1 * 6px);
-  border: 1px solid color-mix(in oklab, var(--primary) 30%, transparent);
-  border-radius: 50%;
+  border: 1px solid var(--state-border);
+  border-radius: var(--radius-full);
   opacity: 0;
   animation: manager-guide-pulse 2100ms ease-out infinite;
 }
@@ -75,7 +75,7 @@
   width: var(--space-2);
   height: var(--space-2);
   border: 2px solid var(--panel);
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   background: var(--success-500);
   box-shadow: var(--shadow-xs);
 }
@@ -127,7 +127,7 @@
   width: 10px;
   height: 10px;
   border: 2px solid var(--panel);
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   background: var(--gray-400);
 }
 
@@ -149,7 +149,7 @@
   background: var(--primary);
   color: var(--on-primary);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--type-micro);
   font-weight: var(--font-weight-semibold);
   line-height: 14px;
 }
@@ -176,10 +176,8 @@
   border-radius: var(--radius-md);
   overflow: hidden;
   background: var(--panel);
-  box-shadow:
-    0 22px 48px rgba(16, 24, 40, 0.22),
-    var(--shadow-md);
-  animation: rise-in 180ms ease both;
+  box-shadow: var(--shadow-lg);
+  animation: rise-in var(--duration-fast) var(--ease-standard) backwards;
 }
 
 .panel.resizing {
@@ -224,17 +222,17 @@
 }
 
 .resizeHandle.left:hover {
-  box-shadow: inset 2px 0 0 color-mix(in oklab, var(--primary) 34%, transparent);
+  box-shadow: inset 2px 0 0 var(--resize-handle-active);
 }
 
 .resizeHandle.top:hover {
-  box-shadow: inset 0 2px 0 color-mix(in oklab, var(--primary) 34%, transparent);
+  box-shadow: inset 0 2px 0 var(--resize-handle-active);
 }
 
 .resizeHandle.corner:hover {
   box-shadow:
-    inset 2px 0 0 color-mix(in oklab, var(--primary) 34%, transparent),
-    inset 0 2px 0 color-mix(in oklab, var(--primary) 34%, transparent);
+    inset 2px 0 0 var(--resize-handle-active),
+    inset 0 2px 0 var(--resize-handle-active);
 }
 
 .conversation {
@@ -267,7 +265,7 @@
 }
 
 .conversation > :global(.chat-header) :global(.chat-kicker) {
-  font-size: 10px;
+  font-size: var(--type-micro);
   line-height: 12px;
 }
 
@@ -287,11 +285,11 @@
 
 .conversation > :global(.chat-header) :global(.member-badge-button.btn),
 .conversation > :global(.chat-header) :global(.chat-title-actions .btn.icon-button) {
-  width: 32px;
-  min-width: 32px;
-  max-width: 32px;
-  height: 32px;
-  min-height: 32px;
+  width: var(--button-height-md);
+  min-width: var(--button-height-md);
+  max-width: var(--button-height-md);
+  height: var(--button-height-md);
+  min-height: var(--button-height-md);
   border-radius: var(--radius-md);
 }
 
@@ -365,8 +363,8 @@
 
 .prompt:hover,
 .prompt:focus-visible {
-  border-color: color-mix(in oklab, var(--primary) 30%, var(--line));
-  background: var(--primary-soft);
+  border-color: var(--state-border);
+  background: var(--surface-2);
   outline: none;
   transform: translateY(-1px);
 }
@@ -389,7 +387,7 @@
   height: 28px;
   flex-basis: 28px;
   border-radius: var(--radius-md);
-  font-size: 11px;
+  font-size: var(--type-micro);
 }
 
 .conversation :global(.message-bubble) {
@@ -400,7 +398,7 @@
 .conversation :global(.message-meta) {
   margin-bottom: var(--space-1);
   gap: 7px;
-  font-size: 11px;
+  font-size: var(--type-micro);
 }
 
 .conversation > :global(.composer) {
@@ -415,14 +413,14 @@
   min-height: 52px;
   max-height: 118px;
   padding: 12px 12px 6px;
-  font-size: 14px;
+  font-size: var(--type-body);
 }
 
 .conversation :global(.composer-placeholder) {
   top: 12px;
   left: 12px;
   right: 12px;
-  font-size: 13px;
+  font-size: var(--type-caption);
 }
 
 .conversation :global(.composer-tip) {
@@ -543,8 +541,8 @@
 
 .threadRow:hover:not(:disabled),
 .threadRow:focus-visible:not(:disabled) {
-  border-color: color-mix(in oklab, var(--primary) 28%, var(--line));
-  background: var(--primary-soft);
+  border-color: var(--state-border);
+  background: var(--surface-2);
   outline: none;
 }
 
@@ -626,5 +624,12 @@
 
   .prompts {
     padding: var(--space-5);
+  }
+}
+
+@media (pointer: coarse) {
+  .launcher {
+    width: 44px;
+    height: 44px;
   }
 }

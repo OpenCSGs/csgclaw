@@ -32,7 +32,7 @@ export function ManagerSetupNotice({
       <strong className={styles.title}>{t("managerSetupTitle")}</strong>
       <p className={styles.description}>{t("managerSetupDescription")}</p>
       <div className={styles.actions}>
-        <Button size="sm" onClick={() => onConfigure(manager)}>
+        <Button size="sm" variant="primary" onClick={() => onConfigure(manager)}>
           {t("managerSetupAction")}
         </Button>
         <Button

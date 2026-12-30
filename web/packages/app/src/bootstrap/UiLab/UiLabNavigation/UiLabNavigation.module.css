@@ -91,3 +91,9 @@ a.brand {
   color: inherit;
   text-decoration: none;
 }
+
+@media (pointer: coarse) {
+  a.brand {
+    min-height: 44px;
+  }
+}

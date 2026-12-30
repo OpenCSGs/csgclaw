@@ -8,10 +8,10 @@
   margin: 2px;
   padding: 2px 8px;
   border: 1px solid color-mix(in srgb, currentColor 26%, transparent);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: color-mix(in srgb, currentColor 10%, transparent);
   color: var(--mention);
-  font-size: 13px;
+  font-size: var(--type-caption);
   font-weight: 600;
   line-height: 18px;
 }
@@ -65,7 +65,7 @@
   width: 18px;
   height: 18px;
   border: 0;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   padding: 0;
   color: inherit;
   background: transparent;

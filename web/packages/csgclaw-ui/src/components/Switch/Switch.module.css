@@ -1,25 +1,34 @@
 /*! Derived from CSGClaw. Modified for standalone csgclaw-ui distribution. */
 .csg-switch {
+  position: relative;
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
-  width: 44px;
-  height: 24px;
+  width: 40px;
+  height: 22px;
   padding: 2px;
   border: 0;
-  border-radius: 999px;
-  background: var(--csgclaw-ui-panel-soft);
+  border-radius: var(--csgclaw-ui-radius-full);
+  background: var(--csgclaw-ui-muted);
   cursor: pointer;
   transition: background-color 150ms ease;
 }
 
+/* Keep a 24px pointer target without changing dense row geometry. */
+.csg-switch::after {
+  position: absolute;
+  inset: min(0px, 50% - 12px);
+  content: "";
+}
+
 .csg-switch[data-state="checked"] {
   background: var(--csgclaw-ui-primary);
+  --switch-thumb: var(--csgclaw-ui-on-primary);
 }
 
 .csg-switch:focus-visible {
-  outline: 2px solid var(--csgclaw-ui-primary);
+  outline: 2px solid var(--csgclaw-ui-focus-border);
   outline-offset: 3px;
 }
 
@@ -29,16 +38,16 @@
 }
 
 .csg-switch-thumb {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
-  background: var(--csgclaw-ui-white);
+  background: var(--switch-thumb, var(--csgclaw-ui-panel));
   box-shadow: var(--csgclaw-ui-shadow-sm);
   transition: transform 150ms ease;
 }
 
 .csg-switch-thumb[data-state="checked"] {
-  transform: translateX(20px);
+  transform: translateX(18px);
 }
 
 .csg-switch[data-size="sm"] {

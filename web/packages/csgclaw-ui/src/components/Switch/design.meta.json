@@ -1,0 +1,9 @@
+{
+  "Switch": {
+    "usage": "Change a boolean setting.",
+    "exception": "Use Checkbox for independent selection.",
+    "strategy": "Check focus, Space, label activation and disabled behavior.",
+    "example": "<Switch aria-label=\"Notifications\" checked={false} onCheckedChange={() => {}} />",
+    "tokens": ["--csgclaw-ui-primary", "--csgclaw-ui-focus-border"]
+  }
+}

@@ -5,7 +5,7 @@
   gap: 3px;
   color: var(--gray-500);
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: var(--type-micro);
   font-weight: 500;
   line-height: 16px;
   font-variant-numeric: tabular-nums;
@@ -79,7 +79,7 @@
 
 .task-subtask-indicator-action {
   min-width: 0;
-  font-size: 10px;
+  font-size: var(--type-micro);
   font-weight: 600;
   line-height: 16px;
   letter-spacing: 0.01em;

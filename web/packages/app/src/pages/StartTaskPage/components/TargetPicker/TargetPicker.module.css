@@ -6,12 +6,12 @@
   max-width: 100%;
   padding: 4px 10px 4px 5px;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: 13.5px;
-  font-weight: 560;
+  font-size: var(--type-body);
+  font-weight: 500;
   line-height: 20px;
   cursor: pointer;
   transition:
@@ -35,7 +35,7 @@
   flex: 0 0 22px;
   width: 22px;
   height: 22px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   overflow: hidden;
   display: inline-flex;
   align-items: center;
@@ -56,7 +56,7 @@
 
 .popover {
   --tp-surface: var(--popover-background, var(--panel));
-  width: min(336px, calc(100vw - 24px));
+  width: min(336px, calc(100vw - 20px));
   max-height: var(--radix-popover-content-available-height, calc(100dvh - 24px));
   padding: 0;
   overflow-y: auto;
@@ -73,8 +73,8 @@
   margin: 8px 8px 2px;
   padding: 0 10px;
   height: 34px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-md);
   background: var(--field);
   color: var(--muted);
   flex: 0 0 auto;
@@ -84,7 +84,7 @@
 }
 
 .searchField:focus-within {
-  border-color: var(--primary);
+  border-color: var(--focus-border);
   box-shadow: var(--focus-ring);
 }
 
@@ -103,7 +103,7 @@
   box-shadow: none;
   color: var(--text);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--type-caption);
   outline: none;
 }
 
@@ -154,7 +154,7 @@
   padding: 12px 12px 4px 31px;
   background: var(--tp-surface);
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--type-micro);
   font-weight: 600;
   line-height: 14px;
   letter-spacing: 0.04em;
@@ -179,7 +179,7 @@
   gap: 8px;
   padding: 6px 8px 6px 31px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text);
   font: inherit;
@@ -210,7 +210,6 @@
 }
 
 .shortcut {
-  /* Match the pin slot (28px button and 4px inset) plus the normal row padding. */
   padding-right: 40px;
 }
 
@@ -221,7 +220,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   overflow: hidden;
   color: var(--muted);
 }
@@ -232,8 +231,8 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 12.5px;
-  font-weight: 560;
+  font-size: var(--type-caption);
+  font-weight: 500;
   line-height: 17px;
 }
 
@@ -248,9 +247,7 @@
   align-items: center;
   gap: 5px;
   color: var(--muted);
-  max-width: 42%;
-  overflow-wrap: anywhere;
-  font-size: 11px;
+  font-size: var(--type-micro);
   line-height: 14px;
 }
 
@@ -278,7 +275,7 @@
   margin: 0;
   padding: 18px 8px 20px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 17px;
   text-align: center;
 }
@@ -488,5 +485,11 @@
   }
   .squadFooter {
     gap: var(--space-1);
+  }
+}
+
+@media (pointer: coarse) {
+  .trigger {
+    min-height: 44px;
   }
 }

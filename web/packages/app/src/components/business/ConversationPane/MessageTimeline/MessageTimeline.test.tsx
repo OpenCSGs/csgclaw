@@ -71,6 +71,8 @@ describe("message directory interactions", () => {
     const view = render(<Harness start={2} locate={locate} />);
     const rail = screen.getByRole("slider");
     await act(() => new Promise((resolve) => setTimeout(resolve, 40)));
+    expect(rail).not.toHaveAttribute("aria-expanded");
+    expect(rail).toHaveAttribute("aria-haspopup", "dialog");
     expect(rail).toHaveAttribute("aria-valuemax", "3");
     fireEvent.keyDown(rail, { key: "Home" });
     expect(locate).toHaveBeenCalledWith(items[0].id, expect.any(AbortSignal));

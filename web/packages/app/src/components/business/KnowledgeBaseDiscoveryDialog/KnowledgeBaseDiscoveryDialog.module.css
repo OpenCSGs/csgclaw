@@ -49,7 +49,7 @@
 .listState {
   padding: 10px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 18px;
   text-align: center;
 }
@@ -57,7 +57,7 @@
 .icon {
   width: 38px;
   height: 38px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--field);
   color: var(--primary-strong);
   display: inline-flex;
@@ -81,17 +81,17 @@
 .titleRow strong {
   min-width: 0;
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--type-body);
   line-height: 20px;
 }
 
 .status {
   flex: 0 0 auto;
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--success-100);
   color: var(--success-700);
-  font-size: 11px;
+  font-size: var(--type-micro);
   line-height: 16px;
 }
 
@@ -102,7 +102,7 @@
 
 .description {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 18px;
 }
 
@@ -116,7 +116,7 @@
   align-items: center;
   justify-content: center;
   gap: 12px;
-  font-size: 13px;
+  font-size: var(--type-caption);
   line-height: 20px;
   text-align: center;
 }

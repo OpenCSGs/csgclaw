@@ -16,7 +16,7 @@
 .header h2 {
   margin: 0;
   color: var(--text);
-  font-size: 16px;
+  font-size: var(--type-body-lg);
   font-weight: 600;
 }
 
@@ -24,7 +24,7 @@
 .hint {
   margin: 4px 0 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--type-caption);
   line-height: 1.5;
 }
 
@@ -39,7 +39,7 @@
 
 .state {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   white-space: nowrap;
 }
 
@@ -75,13 +75,13 @@
   align-items: center;
   gap: 6px;
   margin: 0;
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 
 .error {
   margin: 0;
-  color: var(--error-600);
-  font-size: 13px;
+  color: var(--danger-text);
+  font-size: var(--type-caption);
 }
 
 @media (max-width: 720px) {

@@ -25,7 +25,7 @@
     135deg,
     color-mix(in srgb, var(--blue-dark-50) 98%, transparent) 0%,
     color-mix(in srgb, var(--brand-50) 98%, transparent) 56%,
-    color-mix(in srgb, var(--teal-50) 98%, transparent) 100%
+    color-mix(in srgb, var(--brand-25) 98%, transparent) 100%
   );
   transform: rotate(45deg);
   pointer-events: none;
@@ -53,7 +53,7 @@
       135deg,
       color-mix(in srgb, var(--blue-dark-25) 98%, transparent) 0%,
       color-mix(in srgb, var(--brand-50) 98%, transparent) 58%,
-      color-mix(in srgb, var(--teal-50) 98%, transparent) 100%
+      color-mix(in srgb, var(--brand-25) 98%, transparent) 100%
     );
   color: var(--gray-blue-800);
   font: inherit;
@@ -133,7 +133,7 @@
   background:
     radial-gradient(circle at center, color-mix(in srgb, var(--brand-500) 30%, transparent) 0 2px, transparent 3px),
     radial-gradient(circle at 72% 26%, color-mix(in srgb, var(--brand-500) 22%, transparent) 0 1px, transparent 2px),
-    radial-gradient(circle at 30% 78%, color-mix(in srgb, var(--teal-400) 20%, transparent) 0 1px, transparent 2px);
+    radial-gradient(circle at 30% 78%, color-mix(in srgb, var(--brand-400) 20%, transparent) 0 1px, transparent 2px);
 }
 
 .dismiss {

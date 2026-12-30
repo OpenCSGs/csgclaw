@@ -30,7 +30,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--type-caption);
   overflow-wrap: anywhere;
 }
 .versions strong {
@@ -39,7 +39,7 @@
 .hint {
   margin: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 .changelog {
   white-space: pre-wrap;
@@ -49,7 +49,7 @@
 }
 .skill summary {
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--type-caption);
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
@@ -81,11 +81,11 @@
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 .diff > div > span {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 .choices {
   display: grid;
@@ -96,7 +96,7 @@
 }
 .choices legend {
   margin-bottom: 10px;
-  font-size: 14px;
+  font-size: var(--type-body);
   font-weight: 500;
 }
 .choice {
@@ -109,8 +109,8 @@
   cursor: pointer;
 }
 .choice[data-selected="true"] {
-  border-color: var(--accent-text);
-  background: var(--field);
+  border-color: var(--state-border);
+  background: var(--surface-2);
 }
 .choice input {
   margin-top: 4px;
@@ -121,7 +121,7 @@
   display: block;
 }
 .choice strong {
-  font-size: 14px;
+  font-size: var(--type-body);
 }
 .choice small {
   margin-top: 5px;
@@ -130,7 +130,7 @@
 }
 .results p {
   margin: 6px 0;
-  font-size: 13px;
+  font-size: var(--type-caption);
   overflow-wrap: anywhere;
 }
 @media (max-width: 600px) {

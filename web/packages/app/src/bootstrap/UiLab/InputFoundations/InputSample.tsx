@@ -33,8 +33,32 @@ export function InputSample({
   const sampleText = reference ? (source: string) => source : labText;
   const disabled = state === "Disabled";
   const placeholder = multiline ? sampleText("Enter a description...") : "olivia@untitledui.com";
+  if (!reference) {
+    return (
+      <Field
+        label={labText(multiline ? "Description" : "Email")}
+        required
+        hint={error ? undefined : labText("This is a hint text to help user.")}
+        error={error}
+      >
+        {multiline ? (
+          <TextArea value={value} onChange={onChange} disabled={disabled} placeholder={placeholder} required />
+        ) : (
+          <TextInput
+            type="email"
+            size={size}
+            value={value}
+            onChange={onChange}
+            disabled={disabled}
+            placeholder={placeholder}
+            required
+          />
+        )}
+      </Field>
+    );
+  }
   return (
-    <div className={styles.sample} data-size={size} data-state={reference ? state : undefined} data-error={!!error}>
+    <div className={styles.sample} data-size={size} data-state={state} data-error={!!error}>
       <Field
         className={styles.field}
         label={
@@ -53,7 +77,7 @@ export function InputSample({
               className={styles.textarea}
               value={value}
               onChange={onChange}
-              readOnly={reference}
+              readOnly
               disabled={disabled}
               placeholder={placeholder}
               required
@@ -71,7 +95,7 @@ export function InputSample({
               variant="plain"
               value={value}
               onChange={onChange}
-              readOnly={reference}
+              readOnly
               disabled={disabled}
               type="email"
               placeholder={placeholder}

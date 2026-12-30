@@ -666,6 +666,36 @@ describe("TasksView", () => {
     expect(screen.queryByTitle("planner done")).not.toBeInTheDocument();
   });
 
+  it("focuses the invalid field and discards edits on cancel", async () => {
+    const user = userEvent.setup();
+    const item = scheduledTask();
+    const close = vi.fn();
+    const save = vi.fn();
+    render(
+      <TasksView
+        agents={[agent()]}
+        scheduledTasks={[item]}
+        selectedScheduledTaskID={item.id}
+        activeView="scheduled"
+        editingScheduledTaskID={item.id}
+        onCloseEditScheduledTaskModal={close}
+        onEditScheduledTask={save}
+        t={t}
+      />,
+    );
+    const title = screen.getByDisplayValue("Morning report");
+    await user.clear(title);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(title).toHaveAttribute("aria-invalid", "true");
+    expect(title).toHaveFocus();
+    await user.type(title, "Draft");
+    expect(title).not.toHaveAttribute("aria-invalid", "true");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(close).toHaveBeenCalledOnce();
+    expect(save).not.toHaveBeenCalled();
+    expect(item.title).toBe("Morning report");
+  });
+
   it("edits an existing scheduled task from the detail pane", async () => {
     const onOpenEditScheduledTaskModal = vi.fn();
     const onEditScheduledTask = vi.fn();

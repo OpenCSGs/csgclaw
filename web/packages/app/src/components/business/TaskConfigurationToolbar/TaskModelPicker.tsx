@@ -69,6 +69,7 @@ export function TaskModelPicker({
   const checkProvider = controller?.checkWorkspaceModelProvider;
   const canRefresh = typeof checkProvider === "function";
   const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
   const [error, setError] = useState("");
   const [refreshStates, setRefreshStates] = useState<Record<string, GroupRefreshState>>({});
   const [unavailableSelection, setUnavailableSelection] = useState<{
@@ -183,6 +184,7 @@ export function TaskModelPicker({
 
   const handleSearchChange = useCallback(
     (query: string) => {
+      setSearch(query.trim().toLocaleLowerCase());
       if (!query.trim()) return;
       for (const provider of providers) {
         if (!provider.disabled) requestGroupRefresh(provider.id);
@@ -193,6 +195,7 @@ export function TaskModelPicker({
 
   const openPicker = () => {
     openRef.current = true;
+    setSearch("");
     cancelGroupRefreshes();
     setRefreshStates({});
     setOpen(true);
@@ -321,12 +324,21 @@ export function TaskModelPicker({
     ];
   });
 
+  // The persistent “follow agent” option keeps the combobox non-empty even
+  // when no provider has a matching model.
+  const noMatches =
+    search &&
+    !modelOptions.some(
+      (option) =>
+        ("alwaysVisible" in option && option.alwaysVisible) || option.textValue.toLocaleLowerCase().includes(search),
+    );
+
   return (
     <Combobox
       open={open}
       onOpenChange={handleOpenChange}
       onGroupVisible={canRefresh ? handleGroupVisible : undefined}
-      onSearchChange={canRefresh ? handleSearchChange : undefined}
+      onSearchChange={handleSearchChange}
       value={followDefault ? "" : encode(current?.id ?? providerID, modelPickerValue(current, modelID))}
       selectedLabel={
         <ModelOptionLabel
@@ -393,6 +405,11 @@ export function TaskModelPicker({
       }}
       footer={
         <div className={styles.menuFooter}>
+          {noMatches ? (
+            <p className={styles.modelStatus} role="status">
+              {t("iaModelEmpty")}
+            </p>
+          ) : null}
           {!selectionAvailable ? (
             <p className={styles.error} role="status">
               {t("iaModelUnavailable")}

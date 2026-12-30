@@ -16,7 +16,7 @@
     "test": "vitest run",
     "design:check": "node scripts/design/check.mjs",
     "design:registry": "node scripts/design/registry.mjs",
-    "design:test": "node --test scripts/design/checks.mjs scripts/design/registry.checks.mjs"
+    "design:test": "node --test scripts/design/checks.mjs scripts/design/inventory.checks.mjs scripts/design/registry.checks.mjs"
   },
   "engines": {
     "node": ">=22.13.0 <25",

@@ -188,6 +188,21 @@ describe("TaskModelPicker per-group refresh", () => {
     expect(option).toBeInTheDocument();
   });
 
+  it("shows no matches alongside the default option when a refreshed search is empty", async () => {
+    setupPicker({
+      initialCatalog: makeCatalog({ id: "openai", display_name: "OpenAI", models: ["gpt-old"] }),
+      checkImpl: async () => successOutcome("openai", ["gpt-new"]),
+    });
+    fireEvent.click(screen.getByRole("combobox", { name: "iaModelTitle" }));
+    await screen.findByRole("option", { name: /gpt-new/ });
+    const search = screen.getByRole("combobox", { name: "iaModelSearch" });
+    fireEvent.change(search, { target: { value: "no-such-model" } });
+    expect(screen.getByText("iaModelEmpty")).toBeVisible();
+    expect(screen.getByRole("option", { name: /iaModelFollowAgent/ })).toBeVisible();
+    fireEvent.change(search, { target: { value: "" } });
+    expect(screen.queryByText("iaModelEmpty")).toBeNull();
+  });
+
   it("keeps the previous options when refresh fails and retries without closing the menu", async () => {
     const first = pendingResponse<CheckOutcome>();
     const retry = pendingResponse<CheckOutcome>();

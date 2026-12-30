@@ -167,7 +167,7 @@ describe("legacy UI contract", () => {
     expect(activityBadgeRule).toContain("width: var(--agent-activity-type-column-width);");
     expect(activityBadgeRule).toContain("max-width: var(--agent-activity-type-column-width);");
     expect(styles).toMatch(
-      /:root\[data-theme="dark"\] \.agent-activity-row:hover\s*\{[^}]*background:\s*color-mix\(in srgb, var\(--gray-800\) 72%, var\(--panel\)\);/,
+      /:root\[data-theme="dark"\] \.agent-activity-row:hover\s*\{[^}]*background:\s*color-mix\(in srgb, var\(--surface-2\) 72%, var\(--panel\)\);/,
     );
   });
 
@@ -223,10 +223,10 @@ describe("legacy UI contract", () => {
     expect(dialogStyles).toMatch(/\.body\.compact\.withError\s*\{[^}]*grid-template-rows:\s*auto auto auto auto;/);
     expect(dialogStyles).toMatch(/\.submitError\s*\{[^}]*--csgclaw-ui-inline-error-margin-top:\s*0px;/);
     expect(dialogStyles).toMatch(/\.selection-item\s*\{[^}]*box-shadow:\s*var\(--shadow-xs\);/);
-    expect(dialogStyles).toContain("rgba(77, 106, 214, 0.62)");
-    expect(dialogStyles).toContain("rgba(77, 106, 214, 0.18)");
-    expect(dialogStyles).toContain("#d0d5dd");
-    expect(dialogStyles).not.toMatch(/\.body\s*\{[^}]*overscroll-behavior(?:-[xy])?:\s*contain;/);
+    expect(dialogStyles).toMatch(
+      /:global\(:root\[data-theme="dark"\]\) \.selection-item\.selection-all-item\s*\{[^}]*background:\s*var\(--surface-3\);/,
+    );
+    expect(dialogStyles).toMatch(/\.body\s*\{[^}]*min-height:\s*0;/);
     expect(dialogStyles).not.toMatch(/\.body\s*\{[^}]*overflow(?:-[xy])?:\s*auto;/);
     expect(dialogStyles).toMatch(/\.body > \[data-csg-field\]\s*\{[^}]*margin-top:\s*0;/);
     expect(dialogStyles).toMatch(/\.memberField\s*\{[^}]*grid-template-rows:\s*auto minmax\(0, 1fr\);/);

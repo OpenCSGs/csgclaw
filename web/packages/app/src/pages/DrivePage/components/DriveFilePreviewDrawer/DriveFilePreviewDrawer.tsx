@@ -1,5 +1,6 @@
 import { useMemo, type Ref, type RefObject } from "react";
 import { driveFileContentURL, type DriveFile } from "@/api/driveFiles";
+import { FileTypeIcon } from "@/components/business/FileTypeIcon";
 import { FilePreview } from "@/components/business/ChatSidePanel";
 import { DialogCloseButton, DialogContent, DialogHeader, DialogRoot, DialogTitle } from "@/components/ui";
 import type { TranslateFn } from "@/models/conversations";
@@ -35,8 +36,10 @@ export default function DriveFilePreviewDrawer({
     const url = driveFileContentURL(driveID, path);
     return { id: url, name, mediaType, sizeBytes, previewURL: url, downloadURL: url };
   }, [driveID, path, name, mediaType, sizeBytes]);
+  const icon = <FileTypeIcon name={name} mediaType={mediaType} />;
   const header = (
     <DialogHeader className={styles.previewHeader}>
+      {icon}
       <strong title={name}>{name}</strong>
       <DialogCloseButton label={t("close")} iconOnly variant="tertiaryGray" />
     </DialogHeader>
@@ -70,6 +73,7 @@ export default function DriveFilePreviewDrawer({
             onClose={onClose}
             onDownload={() => onDownload(name)}
             t={t}
+            titleIcon={icon}
             browserHeader={header}
           />
         )}

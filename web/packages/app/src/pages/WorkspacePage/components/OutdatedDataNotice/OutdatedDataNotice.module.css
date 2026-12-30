@@ -1,21 +1,13 @@
 .viewport {
-  position: fixed;
-  top: calc(var(--desktop-titlebar-height, 0px) + 16px);
-  right: 16px;
-  z-index: var(--z-tooltip);
-  width: min(460px, calc(100vw - 32px));
   max-width: 460px;
 }
 
 .card {
-  position: relative;
-  width: 100%;
-  border: 1px solid color-mix(in oklab, var(--warning-500, #d97706) 45%, var(--line));
-  border-radius: 14px;
-  background: var(--surface);
+  border: 1px solid var(--warning-border);
+  border-radius: var(--radius-lg);
+  background: var(--warning-background);
   color: var(--text);
-  box-shadow: 0 18px 44px color-mix(in oklab, var(--shadow) 18%, transparent);
-  padding: 12px 12px 12px 14px;
+  padding: var(--space-3);
   display: flex;
   align-items: flex-start;
   gap: 10px;
@@ -33,10 +25,10 @@
 .icon {
   width: 32px;
   height: 32px;
-  border-radius: 10px;
-  border: 1px solid color-mix(in oklab, var(--warning-500, #d97706) 35%, var(--line));
-  background: color-mix(in oklab, var(--warning-50, #fffbeb) 75%, var(--surface));
-  color: var(--warning-600, #b45309);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--warning-border);
+  background: var(--panel);
+  color: var(--warning-text);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -68,9 +60,10 @@
   border: 0;
   background: transparent;
   color: var(--muted);
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
+  padding: 0;
+  width: var(--button-height-sm);
+  height: var(--button-height-sm);
+  border-radius: var(--radius-md);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -80,6 +73,11 @@
 
 .close:hover,
 .close:focus-visible {
-  background: var(--hover);
+  background: var(--control-hover-background);
   color: var(--text);
+}
+
+.close:focus-visible {
+  outline: 2px solid var(--focus-border);
+  outline-offset: 2px;
 }

@@ -4,9 +4,8 @@
 
 .trigger {
   width: 100%;
-  min-height: 44px;
-  padding-block: 6px;
-  padding-inline: var(--workspace-user-trigger-padding-inline, 8px);
+  min-height: 36px;
+  padding: 6px 8px;
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
@@ -29,17 +28,18 @@
 }
 
 .triggerIconOnly {
-  width: 44px;
-  height: 44px;
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
   margin-inline: auto;
   grid-template-columns: 28px;
   justify-content: center;
-  padding: 6px;
+  padding: 4px;
 }
 
 .triggerIconOnly .avatar {
   background: var(--panel-soft);
-  font-size: 13px;
+  font-size: var(--type-caption);
   font-weight: 500;
 }
 
@@ -50,7 +50,7 @@
 .avatar {
   width: 28px;
   height: 28px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   overflow: hidden;
   display: inline-flex;
   align-items: center;
@@ -67,7 +67,7 @@
 .name {
   min-width: 0;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--type-caption);
   font-weight: 500;
   line-height: 18px;
 }
@@ -75,7 +75,7 @@
 .hint {
   min-width: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-weight: 400;
   line-height: 16px;
 }
@@ -105,14 +105,14 @@
 
 .menuHeaderName {
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--type-caption);
   font-weight: 600;
   line-height: 20px;
 }
 
 .menuHeaderMeta {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 18px;
 }
 
@@ -135,6 +135,9 @@
 .menuSubmenuLabel {
   min-width: 0;
   flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .menu {
@@ -151,8 +154,9 @@
   gap: 8px;
   padding: 4px 8px 6px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 18px;
+  min-width: 0;
 }
 
 .connectionCopy {
@@ -162,19 +166,22 @@
 }
 
 .connectionCopy small {
-  overflow: hidden;
+  min-width: 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-micro);
   line-height: 16px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .menuValue {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-inline-start: 6px;
+  overflow: hidden;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 18px;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -183,7 +190,7 @@
   width: 6px;
   height: 6px;
   margin-right: 5px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--muted);
   vertical-align: middle;
 }
@@ -191,14 +198,14 @@
   background: var(--success-700);
 }
 .hint[data-connected="true"] {
-  color: color-mix(in oklab, var(--success-700) 70%, var(--muted));
+  color: color-mix(in oklab, var(--success-text) 70%, var(--muted));
 }
 
 .openCSGDot {
   display: inline-block;
   width: 8px;
   height: 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--muted);
 }
 .openCSGDot[data-connected="true"] {
@@ -217,4 +224,11 @@
   display: grid;
   gap: 4px;
   min-width: 0;
+}
+
+@media (pointer: coarse) {
+  .triggerIconOnly {
+    width: 44px;
+    height: 44px;
+  }
 }

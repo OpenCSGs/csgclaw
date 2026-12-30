@@ -19,6 +19,8 @@ Name the user's primary action and the states that change it. Identify every aff
 | Accent | `--primary` | `--csgclaw-ui-primary` |
 | 8px gap | `--space-2` | `--csgclaw-ui-space-2` |
 | 8px radius | `--radius-md` | `--csgclaw-ui-radius-md` |
+| Body size and line height | `--type-body`, `--type-body-line-height` | `--csgclaw-ui-type-body`, `--csgclaw-ui-type-body-line-height` |
+| Input focus | `--input-shadow-focus` | `--csgclaw-ui-input-shadow-focus` |
 | Small shadow | `--shadow-sm` | `--csgclaw-ui-shadow-sm` |
 
 For a secondary group count use `color: var(--muted)`. A fixed gray may match only one theme. Choose the role before comparing values. Use app roles in pages and namespaced roles inside the package. In isolated HTML, reuse local roles if the app theme is unavailable. Limit changes to host UI around user content.
@@ -62,3 +64,7 @@ For guide changes, verify the examples with `pnpm --dir web/packages/app exec vi
 - From the repository root run `pnpm --dir web/packages/app check`. If the app declares the design:check script, run `pnpm --dir web/packages/app design:check` against the review target. Record skipped or failed checks separately.
 - In a browser verify the real task, cancel and retry, Tab and Escape, light and dark themes, Chinese and English, long content, narrow and intermediate widths. Check affected consumers as well as UI Lab for shared changes.
 - In Scion report revision, task, reused controls and roles, exceptions, browser, locale, theme, viewport and zoom. For applicable LAY, TXT, LOC, FORM and FLOW rules record pass, fail, not applicable or unverified with reasons. Attach before and after evidence for visible fixes.
+
+### Review evidence
+
+Compare the same route, data, viewport, zoom, theme and language in both builds. Use [UI Lab](packages/app/ui-lab.html) to compare production typography and controls with the labeled reference samples. Run `design:test`, `design:registry` and `design:check --all --summary` in the app. Use the [review procedure](../docs/tech/web/design-check.md) for new findings. Record browser results by task in the [coverage register](../docs/tech/web/design-coverage.md). A completed scan leaves manual checks open.

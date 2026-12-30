@@ -41,6 +41,53 @@ describe("GlobalNotice", () => {
     expect(screen.queryByText("Install Node.js first")).not.toBeInTheDocument();
   });
 
+  it("runs undo once and keeps a replacement error open when the success toast closes", async () => {
+    const user = userEvent.setup();
+    const undo = vi.fn();
+    function UndoExample() {
+      const { showNotice } = useGlobalNotice();
+      return (
+        <button
+          type="button"
+          onClick={() =>
+            showNotice({
+              tone: "success",
+              message: "Removed",
+              closeLabel: "Close",
+              action: {
+                label: "Undo",
+                onSelect: () => {
+                  undo();
+                  showNotice({ tone: "error", message: "Undo failed", closeLabel: "Close" });
+                },
+              },
+            })
+          }
+        >
+          Remove
+        </button>
+      );
+    }
+    render(
+      <GlobalNoticeProvider>
+        <UndoExample />
+      </GlobalNoticeProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    expect(screen.getByText("Removed").closest("[data-global-notice]")).toHaveAttribute(
+      "data-global-notice",
+      "success",
+    );
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(undo).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Undo failed").closest("[data-global-notice]")).toHaveAttribute(
+      "data-global-notice",
+      "error",
+    );
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByText("Undo failed")).toBeNull();
+  });
+
   it("stays below the desktop titlebar and out of its drag region", () => {
     const source = readFileSync(resolve("../csgclaw-ui/src/components/GlobalNotice/GlobalNotice.module.css"), "utf8");
     const viewport = styleRules(source).find((rule) => rule.selectorText === ".global-notice-viewport");

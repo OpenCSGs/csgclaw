@@ -126,3 +126,59 @@ test("secondary information uses the appropriate token namespace", () => {
     /var\(--csgclaw-ui-muted\)/,
   );
 });
+
+test("reports literal type and physical or logical corner sizes once per declaration", () => {
+  const hits = scan(
+    css,
+    ".row {\n font-size:\n  13px;\n border-radius: 0 var(--radius-md)\n  2.5px 0 / 50%;\n border-top-right-radius:50%;border-start-end-radius:1rem;}",
+  );
+  assert.deepEqual(
+    hits.map(({ rule, line, end, value }) => [rule, line, end, value]),
+    [
+      ["font-size", 2, 3, "13px"],
+      ["radius", 4, 5, "2.5px"],
+      ["radius", 6, 6, "50%"],
+      ["radius", 6, 6, "1rem"],
+    ],
+  );
+  assert.equal(hits[2].example, "var(--radius-full)");
+});
+
+test("leaves tokens, zero, inheritance, relative percentages and calculated geometry alone", () => {
+  assert.deepEqual(
+    scan(
+      css,
+      `:root{--radius:8px;--type-body:13px}
+    p{font-size:var(--type-body, 13px);font-size:100%;font-size:inherit;
+      border-radius: 0 0px 0% 0; border-radius:calc(100% - 1px);border-radius:var(--radius) /* 4px */}`,
+    ),
+    [],
+  );
+  assert.deepEqual(scan(page, "const x=<p style={{fontSize:width, borderRadius:0}}/>"), []);
+});
+
+test("handles multiline JSX, shared theme references and standalone styles", () => {
+  const code = 'const view=<div style={{fontSize:\n  14, borderBottomLeftRadius:"6px", "border-radius":\n`6px\n 0`}}/>';
+  const hits = scan("web/packages/csgclaw-ui/src/components/A/A.tsx", code);
+  assert.deepEqual(
+    hits.map((h) => [h.rule, h.line, h.end]),
+    [
+      ["font-size", 1, 2],
+      ["radius", 2, 2],
+      ["radius", 2, 4],
+    ],
+  );
+  assert.equal(hits[0].example, "var(--csgclaw-ui-type-body)");
+  assert.equal(hits[1].example, "var(--csgclaw-ui-radius-md)");
+  const html = scan(
+    "guide.html",
+    '<style>:root{--size:12px}\np{font-size:13px}</style>\n<p style="border-radius:4px"></p>',
+  );
+  assert.deepEqual(
+    html.map((h) => [h.rule, h.line]),
+    [
+      ["font-size", 2],
+      ["radius", 3],
+    ],
+  );
+});

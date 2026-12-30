@@ -17,8 +17,8 @@
 
 .mcp-servers-textarea {
   min-height: 168px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
+  font-family: var(--font-mono);
+  font-size: var(--type-caption);
   line-height: 18px;
   resize: vertical;
 }
@@ -60,14 +60,14 @@
 
 .field-help-trigger {
   flex: 0 0 auto;
-  width: 22px;
-  height: 22px;
-  border-radius: 999px;
-  border: 1px solid rgba(148, 163, 184, 0.35);
-  background: rgba(255, 255, 255, 0.06);
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--line-strong);
+  background: var(--field);
   color: var(--muted);
-  font-size: 12px;
-  font-weight: 700;
+  font-size: var(--type-caption);
+  font-weight: 600;
   line-height: 1;
   padding: 0;
   cursor: help;
@@ -76,7 +76,7 @@
 .field-help-trigger:hover,
 .field-help-trigger:focus-visible {
   color: var(--text);
-  border-color: var(--accent);
+  border-color: var(--state-border);
   outline: none;
 }
 
@@ -156,4 +156,11 @@
 .model-list-name:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
+}
+
+@media (pointer: coarse) {
+  .field-help-trigger {
+    width: 44px;
+    height: 44px;
+  }
 }

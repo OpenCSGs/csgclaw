@@ -10,6 +10,7 @@ export function SessionDemoPage() {
   const t = useMemo(() => createTranslator(locale), [locale]);
   const session = useSessionDemo(t);
   const [copied, setCopied] = useState("");
+  const [copyFailed, setCopyFailed] = useState(false);
   const messagesRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -17,7 +18,10 @@ export function SessionDemoPage() {
     const messages = messagesRef.current;
     if (!messages) return;
     if (typeof messages.scrollTo === "function") {
-      messages.scrollTo({ top: messages.scrollHeight, behavior: "smooth" });
+      messages.scrollTo({
+        top: messages.scrollHeight,
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+      });
     } else {
       messages.scrollTop = messages.scrollHeight;
     }
@@ -25,7 +29,14 @@ export function SessionDemoPage() {
 
   async function copyValue(name: string, value: string) {
     if (!value) return;
-    await navigator.clipboard.writeText(value);
+    setCopyFailed(false);
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      setCopied("");
+      setCopyFailed(true);
+      return;
+    }
     setCopied(name);
     window.setTimeout(() => setCopied((current) => (current === name ? "" : current)), 1400);
   }
@@ -58,7 +69,11 @@ export function SessionDemoPage() {
               <Bot size={20} aria-hidden="true" />
             </div>
 
-            <Field label={t("sessionDemoAgent")} hint={session.agentLocked ? t("sessionDemoAgentLocked") : undefined}>
+            <Field
+              as="div"
+              label={t("sessionDemoAgent")}
+              hint={session.agentLocked ? t("sessionDemoAgentLocked") : undefined}
+            >
               <Combobox
                 aria-label={t("sessionDemoAgent")}
                 disabled={session.agentLocked || session.agentsLoading}
@@ -75,7 +90,7 @@ export function SessionDemoPage() {
             </Field>
             {session.agentsError ? <div className={styles.inlineError}>{session.agentsError}</div> : null}
 
-            <Field label={t("sessionDemoSessionID")} error={session.sessionError || undefined}>
+            <Field as="div" label={t("sessionDemoSessionID")} error={session.sessionError || undefined}>
               <div className={styles.sessionInputRow}>
                 <TextInput
                   aria-label={t("sessionDemoSessionID")}
@@ -84,7 +99,7 @@ export function SessionDemoPage() {
                   spellCheck={false}
                   onChange={(event) => session.setSessionDraft(event.currentTarget.value)}
                   onKeyDown={(event) => {
-                    if (event.key === "Enter") session.reuseSession();
+                    if (event.key === "Enter" && !event.nativeEvent.isComposing) session.reuseSession();
                   }}
                 />
                 <Button
@@ -127,6 +142,11 @@ export function SessionDemoPage() {
               <code>{session.conversationLabel || t("sessionDemoSelectAgentFirst")}</code>
             </div>
 
+            {copyFailed ? (
+              <div className={styles.inlineError} role="alert">
+                {t("sessionDemoCopyFailed")}
+              </div>
+            ) : null}
             <div className={styles.identityNotice}>
               <ShieldCheck size={18} aria-hidden="true" />
               <div>
@@ -213,7 +233,7 @@ export function SessionDemoPage() {
                   rows={3}
                   onChange={(event) => session.setDraft(event.currentTarget.value)}
                   onKeyDown={(event) => {
-                    if (event.key === "Enter" && !event.shiftKey) {
+                    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                       event.preventDefault();
                       session.send();
                     }

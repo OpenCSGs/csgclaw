@@ -58,6 +58,22 @@ function renderGuide(locale = "en", reduce = false) {
 }
 
 describe("onboarding guide navigation", () => {
+  it("moves keyboard focus with the selected step and leaves Space to native buttons", () => {
+    const { w } = renderGuide();
+    try {
+      const tabs = w.document.querySelectorAll<HTMLButtonElement>("#dots button");
+      tabs[0].focus();
+      tabs[0].dispatchEvent(new w.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      expect(w.document.activeElement).toBe(tabs[1]);
+      expect(tabs[1].getAttribute("aria-selected")).toBe("true");
+      const space = new w.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
+      w.document.getElementById("prevBtn")!.dispatchEvent(space);
+      expect(space.defaultPrevented).toBe(false);
+    } finally {
+      w.close();
+    }
+  });
+
   it.each(["en", "zh"])("keeps the destination counter stable through intermediate scroll events in %s", (locale) => {
     const guide = renderGuide(locale);
     try {

@@ -575,6 +575,7 @@ export function AgentProfileModal({
     >
       <DialogContent
         scrollBody
+        overlayClassName={styles.backdrop}
         className={`${styles.dialog} profile-modal agent-modal`}
         ref={contentRef}
         onOpenAutoFocus={(event) => {

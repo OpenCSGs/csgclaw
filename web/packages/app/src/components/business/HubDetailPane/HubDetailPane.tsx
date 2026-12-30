@@ -694,6 +694,12 @@ export function ResourceSearchField({
         value={value}
         placeholder={placeholder}
         aria-label={placeholder}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || !value || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          event.stopPropagation();
+          onChange("");
+        }}
         onChange={(event) => onChange(event.currentTarget.value)}
       />
     </label>
@@ -2763,10 +2769,13 @@ export function HubDetailPane({
           if (!open) onSelectSkill?.(null);
         }}
       >
-        <DialogContent className={skillResourceStyles["hub-standard-skill-dialog"]}>
+        <DialogContent
+          overlayClassName={skillResourceStyles.backdrop}
+          className={skillResourceStyles["hub-standard-skill-dialog"]}
+        >
           {selectedSkill ? (
             <>
-              <DialogHeader>
+              <DialogHeader className={skillResourceStyles["detail-header"]}>
                 <div>
                   <DialogTitle>{selectedSkill.name}</DialogTitle>
                   <DialogDescription>{selectedSkill.description || selectedSkill.name}</DialogDescription>
@@ -2841,10 +2850,13 @@ export function HubDetailPane({
           if (!open) onSelectTemplate?.(null);
         }}
       >
-        <DialogContent className={skillResourceStyles["hub-standard-skill-dialog"]}>
+        <DialogContent
+          overlayClassName={skillResourceStyles.backdrop}
+          className={skillResourceStyles["hub-standard-skill-dialog"]}
+        >
           {selectedTemplate ? (
             <>
-              <DialogHeader>
+              <DialogHeader className={skillResourceStyles["detail-header"]}>
                 <div>
                   <DialogTitle>
                     {hubTemplateFullName(selectedTemplate)}
@@ -3168,10 +3180,13 @@ export function HubDetailPane({
           if (!open) onSelectKnowledgeBase?.(null);
         }}
       >
-        <DialogContent className={skillResourceStyles["hub-standard-skill-dialog"]}>
+        <DialogContent
+          overlayClassName={skillResourceStyles.backdrop}
+          className={skillResourceStyles["hub-standard-skill-dialog"]}
+        >
           {knowledgeBases?.selected ? (
             <>
-              <DialogHeader>
+              <DialogHeader className={skillResourceStyles["detail-header"]}>
                 <div>
                   <DialogTitle>{knowledgeBases.selected.name}</DialogTitle>
                   <DialogDescription>
@@ -3278,10 +3293,13 @@ export function HubDetailPane({
           if (!open) onSelectMCP?.(null);
         }}
       >
-        <DialogContent className={skillResourceStyles["hub-standard-skill-dialog"]}>
+        <DialogContent
+          overlayClassName={skillResourceStyles.backdrop}
+          className={skillResourceStyles["hub-standard-skill-dialog"]}
+        >
           {selectedMCPServer ? (
             <>
-              <DialogHeader>
+              <DialogHeader className={skillResourceStyles["detail-header"]}>
                 <div>
                   <DialogTitle>{mcpServerDisplayName(selectedMCPServer)}</DialogTitle>
                   <DialogDescription>

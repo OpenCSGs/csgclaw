@@ -7,11 +7,11 @@
 }
 .status {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 .error {
   flex-basis: 100%;
   overflow-wrap: anywhere;
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--type-caption);
 }

@@ -33,7 +33,7 @@
   align-items: stretch;
   justify-content: center;
   gap: 2px;
-  border: 1px solid transparent;
+  border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   background: transparent;
   color: var(--text);
@@ -47,8 +47,8 @@
 }
 
 .scheduledTaskRow[data-active] {
-  border-color: color-mix(in srgb, var(--primary) 50%, var(--line));
-  background: var(--primary-soft);
+  border-color: var(--state-border);
+  background: var(--surface-2);
 }
 
 .scheduledTaskRowHeading {
@@ -71,7 +71,7 @@
 
 .scheduledTaskRow strong {
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--type-caption);
   font-weight: 600;
   line-height: 18px;
 }
@@ -79,7 +79,7 @@
 .scheduledTaskRow small {
   padding-left: 23px;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--type-micro);
   line-height: 16px;
 }
 
@@ -89,16 +89,13 @@
   --schedule-status-color: var(--schedule-status-neutral);
   display: inline-flex;
   flex: 0 0 auto;
-  width: fit-content;
-  align-items: center;
-  justify-content: center;
-  min-height: 20px;
-  padding: 1px 6px;
-  border: 1px solid color-mix(in srgb, var(--schedule-status-color) 28%, var(--line));
+  margin-left: auto;
+  padding: 0 6px;
+  border: 1px solid var(--line);
   border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--schedule-status-color) 10%, var(--surface));
-  color: var(--schedule-status-color);
-  font-size: 11px;
+  background: var(--field);
+  color: var(--muted);
+  font-size: var(--type-micro);
   font-weight: 500;
   line-height: 14px;
   vertical-align: middle;
@@ -141,6 +138,11 @@
   padding: 0;
 }
 
+.scheduledTaskDetailHead > div:first-child {
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
 .scheduledTaskDetailHead {
   flex-wrap: wrap;
 }
@@ -150,15 +152,16 @@
 }
 
 .scheduledTaskDetailHead h2 {
+  overflow-wrap: anywhere;
   margin: 0;
-  font-size: 18px;
+  font-size: var(--type-body-lg);
   line-height: 24px;
 }
 
 .scheduledTaskDetailHead p {
   margin: 4px 0 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--type-caption);
 }
 
 .scheduledTaskMeta {
@@ -171,20 +174,20 @@
 .scheduledTaskMeta div {
   padding: 10px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 
 .scheduledTaskMeta dt {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 
 .scheduledTaskMeta dd {
   margin: 4px 0 0;
   overflow: hidden;
   color: var(--text);
-  font-size: 13px;
-  font-weight: 650;
+  font-size: var(--type-caption);
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -201,8 +204,8 @@
   min-height: 92px;
   padding: 12px;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-muted);
+  border-radius: var(--radius-md);
+  background: transparent;
   color: var(--text);
   white-space: pre-wrap;
 }
@@ -213,7 +216,7 @@
 
 .scheduledTaskRuns > h3 {
   margin: 0 0 10px;
-  font-size: 14px;
+  font-size: var(--type-body);
 }
 
 .scheduledTaskResult,
@@ -251,7 +254,7 @@
   padding: 10px 0;
   border-bottom: 1px solid var(--line);
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--type-caption);
 }
 
 .scheduledTaskRunRow button {
@@ -261,8 +264,12 @@
   padding: 0;
   text-align: left;
   font: inherit;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
+}
+
+.scheduledTaskRunActions button {
+  min-height: 24px;
 }
 
 .scheduledTaskRunActions {
@@ -278,7 +285,7 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-full);
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-weight: 500;
 }
 

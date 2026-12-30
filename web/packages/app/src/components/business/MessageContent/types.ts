@@ -60,6 +60,7 @@ export type MessageContentProps = {
   agentReport?: boolean;
   agentFormatting?: boolean;
   chatTypography?: boolean;
+  collapsible?: boolean;
   copyContent?: string;
   allowLegacyToolFormat?: boolean;
   videoMessages?: IMMessage[];

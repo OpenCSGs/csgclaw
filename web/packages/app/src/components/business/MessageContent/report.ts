@@ -81,7 +81,14 @@ export const reportRenderer: RendererObject = {
       }
       flushDiagram();
       const html = this.parser.parseInline(line);
-      blocks.push('<div data-report-line class="' + styles.line + '">' + html + "</div>");
+      // Only indent an existing line marker. Inline references such as 第②项
+      // remain ordinary text and the original separator stays selectable.
+      const marker = /^[①-⑳][ \t]*/u.exec(html)?.[0];
+      const className = marker ? styles.line + " " + styles.numberedLine : styles.line;
+      const body = marker
+        ? '<span class="' + styles.marker + '">' + marker + "</span>" + html.slice(marker.length)
+        : html;
+      blocks.push('<div data-report-line class="' + className + '">' + body + "</div>");
     }
     flushDiagram();
     return '<div class="' + styles.paragraph + '">' + blocks.join("\n") + "</div>" + escapeHTML(raw.slice(text.length));

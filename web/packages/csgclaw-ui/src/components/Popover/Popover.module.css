@@ -1,11 +1,16 @@
 /*! Derived from CSGClaw. Modified for standalone csgclaw-ui distribution. */
 .csg-popover-content {
+  box-sizing: border-box;
+  max-width: min(calc(100vw - 24px), var(--radix-popover-content-available-width, 100vw));
+  max-height: var(--radix-popover-content-available-height, calc(100dvh - 24px));
+  overflow: auto;
+  overscroll-behavior: contain;
   z-index: var(--csgclaw-ui-z-portal-popover);
   border: 1px solid var(--csgclaw-ui-popover-border);
-  border-radius: var(--csgclaw-ui-radius-md);
+  border-radius: var(--csgclaw-ui-radius-lg);
   background: var(--csgclaw-ui-popover-background);
   color: var(--csgclaw-ui-text);
-  box-shadow: var(--csgclaw-ui-shadow);
+  box-shadow: var(--csgclaw-ui-shadow-md);
   transform-origin: var(--radix-popover-content-transform-origin);
   animation: csg-popover-pop 120ms ease;
 }

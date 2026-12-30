@@ -523,8 +523,6 @@ export function ChatSidePanel({
         </div>
         <div
           className={chatSidePanelStyles["chat-side-tabs"]}
-          role="tablist"
-          aria-label={t("chatSideTabs")}
           onKeyDown={(event) => {
             if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
             if (!state.tabs.length) return;
@@ -546,6 +544,15 @@ export function ChatSidePanel({
             }
           }}
         >
+          {/* The close buttons sit beside the tabs visually, outside the tablist for assistive technology. */}
+          {state.tabs.length > 0 && (
+            <div
+              className="absolute"
+              role="tablist"
+              aria-label={t("chatSideTabs")}
+              aria-owns={state.tabs.map((tab) => `chat-tab-label-${encodeURIComponent(tab.id)}`).join(" ")}
+            />
+          )}
           {state.tabs.map((tab) => {
             const Icon = iconFor(tab);
             return (

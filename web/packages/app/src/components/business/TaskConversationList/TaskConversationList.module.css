@@ -1,10 +1,10 @@
 .root {
-  --input-text-placeholder: var(--muted);
+  --csgclaw-ui-input-text-placeholder: var(--workspace-search-placeholder);
   min-height: 0;
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
 }
 .archived {
   --task-conversation-inline-padding: 8px;
@@ -15,7 +15,7 @@
   background: var(--input-background);
   color: var(--input-text);
   border-radius: var(--radius-md);
-  padding: 9px 10px;
+  padding: 7px 10px;
 }
 .list {
   min-height: 0;
@@ -54,7 +54,7 @@
   align-items: center;
   gap: 4px;
   border-radius: var(--radius-md);
-  margin: 3px 0;
+  margin: 2px 0;
 }
 .archived .row {
   padding-inline: 4px;
@@ -78,7 +78,7 @@
   min-width: 0;
   align-items: center;
   gap: 8px;
-  padding: 10px 6px;
+  padding: 6px 8px;
   border: 0;
   background: transparent;
   color: var(--text);
@@ -95,12 +95,12 @@
 .avatar > img {
   width: 26px;
   height: 26px;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   object-fit: cover;
 }
 .text {
   display: grid;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
   flex: 1;
 }
@@ -142,7 +142,7 @@
 .empty {
   font: var(--text-xs-normal);
   color: var(--muted);
-  padding: 12px 4px;
+  padding: 8px 4px;
 }
 .dialog {
   width: min(440px, calc(100vw - 32px));
@@ -174,13 +174,12 @@
 }
 
 .compact .row {
-  min-height: 42px;
+  min-height: 36px;
   margin: 0;
 }
 .compact .open {
-  min-height: 42px;
-  padding-block: 8px;
-  padding-inline: 12px var(--task-conversation-row-inline-end, 10px);
+  min-height: 36px;
+  padding: 6px 8px;
   gap: 8px;
 }
 .compact .avatar {
@@ -203,7 +202,7 @@
 }
 .searchHighlight {
   padding: 0 1px;
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
   background: var(--control-selected-background);
   color: var(--text);
 }
@@ -246,10 +245,28 @@
   outline: none;
   box-shadow: var(--focus-ring);
 }
-.compact .row:is(:hover, :has([data-state="open"]), :has(.more:focus-visible)) .actions {
+
+.compact .row.active {
+  background: var(--accent-soft, var(--control-selected-background, var(--panel-soft)));
+}
+.compact:not(.collapsed) .row.active::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 2px;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  border-radius: var(--radius-full);
+  background: var(--primary);
+}
+.compact .row.active .text strong {
+  color: var(--primary);
+}
+
+.compact .row:is(:hover, :has([data-state="open"]), :focus-within) .actions {
   opacity: 1;
 }
-.compact .row:is(:hover, :has([data-state="open"]), :has(.more:focus-visible)) .more {
+.compact .row:is(:hover, :has([data-state="open"]), :focus-within) .more {
   pointer-events: auto;
 }
 @media (hover: hover) {
@@ -568,6 +585,10 @@
   min-width: 0;
   flex: 1;
 }
+.searchField .search:focus {
+  border-color: var(--focus-border);
+  box-shadow: var(--input-shadow-focus);
+}
 .searchField > svg {
   position: absolute;
   left: 10px;
@@ -627,7 +648,7 @@
   display: none;
 }
 .collapsed {
-  --rail-history-hit-size: 32px;
+  --rail-history-hit-size: var(--rail-control-size, 36px);
   gap: 0;
 }
 .railControls {

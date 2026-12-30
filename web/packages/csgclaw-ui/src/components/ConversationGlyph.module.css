@@ -4,12 +4,8 @@
   place-items: center;
   width: var(--glyph-size);
   height: var(--glyph-size);
-  border-radius: 50%;
-  background: linear-gradient(
-    135deg,
-    var(--csgclaw-ui-primary),
-    var(--csgclaw-ui-primary-strong)
-  );
+  border-radius: var(--csgclaw-ui-radius-full);
+  background: var(--csgclaw-ui-primary);
   color: var(--csgclaw-ui-on-primary);
   font-size: var(--glyph-font-size);
 }

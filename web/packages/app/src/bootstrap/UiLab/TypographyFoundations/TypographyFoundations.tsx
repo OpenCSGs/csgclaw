@@ -68,7 +68,7 @@ export function TypographyFoundations() {
       <p>
         {labText("Figma 样式快照 · ")}
         {reference.captured}
-        {labText(" · 11 个字号层级 / 44 个文字样式")}
+        {labText(" · 11 档设计参考 / 44 个文字样式，现有代码使用 8 档语义字号。")}
       </p>
       <DesignOnly>
         <a href={reference.source} target="_blank" rel="noreferrer">
@@ -146,7 +146,7 @@ export function TypographyFoundations() {
                 return (
                   <article key={item.name} className={styles.variant}>
                     <h4>
-                      {weightName} · {item.weight}
+                      {weightName} · {mode === "design" ? item.weight : literal(`--font-weight-${weight}`)}
                     </h4>
                     <p className={styles.sample} style={style}>
                       {sample || sampleDefault}

@@ -68,15 +68,15 @@ export function registry(loadMetadata = json) {
         !data.usage?.trim() ||
         !data.exception?.trim() ||
         !data.strategy?.trim() ||
-        !Array.isArray(data.tokens)
+        !Array.isArray(data.tokens) ||
+        data.tokens.some((token) => typeof token !== "string" || !token.startsWith("--csgclaw-ui-"))
       )
         throw new Error("Incomplete metadata: " + name);
-      return (
-        "import { " + name + ' } from "@/components/ui";\nexport const example' + name + " = (" + data.example + ");"
-      );
+      return "export const example" + name + " = (" + data.example + ");";
     })
     .join("\n");
-  host.readFile = (file) => (file === sample ? code : read(file));
+  const imports = "import { " + [...metadata.keys()].join(", ") + ' } from "@/components/ui";\n';
+  host.readFile = (file) => (file === sample ? imports + code : read(file));
   const program = ts.createProgram([entry, join(src, "styles.css.d.ts"), sample], options.options, host);
   const errors = [
     ...program.getOptionsDiagnostics(),

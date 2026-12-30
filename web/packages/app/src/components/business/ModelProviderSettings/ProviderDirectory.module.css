@@ -2,7 +2,7 @@
   margin-top: 24px;
 }
 .directory h2 {
-  font-size: 15px;
+  font-size: var(--type-body);
   color: var(--text);
   margin: 0 0 12px;
 }
@@ -18,21 +18,26 @@
   text-align: left;
   padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--panel);
   color: var(--text);
   cursor: pointer;
   min-width: 0;
 }
-.card:hover,
-.card:focus-visible {
-  border-color: var(--primary);
+.card:hover {
+  border-color: var(--line-strong);
   background: var(--panel-soft);
+}
+.card:focus-visible {
+  border-color: var(--focus-border);
+  background: var(--surface-2);
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 .card img {
   width: 40px;
   height: 40px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   object-fit: contain;
   flex-shrink: 0;
 }

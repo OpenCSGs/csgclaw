@@ -2,16 +2,19 @@
 .csg-dropdown-menu-content {
   box-sizing: border-box;
   z-index: var(--csgclaw-ui-z-portal-popover);
-  min-width: 196px;
+  --menu-width-limit: min(calc(100vw - 24px), var(--radix-dropdown-menu-content-available-width, 100vw));
+  min-width: min(196px, var(--menu-width-limit));
+  max-width: var(--menu-width-limit);
+  overflow-wrap: anywhere;
   max-height: var(--radix-dropdown-menu-content-available-height);
   overflow-y: auto;
   overscroll-behavior-y: contain;
   padding: 6px;
   border: 1px solid var(--csgclaw-ui-popover-border);
-  border-radius: var(--csgclaw-ui-radius-md);
+  border-radius: var(--csgclaw-ui-radius-lg);
   background: var(--csgclaw-ui-popover-background);
   color: var(--csgclaw-ui-text);
-  box-shadow: var(--csgclaw-ui-shadow);
+  box-shadow: var(--csgclaw-ui-shadow-md);
   transform-origin: var(--radix-dropdown-menu-content-transform-origin);
   animation: csg-dropdown-menu-pop 120ms ease;
 }
@@ -24,7 +27,7 @@
   justify-content: flex-start;
   gap: 12px;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--csgclaw-ui-radius-md);
   color: var(--csgclaw-ui-text);
   font-size: 14px;
   line-height: 20px;
@@ -61,12 +64,12 @@
 
 .csg-dropdown-menu-item:hover,
 .csg-dropdown-menu-item[data-highlighted] {
-  background: var(--csgclaw-ui-primary-soft);
+  background: var(--csgclaw-ui-control-hover-background);
   color: var(--csgclaw-ui-text);
 }
 
 .csg-dropdown-menu-item:active {
-  background: color-mix(in oklab, var(--csgclaw-ui-primary) 14%, transparent);
+  background: var(--csgclaw-ui-control-selected-background);
 }
 
 .csg-dropdown-menu-item-indicator {
@@ -74,13 +77,13 @@
   flex: 0 0 14px;
   align-items: center;
   justify-content: center;
-  color: var(--csgclaw-ui-brand-600);
+  color: var(--csgclaw-ui-primary);
   font-size: 12px;
   line-height: 1;
 }
 
 .csg-dropdown-menu-item.warning {
-  color: var(--csgclaw-ui-warning);
+  color: var(--csgclaw-ui-warning-text);
 }
 
 .csg-dropdown-menu-item.warning:hover,
@@ -94,7 +97,7 @@
 }
 
 .csg-dropdown-menu-item.danger {
-  color: var(--csgclaw-ui-danger);
+  color: var(--csgclaw-ui-danger-text);
 }
 
 .csg-dropdown-menu-item.danger:hover,

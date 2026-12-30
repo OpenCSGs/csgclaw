@@ -25,7 +25,7 @@
 
 .agent-skills-summary-count {
   color: var(--gray-500);
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-weight: 400;
   line-height: 18px;
   font-variant-numeric: tabular-nums;
@@ -64,7 +64,7 @@
 .agent-skill-card-switch-sm:global(.csg-switch)[aria-busy="true"] {
   cursor: progress;
   opacity: 0.9;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent);
+  box-shadow: var(--state-ring);
 }
 
 .agent-skill-card-switch-sm:global(.csg-switch)[aria-busy="true"] :global(.csg-switch-thumb) {
@@ -136,26 +136,24 @@
 }
 
 :global(.csg-dialog-overlay).agent-skill-delete-backdrop {
-  background: color-mix(in srgb, var(--gray-950) 70%, transparent);
-  backdrop-filter: blur(8px);
+  background: var(--dialog-backdrop);
+  backdrop-filter: blur(6px);
 }
 
 :global(.csg-dialog-content).agent-skill-delete-dialog {
   width: min(400px, calc(100vw - 32px));
   overflow: hidden;
-  border: 0;
-  border-radius: 12px;
-  background: var(--white);
-  color: var(--gray-900);
-  box-shadow:
-    0 20px 24px -4px rgba(16, 24, 40, 0.08),
-    0 8px 8px -4px rgba(16, 24, 40, 0.03);
+  border: 1px solid var(--dialog-outline);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  color: var(--text-1);
+  box-shadow: var(--shadow-lg);
 }
 
 .agent-skill-delete-dialog .agent-skills-dialog-header {
   position: relative;
   display: block;
-  padding: 24px 72px 0 24px;
+  padding: 16px 48px 0 20px;
   border: 0;
   background: transparent;
 }
@@ -166,35 +164,35 @@
 }
 
 .agent-skill-delete-dialog :global(.csg-dialog-title) {
-  color: var(--gray-900);
-  font-size: 18px;
-  font-weight: 500;
-  line-height: 28px;
+  color: var(--text-1);
+  font-size: var(--type-title-sm);
+  font-weight: 600;
+  line-height: var(--type-title-sm-line-height);
 }
 
 .agent-skill-delete-dialog :global(.csg-dialog-description) {
   max-width: none;
   margin-top: 0;
-  color: var(--gray-600);
-  font-size: 14px;
-  font-weight: 300;
-  line-height: 22px;
+  color: var(--text-2);
+  font-size: var(--type-body);
+  font-weight: 400;
+  line-height: 20px;
   text-wrap: pretty;
 }
 
 .agent-skill-delete-dialog :global(.csg-dialog-close) {
-  --btn-height: 44px;
-  --btn-min-width: 44px;
+  --btn-height: 32px;
+  --btn-min-width: 32px;
 
   position: absolute;
-  top: 16px;
-  right: 16px;
-  width: 44px;
-  min-width: 44px;
-  height: 44px;
-  min-height: 44px;
-  border-radius: 8px;
-  color: var(--gray-400);
+  top: 10px;
+  right: 10px;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  border-radius: var(--radius-md);
+  color: var(--muted);
   box-shadow: none;
 }
 
@@ -202,101 +200,42 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 18px;
+  height: 18px;
   line-height: 0;
 }
 
 .agent-skill-delete-dialog :global(.csg-dialog-close) svg {
   display: block;
   flex: 0 0 auto;
-  width: 24px;
-  height: 24px;
+  width: 18px;
+  height: 18px;
 }
 
 .agent-skill-delete-dialog .agent-skill-delete-dialog-body {
-  padding: 16px 24px 0;
+  padding: 10px 20px 0;
 }
 
 .agent-skill-delete-dialog .agent-skills-dialog-actions {
   display: flex;
-  gap: 12px;
-  padding: 32px 24px 24px;
+  gap: 8px;
+  padding: 16px 20px;
   border: 0;
 }
 
 .agent-skill-delete-dialog .agent-skills-dialog-actions :global(.btn) {
-  --btn-height: 44px;
+  --btn-height: var(--button-height-md);
   --btn-min-width: 0;
-  --btn-padding-x: 16px;
-  --btn-font-size: 16px;
-  --btn-line-height: 24px;
+  --btn-padding-x: 12px;
+  --btn-font-size: var(--type-body);
+  --btn-line-height: 20px;
 
   flex: 1 1 0;
-  border-radius: 8px;
-}
-
-:root[data-theme="dark"] :global(.csg-dialog-overlay).agent-skill-delete-backdrop {
-  background: color-mix(in srgb, var(--gray-950) 78%, transparent);
-  backdrop-filter: blur(10px);
-}
-
-:root[data-theme="dark"] :global(.csg-dialog-content).agent-skill-delete-dialog {
-  border: 1px solid color-mix(in oklab, var(--line) 78%, var(--gray-700) 22%);
-  background: color-mix(in oklab, var(--panel) 92%, var(--gray-800) 8%);
-  color: var(--text);
-  box-shadow:
-    0 24px 48px color-mix(in srgb, var(--gray-950) 42%, transparent),
-    inset 0 1px 0 color-mix(in oklab, var(--gray-25) 6%, transparent);
-}
-
-:root[data-theme="dark"] .agent-skill-delete-dialog :global(.csg-dialog-title) {
-  color: var(--text);
-}
-
-:root[data-theme="dark"] .agent-skill-delete-dialog :global(.csg-dialog-description) {
-  color: color-mix(in oklab, var(--muted) 86%, var(--text) 14%);
-}
-
-:root[data-theme="dark"] .agent-skill-delete-dialog :global(.csg-dialog-close) {
-  color: var(--gray-400);
-}
-
-:root[data-theme="dark"] .agent-skill-delete-dialog :global(.csg-dialog-close):hover:not(:disabled) {
-  background: color-mix(in oklab, var(--gray-700) 30%, transparent);
-  color: var(--text);
-}
-
-:root[data-theme="dark"] .agent-skill-delete-dialog .agent-skills-dialog-actions :global(.btn-secondary-gray) {
-  border-color: color-mix(in oklab, var(--line) 80%, var(--gray-700) 20%);
-  background: color-mix(in oklab, var(--field) 78%, var(--gray-950) 22%);
-  color: var(--text);
-}
-
-:root[data-theme="dark"]
-  .agent-skill-delete-dialog
-  .agent-skills-dialog-actions
-  :global(.btn-secondary-gray):hover:not(:disabled) {
-  border-color: color-mix(in oklab, var(--brand-300) 24%, var(--line));
-  background: color-mix(in oklab, var(--field) 84%, var(--brand-300) 8%);
-  color: var(--text);
-}
-
-:root[data-theme="dark"] .agent-skill-delete-dialog .agent-skills-dialog-actions :global(.btn-danger) {
-  border-color: color-mix(in oklab, var(--error-500) 92%, var(--error-300) 8%);
-  background: color-mix(in oklab, var(--error-600) 84%, var(--error-400) 16%);
-}
-
-:root[data-theme="dark"]
-  .agent-skill-delete-dialog
-  .agent-skills-dialog-actions
-  :global(.btn-danger):hover:not(:disabled) {
-  border-color: var(--error-400);
-  background: color-mix(in oklab, var(--error-600) 76%, var(--error-300) 24%);
+  border-radius: var(--radius-md);
 }
 
 :root[data-theme="dark"] .agent-skills-summary-icon {
-  background: var(--gray-800);
+  background: var(--surface-2);
   color: var(--gray-400);
 }
 

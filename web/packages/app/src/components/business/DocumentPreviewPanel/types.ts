@@ -13,6 +13,7 @@ export type DocumentPreviewPanelProps = DocumentPreviewRequest & {
   onDownload?: () => void;
   onReference?: () => void;
   active?: boolean;
+  titleIcon?: ReactNode;
   toolbarAccessory?: ReactNode;
   onIndexChange: (index: number) => void;
   t: (key: string, params?: Record<string, string | number>) => string;

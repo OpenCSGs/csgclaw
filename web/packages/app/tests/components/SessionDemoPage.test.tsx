@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { SessionDemoPage } from "@/pages/SessionDemoPage";
@@ -27,7 +27,34 @@ describe("SessionDemoPage", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it("keeps composition Enter local and reports a rejected clipboard operation", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        Response.json([{ id: "demo", name: "Reviewer", runtime: { name: "codex", state: "running" } }]),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/session-demo?session=session-test"]}>
+        <SessionDemoPage />
+      </MemoryRouter>,
+    );
+    await screen.findByRole("heading", { name: "Reviewer" });
+    const input = screen.getByRole("textbox", { name: "Message" });
+    await user.type(input, "输入");
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    expect(input).toHaveValue("输入");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("denied"));
+    await user.click(screen.getByRole("button", { name: "Copy session ID" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("copy it manually");
+    await user.click(screen.getByRole("button", { name: "Copy session ID" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("creates a live session turn and persists the visible transcript", async () => {

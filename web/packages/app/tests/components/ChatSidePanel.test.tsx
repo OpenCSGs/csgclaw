@@ -394,6 +394,10 @@ describe("shared chat sidebar", () => {
     const panel = screen.getByRole("complementary");
     const actions = panel.querySelector(`.${testChatSidePanelStyles["chat-side-leading-actions"]}`);
     expect(actions?.nextElementSibling).toHaveClass(testChatSidePanelStyles["chat-side-tabs"]);
+    const tab = within(panel).getByRole("tab", { name: "Files", selected: true });
+    const tablist = within(panel).getByRole("tablist", { name: "Tool tabs" });
+    expect(tablist).toHaveAttribute("aria-owns", tab.id);
+    expect(within(tablist).queryByRole("button")).toBeNull();
     expect(actions?.querySelectorAll("button")[0]).toHaveAttribute("aria-label", "New tab");
     expect(actions?.querySelectorAll("button")[1]).toHaveAttribute("aria-label", "Close all tabs");
     await user.click(within(panel).getByRole("button", { name: "Close all tabs" }));

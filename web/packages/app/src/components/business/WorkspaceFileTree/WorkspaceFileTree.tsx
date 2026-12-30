@@ -1,6 +1,7 @@
 import workspaceFileTreeStyles from "./WorkspaceFileTree.module.css";
 import { useEffect, useMemo, useState } from "react";
-import { ChevronRight, FileText, Folder, LoaderCircle } from "lucide-react";
+import { ChevronRight, LoaderCircle } from "lucide-react";
+import { FileTypeIcon } from "@/components/business/FileTypeIcon";
 import {
   buildInitialCollapsedWorkspaceDirs,
   buildVisibleWorkspaceEntries,
@@ -107,9 +108,7 @@ export function WorkspaceFileTree({
                   <ChevronRight className={collapsed ? "collapsed" : ""} size={14} strokeWidth={2} />
                 ) : null}
               </span>
-              <span className={workspaceFileTreeStyles["workspace-tree-glyph"]} aria-hidden="true">
-                {isDir ? <Folder size={16} strokeWidth={2} /> : <FileText size={16} strokeWidth={2} />}
-              </span>
+              <FileTypeIcon name={entry.name || entry.path} isFolder={isDir} />
               <span className={workspaceFileTreeStyles["workspace-tree-label"]}>{entry.name || entry.path}</span>
             </button>
           );

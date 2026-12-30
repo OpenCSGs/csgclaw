@@ -10,6 +10,7 @@ afterEach(() => {
 test("theme preferences are validated and restricted storage does not crash initialization", () => {
   expect(parseThemeMode("system")).toBe("system");
   expect(parseThemeMode("invalid")).toBe("dark");
+  expect(detectInitialTheme()).toBe("dark");
   window.localStorage.setItem(THEME_STORAGE_KEY, "light");
   expect(detectInitialTheme()).toBe("light");
   vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {

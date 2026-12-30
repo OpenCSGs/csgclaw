@@ -144,3 +144,14 @@
 :global(:root[data-theme="dark"]) .count {
   background: #22262f;
 }
+
+.tag > button::after {
+  content: "";
+  position: absolute;
+  inset: min(0px, 50% - 12px);
+}
+@media (pointer: coarse) {
+  .tag > button::after {
+    inset: min(0px, 50% - 22px);
+  }
+}

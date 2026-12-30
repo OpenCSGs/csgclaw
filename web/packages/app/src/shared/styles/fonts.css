@@ -1,0 +1,20 @@
+/* The app and UI Lab load fonts/faces.css relative to their document base. */
+html,
+button:where(:not([data-csg-control])),
+input:where(:not([data-csg-control])),
+textarea:where(:not([data-csg-control])),
+select:where(:not([data-csg-control])) {
+  font-family: var(--font-sans);
+}
+
+code,
+pre,
+kbd,
+samp {
+  font-family: var(--font-mono);
+}
+
+time,
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

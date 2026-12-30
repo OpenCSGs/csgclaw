@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Check, Pencil, RotateCcw, RefreshCw } from "lucide-react";
 import { Button, PopoverRoot, PopoverTrigger, PopoverContent, Select, TextInput, Tooltip } from "@/components/ui";
 import type { TranslateFn } from "@/models/conversations";
@@ -34,6 +34,7 @@ export function ModelMetadataFields({
   changed?: boolean;
   disabled?: boolean;
 }) {
+  const hintId = useId();
   const resolved = automatic || metadata;
   const capacity = value?.context_window || resolved?.context_window || DEFAULT_CONTEXT_TOKENS;
   const source = value?.context_window ? "user" : resolved?.context_source || "default";
@@ -101,6 +102,7 @@ export function ModelMetadataFields({
                 value={draft}
                 aria-label={`${model} ${t("modelMetadataContext")}`}
                 aria-invalid={invalid}
+                aria-describedby={hintId}
                 onFocus={(event) => event.target.select()}
                 onChange={(event) => {
                   setDraft(event.target.value);
@@ -121,7 +123,11 @@ export function ModelMetadataFields({
                 }}
               />
             </div>
-            <p className={invalid ? "model-context-error" : "model-context-hint"} role={invalid ? "alert" : undefined}>
+            <p
+              id={hintId}
+              className={invalid ? "model-context-error" : "model-context-hint"}
+              role={invalid ? "alert" : undefined}
+            >
               {invalid
                 ? t("modelContextInvalid")
                 : tokens === undefined

@@ -56,7 +56,7 @@
 
 .taskBoardColumn {
   --task-column-bg: color-mix(in srgb, var(--gray-100) 32%, var(--surface));
-  --task-status-color: var(--gray-600);
+  --task-status-color: var(--muted);
 
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
@@ -78,8 +78,8 @@
   border-radius: 0;
   background: transparent;
   color: var(--text);
-  font-size: 13px;
-  font-weight: 700;
+  font-size: var(--type-caption);
+  font-weight: 600;
 }
 
 .taskBoardColumnTitle {
@@ -100,7 +100,7 @@
 .taskBoardColumnTitle strong {
   flex: 0 0 auto;
   color: var(--gray-500);
-  font-weight: 650;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
@@ -135,9 +135,7 @@
   color: inherit;
   text-align: left;
   cursor: pointer;
-  box-shadow:
-    0 3px 6px -2px rgb(16 24 40 / 0.02),
-    0 1px 1px rgb(16 24 40 / 0.04);
+  box-shadow: var(--shadow-xs);
   transition:
     background 160ms ease,
     border-color 160ms ease,
@@ -153,18 +151,14 @@
 }
 
 .taskBoardCard:hover {
-  border-color: color-mix(in srgb, var(--primary) 18%, var(--line));
+  border-color: var(--line-strong);
   background: color-mix(in srgb, var(--gray-25) 82%, var(--surface));
-  box-shadow:
-    0 6px 12px -8px rgb(15 23 42 / 0.16),
-    0 1px 1px rgb(16 24 40 / 0.04);
+  box-shadow: var(--shadow-sm);
 }
 
 .taskBoardCard:focus-visible {
   outline: none;
-  box-shadow:
-    0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent),
-    0 8px 18px rgb(15 23 42 / 0.1);
+  box-shadow: var(--focus-ring), var(--shadow-md);
 }
 
 .taskBoardCardId {
@@ -174,8 +168,8 @@
   gap: 8px;
   overflow: hidden;
   color: var(--muted);
-  font-size: 13px;
-  font-weight: 700;
+  font-size: var(--type-caption);
+  font-weight: 600;
   line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -186,7 +180,7 @@
   flex: 0 0 auto;
   width: 12px;
   height: 2px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: currentcolor;
   content: "";
   opacity: 0.75;
@@ -208,11 +202,11 @@
   max-width: 112px;
   min-width: 0;
   padding: 3px 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: color-mix(in srgb, var(--gray-100) 86%, var(--surface));
   color: var(--muted);
-  font-size: 12px;
-  font-weight: 650;
+  font-size: var(--type-caption);
+  font-weight: 600;
   line-height: 16px;
 }
 
@@ -237,15 +231,15 @@
 
 .taskBoardCardTitle {
   color: var(--text);
-  font-size: 14px;
-  font-weight: 650;
+  font-size: var(--type-body);
+  font-weight: 600;
   line-height: 20px;
   -webkit-line-clamp: 2;
 }
 
 .taskBoardCardDescription {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-weight: 400;
   line-height: 18px;
   -webkit-line-clamp: 1;
@@ -259,7 +253,7 @@
   gap: 12px;
   padding-top: 2px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 18px;
 }
 
@@ -285,7 +279,7 @@
   width: 22px;
   height: 22px;
   place-items: center;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: color-mix(in srgb, var(--gray-100) 86%, var(--surface));
   color: var(--muted);
 }
@@ -312,7 +306,7 @@
   place-items: center;
   min-height: 160px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--type-caption);
   line-height: 20px;
 }
 
@@ -404,5 +398,5 @@
 }
 
 :root[data-theme="dark"] .taskBoardCard:hover {
-  background: color-mix(in srgb, var(--gray-800) 72%, var(--surface));
+  background: color-mix(in srgb, var(--surface-2) 72%, var(--surface));
 }

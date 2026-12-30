@@ -198,7 +198,6 @@ export function MessageTimeline({ items, scrollRef, onLocateMessage, t }: Messag
           tabIndex={0}
           aria-label={t("messageTimelineScrub")}
           aria-orientation="vertical"
-          aria-expanded={open}
           aria-haspopup="dialog"
           aria-controls={open ? previewID : undefined}
           aria-valuemin={1}
