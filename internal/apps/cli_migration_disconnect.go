@@ -118,7 +118,7 @@ func (s *Service) recoverMigrationExecutable(ctx context.Context, id string) err
 		}
 		return err
 	}
-	pkg, err := s.installCLI(ctx, filepath.Join(s.dataRoot, id, "package"), r.Package.CLI.Install, nil)
+	pkg, err := s.installCLI(ctx, r.AppID, filepath.Join(s.dataRoot, id, "package"), r.Package.CLI.Install, nil)
 	if err != nil {
 		return err
 	}

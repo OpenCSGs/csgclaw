@@ -10,29 +10,32 @@ import (
 	"csgclaw/internal/connectorcli"
 )
 
-func (s *Service) installCLI(ctx context.Context, root string, spec connectorcli.InstallSpec, progress func(string)) (connectorcli.Package, error) {
+func (s *Service) installCLI(ctx context.Context, appID, root string, spec connectorcli.InstallSpec, progress func(string)) (connectorcli.Package, error) {
 	if s.options.CLI != nil && s.options.CLI.Install != nil {
 		return s.options.CLI.Install(ctx, root, progress)
 	}
-	return (connectorcli.Installer{Root: root, Spec: s.currentCLIInstallSpec(spec), PreinstalledDir: os.Getenv("CSGCLAW_CONNECTOR_PACKAGES_DIR")}).Install(ctx, progress)
+	return (connectorcli.Installer{Root: root, Spec: s.currentCLIInstallSpec(appID, spec), PreinstalledDir: os.Getenv("CSGCLAW_CONNECTOR_PACKAGES_DIR")}).Install(ctx, progress)
 }
 
 // Saved connectors pin package bytes, but must still receive corrected download
-// locations for those same bytes when a failed installation is retried.
-func (s *Service) currentCLIInstallSpec(spec connectorcli.InstallSpec) connectorcli.InstallSpec {
-	for _, pkg := range s.packages {
-		if pkg.CLI == nil || pkg.CLI.Install.Version != spec.Version || pkg.CLI.Install.Executable != spec.Executable {
-			continue
+// locations for those same bytes when a failed installation is retried. Refresh
+// only from the same app and only when version, executable, and SHA-256 match.
+func (s *Service) currentCLIInstallSpec(appID string, spec connectorcli.InstallSpec) connectorcli.InstallSpec {
+	pkg, ok := s.packages[appID]
+	if !ok || pkg.CLI == nil || pkg.CLI.Install.Version != spec.Version || pkg.CLI.Install.Executable != spec.Executable {
+		return spec
+	}
+	spec.Releases = maps.Clone(spec.Releases)
+	for platform, archive := range spec.Releases {
+		if current, ok := pkg.CLI.Install.Releases[platform]; ok && current.SHA256 == archive.SHA256 {
+			archive.URL = current.URL
+			archive.FallbackURLs = append([]string(nil), current.FallbackURLs...)
+			spec.Releases[platform] = archive
 		}
-		spec.Releases = maps.Clone(spec.Releases)
-		for platform, archive := range spec.Releases {
-			if current, ok := pkg.CLI.Install.Releases[platform]; ok && current.SHA256 == archive.SHA256 {
-				archive.URL = current.URL
-				archive.FallbackURLs = append([]string(nil), current.FallbackURLs...)
-				spec.Releases[platform] = archive
-			}
-		}
-		break
+	}
+	if current := pkg.CLI.Install.Skills; spec.Skills.URL != "" && current.URL != "" && spec.Skills.Version == current.Version && spec.Skills.SHA256 == current.SHA256 {
+		spec.Skills.URL = current.URL
+		spec.Skills.FallbackURLs = append([]string(nil), current.FallbackURLs...)
 	}
 	return spec
 }

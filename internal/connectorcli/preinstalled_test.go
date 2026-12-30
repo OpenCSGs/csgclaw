@@ -89,8 +89,19 @@ func TestMissingOrDifferentPreinstalledPackageUsesDownload(t *testing.T) {
 			case "skills":
 				i.Spec.Skills.Version = "updated-skills"
 			}
-			if _, err := i.Install(context.Background(), nil); err == nil || !strings.Contains(err.Error(), "network disabled") || transport.calls != 1 {
-				t.Fatalf("requests=%d err=%v", transport.calls, err)
+			if _, err := i.Install(context.Background(), nil); err == nil {
+				t.Fatal("expected download failure")
+			} else {
+				var operationErr *OperationError
+				if !errors.As(err, &operationErr) || operationErr.Code != "cli_download_failed" || err.Error() != "cli_download_failed" {
+					t.Fatalf("error=%v", err)
+				}
+				if !strings.Contains(operationErr.Detail, "example.test: network disabled") {
+					t.Fatalf("detail=%q", operationErr.Detail)
+				}
+			}
+			if transport.calls != 1 {
+				t.Fatalf("requests=%d", transport.calls)
 			}
 		})
 	}

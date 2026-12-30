@@ -37,7 +37,7 @@ func TestSavedCLIInstallRefreshesLocationWithoutChangingPinnedBytes(t *testing.T
 			if test == "different version" {
 				spec.Version = "other-version"
 			}
-			got := s.currentCLIInstallSpec(spec)
+			got := s.currentCLIInstallSpec("dingtalk", spec)
 			wantURL := archive.URL
 			wantFallback := oldFallback
 			if test == "same package" {
@@ -50,6 +50,29 @@ func TestSavedCLIInstallRefreshesLocationWithoutChangingPinnedBytes(t *testing.T
 				t.Fatalf("refreshed spec = %+v; original = %+v", got, spec)
 			}
 		})
+	}
+}
+
+func TestSavedCLIInstallRefreshesSkillsLocationWithoutChangingPinnedBytes(t *testing.T) {
+	s, _, _ := newCLIFixture(t)
+	original := s.packages["feishu"].CLI.Install
+	if original.Skills.URL == "" {
+		t.Fatal("feishu fixture has no skills URL")
+	}
+	spec := copyJSON(original)
+	spec.Skills.URL = "https://github.com/old/skills.tar.gz"
+	spec.Skills.FallbackURLs = []string{"https://old.invalid/skills.tar.gz"}
+	got := s.currentCLIInstallSpec("feishu", spec)
+	if got.Skills.URL != original.Skills.URL || !slices.Equal(got.Skills.FallbackURLs, original.Skills.FallbackURLs) {
+		t.Fatalf("refreshed skills = %+v; want %+v", got.Skills, original.Skills)
+	}
+	if spec.Skills.URL != "https://github.com/old/skills.tar.gz" || !slices.Equal(spec.Skills.FallbackURLs, []string{"https://old.invalid/skills.tar.gz"}) {
+		t.Fatalf("original spec was mutated: %+v", spec.Skills)
+	}
+	spec.Skills.SHA256 = "different"
+	got = s.currentCLIInstallSpec("feishu", spec)
+	if got.Skills.URL != "https://github.com/old/skills.tar.gz" || !slices.Equal(got.Skills.FallbackURLs, []string{"https://old.invalid/skills.tar.gz"}) {
+		t.Fatalf("refreshed skills with different checksum: %+v", got.Skills)
 	}
 }
 

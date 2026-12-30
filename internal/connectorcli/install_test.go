@@ -311,6 +311,49 @@ func TestDownloadArchiveFallsBackAfterChecksumMismatch(t *testing.T) {
 	}
 }
 
+func TestDownloadArchiveReportsOperationFailureDetailForTransportErrors(t *testing.T) {
+	transport := &offlineTransport{}
+	archive := Archive{URL: "https://example.test/cli.tar.gz?token=secret", SHA256: strings.Repeat("0", 64)}
+	_, err := (Installer{Client: &http.Client{Transport: transport}}).downloadArchive(context.Background(), archive, 1024)
+	var operationErr *OperationError
+	if !errors.As(err, &operationErr) || operationErr.Code != "cli_download_failed" || err.Error() != "cli_download_failed" {
+		t.Fatalf("error=%v", err)
+	}
+	if operationErr.Detail != "example.test: network disabled" {
+		t.Fatalf("detail=%q", operationErr.Detail)
+	}
+	if transport.calls != 1 {
+		t.Fatalf("requests=%d", transport.calls)
+	}
+}
+
+func TestInstallReportsDownloadFailureContract(t *testing.T) {
+	transport := &offlineTransport{}
+	spec := InstallSpec{
+		Version:     "1.0.0",
+		Executable:  "tool",
+		VersionArgs: []string{"--version"},
+		Releases: map[string]Archive{
+			runtime.GOOS + "-" + runtime.GOARCH: {
+				URL:    "https://example.test/cli.tar.gz?token=secret",
+				SHA256: strings.Repeat("0", 64),
+			},
+		},
+	}
+	installer := Installer{Root: t.TempDir(), Spec: spec, Client: &http.Client{Transport: transport}, PreinstalledDir: t.TempDir()}
+	_, err := installer.Install(context.Background(), nil)
+	var operationErr *OperationError
+	if !errors.As(err, &operationErr) || operationErr.Code != "cli_download_failed" || err.Error() != "cli_download_failed" {
+		t.Fatalf("error=%v", err)
+	}
+	if operationErr.Detail != "example.test: network disabled" {
+		t.Fatalf("detail=%q", operationErr.Detail)
+	}
+	if transport.calls != 1 {
+		t.Fatalf("requests=%d", transport.calls)
+	}
+}
+
 func TestDownloadArchiveReportsAllSourceFailures(t *testing.T) {
 	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "unavailable", http.StatusBadGateway)
@@ -381,20 +424,52 @@ func TestDownloadArchiveReportsDownloadFailureForMixedFailures(t *testing.T) {
 	}
 }
 
-func TestDownloadArchiveEnforcesOverallBudget(t *testing.T) {
+func TestDownloadArchiveReservesBudgetForStalledPrimary(t *testing.T) {
+	payload := []byte("fallback archive")
+	sum := sha256.Sum256(payload)
+	var primaryHits, mirrorHits atomic.Int32
 	primary := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		primaryHits.Add(1)
 		<-r.Context().Done()
 	}))
 	defer primary.Close()
-	var mirrorHits atomic.Int32
 	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		mirrorHits.Add(1)
-		_, _ = w.Write([]byte("unexpected"))
+		_, _ = w.Write(payload)
 	}))
+	defer mirror.Close()
+	archive := Archive{URL: primary.URL + "/fixture", FallbackURLs: []string{mirror.URL + "/fixture"}, SHA256: hex.EncodeToString(sum[:])}
+	start := time.Now()
+	got, err := (Installer{Client: primary.Client(), downloadBudget: 500 * time.Millisecond}).downloadArchive(context.Background(), archive, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, payload) {
+		t.Fatalf("downloaded %q", got)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("download took %s; budget was not enforced", elapsed)
+	}
+	if primaryHits.Load() != 1 || mirrorHits.Load() != 1 {
+		t.Fatalf("primary hits=%d mirror hits=%d", primaryHits.Load(), mirrorHits.Load())
+	}
+}
+
+func TestDownloadArchiveEnforcesOverallBudget(t *testing.T) {
+	var primaryHits, mirrorHits atomic.Int32
+	stalled := func(hits *atomic.Int32) http.HandlerFunc {
+		return func(_ http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			<-r.Context().Done()
+		}
+	}
+	primary := httptest.NewServer(stalled(&primaryHits))
+	defer primary.Close()
+	mirror := httptest.NewServer(stalled(&mirrorHits))
 	defer mirror.Close()
 	archive := Archive{URL: primary.URL + "/fixture", FallbackURLs: []string{mirror.URL + "/fixture"}, SHA256: strings.Repeat("0", 64)}
 	start := time.Now()
-	_, err := (Installer{Client: primary.Client(), downloadBudget: 150 * time.Millisecond}).downloadArchive(context.Background(), archive, 1024)
+	_, err := (Installer{Client: primary.Client(), downloadBudget: time.Second}).downloadArchive(context.Background(), archive, 1024)
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Fatalf("download took %s; budget was not enforced", elapsed)
 	}
@@ -402,11 +477,11 @@ func TestDownloadArchiveEnforcesOverallBudget(t *testing.T) {
 	if !errors.As(err, &operationErr) || operationErr.Code != "cli_download_failed" {
 		t.Fatalf("error=%v", err)
 	}
-	if !strings.Contains(operationErr.Detail, "127.0.0.1") || !strings.Contains(operationErr.Detail, "deadline") {
+	if strings.Count(operationErr.Detail, "127.0.0.1") != 2 || !strings.Contains(operationErr.Detail, "deadline") {
 		t.Fatalf("detail=%q", operationErr.Detail)
 	}
-	if mirrorHits.Load() != 0 {
-		t.Fatalf("mirror hits=%d after overall budget expired", mirrorHits.Load())
+	if primaryHits.Load() != 1 || mirrorHits.Load() != 1 {
+		t.Fatalf("primary hits=%d mirror hits=%d", primaryHits.Load(), mirrorHits.Load())
 	}
 }
 
@@ -465,6 +540,31 @@ func TestDownloadArchiveStopsOnCancellation(t *testing.T) {
 	}
 	if mirrorHits.Load() != 0 {
 		t.Fatalf("mirror hits=%d after cancellation", mirrorHits.Load())
+	}
+}
+
+func TestDownloadArchiveHonorsParentDeadline(t *testing.T) {
+	stalled := func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}
+	primary := httptest.NewServer(http.HandlerFunc(stalled))
+	defer primary.Close()
+	mirror := httptest.NewServer(http.HandlerFunc(stalled))
+	defer mirror.Close()
+	archive := Archive{URL: primary.URL + "/fixture", FallbackURLs: []string{mirror.URL + "/fixture"}, SHA256: strings.Repeat("0", 64)}
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := (Installer{Client: primary.Client(), downloadBudget: time.Hour}).downloadArchive(ctx, archive, 1024)
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("download took %s; parent deadline was not enforced", elapsed)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error=%v", err)
+	}
+	var operationErr *OperationError
+	if errors.As(err, &operationErr) {
+		t.Fatalf("parent deadline was replaced by operation error: %v", err)
 	}
 }
 

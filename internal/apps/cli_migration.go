@@ -403,7 +403,7 @@ func (s *Service) prepareMigrationGlobal(ctx context.Context) error {
 	if s.options.CLI != nil {
 		options = *s.options.CLI
 	}
-	pkg, err := s.installCLI(ctx, filepath.Join(s.dataRoot, m.ResourceID, "package"), s.packages["feishu"].CLI.Install, nil)
+	pkg, err := s.installCLI(ctx, "feishu", filepath.Join(s.dataRoot, m.ResourceID, "package"), s.packages["feishu"].CLI.Install, nil)
 	if err != nil {
 		return err
 	}

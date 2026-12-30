@@ -62,6 +62,6 @@ func (s *Service) SaveScionRegistry(resource string, state ScionRegistryState) e
 // built-in package for the worker even for upgraded installations.
 func (s *Service) ScionWorkerCLI(ctx context.Context) (string, error) {
 	spec := s.packages[scionAppID].CLI.Install
-	pkg, err := s.installCLI(ctx, filepath.Join(s.dataRoot, "scion-package"), spec, nil)
+	pkg, err := s.installCLI(ctx, scionAppID, filepath.Join(s.dataRoot, "scion-package"), spec, nil)
 	return pkg.Executable, err
 }

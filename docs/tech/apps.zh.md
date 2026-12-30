@@ -170,7 +170,7 @@ CSGClaw 内置 MCP 入口被标记为必需服务，Codex 在启动及工具刷�
 
 内置连接器和 `Options.Packages` 提供的目录使用同一个加载器。MCP 与 CLI 共用全局资源、worker 绑定和 Skills 管理流程。历史 `plugin.json + apps.json` 服务引用继续受支持，已有手动 MCP JSON 配置保持独立运行。当前界面尚未提供连接器包上传入口。
 
-CLI 安装支持按平台声明原生程序的下载地址、SHA256 和版本检查参数。CLI 自行保存凭据，`${CONFIG_DIR}` 表示全局资源的私有目录。飞书的应用初始化、设备码授权、权限参数、状态检查、退出登录和配置清理由 `cli.json` 声明，通用 CLI 模块负责执行。`LARKSUITE_CLI_CONFIG_DIR` 保留在插件的 `environment` 中。命令步骤可以通过 `when`、`unless` 和 JSON 条件检查已有授权；设备码任务支持取消和重启恢复。状态接口仅返回 `status_fields` 指定的字段。旧频道配置继续使用迁移导入功能。CLI 程序支持 Codex 和 DSH 的主机运行环境。
+CLI 安装支持按平台声明原生程序的下载地址、可选备用地址（`fallback_urls`）、SHA256 和版本检查参数；多个地址按顺序在共享下载预算内尝试，且每个包都必须匹配固定的 SHA256。CLI 自行保存凭据，`${CONFIG_DIR}` 表示全局资源的私有目录。飞书的应用初始化、设备码授权、权限参数、状态检查、退出登录和配置清理由 `cli.json` 声明，通用 CLI 模块负责执行。`LARKSUITE_CLI_CONFIG_DIR` 保留在插件的 `environment` 中。命令步骤可以通过 `when`、`unless` 和 JSON 条件检查已有授权；设备码任务支持取消和重启恢复。状态接口仅返回 `status_fields` 指定的字段。旧频道配置继续使用迁移导入功能。CLI 程序支持 Codex 和 DSH 的主机运行环境。
 
 完整字段与示例参见 [Connector packages](apps.md#connector-packages)。
 

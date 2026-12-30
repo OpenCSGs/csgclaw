@@ -222,8 +222,10 @@ service references remain readable, and saved resource configurations are retain
 `cli.json` contains the native executable distribution and command arguments:
 
 - `install.version`, `install.executable`, and `install.version_args` identify and
-  verify the program. `install.releases` maps `GOOS-GOARCH` to HTTPS `url` and
-  `sha256`. Distributions are tar.gz archives on Unix and ZIP archives on Windows.
+  verify the program. `install.releases` maps `GOOS-GOARCH` to HTTPS `url`, optional
+  HTTPS `fallback_urls`, and `sha256`. Candidate URLs are tried in order under a
+  shared download budget; every archive must match the pinned checksum.
+  Distributions are tar.gz archives on Unix and ZIP archives on Windows.
 - `environment` supplies the CLI environment. `${CONFIG_DIR}` resolves to the
   resource's private directory. The CLI owns its credential storage.
 - `init`, `auth`, `un_auth`, and optional `disconnect` contain command steps.
@@ -260,7 +262,8 @@ service references remain readable, and saved resource configurations are retain
 - `exclude_environment` contains glob patterns for inherited variables to remove.
   Explicit `environment` values are applied afterwards.
 - Skills can be packaged using `plugin.json.skills`, or downloaded using
-  `install.skills` with a `url`, `sha256`, `version`, and optional name `prefix`.
+  `install.skills` with a `url`, optional `fallback_urls`, `sha256`, `version`, and
+  optional name `prefix`.
   The Skills tar.gz archive contains `<root>/skills/<name>/SKILL.md`.
 
 For example, a command can reuse an existing authorization:

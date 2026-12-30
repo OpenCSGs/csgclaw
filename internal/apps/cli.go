@@ -845,7 +845,7 @@ func (s *Service) performCLI(ctx context.Context, id, token string) error {
 		if r.ScionAgent != "" {
 			packageRoot = filepath.Join(s.dataRoot, "scion-package")
 		}
-		pkg, err := s.installCLI(ctx, packageRoot, r.Package.CLI.Install, func(stage string) {
+		pkg, err := s.installCLI(ctx, r.AppID, packageRoot, r.Package.CLI.Install, func(stage string) {
 			_ = s.editCLI(id, func(r *record) error { r.CLI.Operation.Stage = stage; return nil })
 		})
 		if err != nil {

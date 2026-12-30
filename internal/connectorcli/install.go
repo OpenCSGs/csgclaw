@@ -203,18 +203,33 @@ func verifyPackage(ctx context.Context, p Package) error {
 func (i Installer) downloadArchive(ctx context.Context, archive Archive, limit int64) ([]byte, error) {
 	budgetCtx, cancel := context.WithTimeout(ctx, i.archiveDownloadBudget())
 	defer cancel()
+	deadline, _ := budgetCtx.Deadline()
+	candidates := archive.candidateURLs()
 	var details []string
 	attempts := 0
 	checksumFailures := 0
-	for _, rawURL := range archive.candidateURLs() {
+	for index, rawURL := range candidates {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if err := budgetCtx.Err(); err != nil {
+		remaining := time.Until(deadline)
+		if err := budgetCtx.Err(); err != nil || remaining <= 0 {
+			if err == nil {
+				err = context.DeadlineExceeded
+			}
 			details = append(details, downloadFailureDetail(rawURL, err))
 			break
 		}
-		data, err := i.download(budgetCtx, rawURL, archive.SHA256, limit)
+		// Split the remaining budget across remaining sources so a stalled
+		// primary cannot starve a reachable fallback. Keep the shared context
+		// for the final candidate so parent deadlines remain authoritative.
+		attemptCtx := budgetCtx
+		var attemptCancel context.CancelFunc = func() {}
+		if remainingCandidates := len(candidates) - index; remainingCandidates > 1 {
+			attemptCtx, attemptCancel = context.WithTimeout(budgetCtx, remaining/time.Duration(remainingCandidates))
+		}
+		data, err := i.download(attemptCtx, rawURL, archive.SHA256, limit)
+		attemptCancel()
 		if err == nil {
 			return data, nil
 		}
