@@ -16,6 +16,7 @@ import {
 } from "@/components/ui";
 import { getMissingDriveDirectories } from "@/api/driveWorkspace";
 import { listServerDirectories } from "@/api/agents";
+import { apiErrorCode } from "@/api/client";
 import { localizeAPIError } from "@/shared/i18n";
 import { ServerDirectoryPicker } from "@/components/business/ServerDirectoryPicker";
 import {
@@ -42,6 +43,13 @@ import styles from "./TaskConfigurationToolbar.module.css";
 
 const localOptionValue = (path: string) => (path ? JSON.stringify([path]) : "");
 const cloudOptionValue = (id: string, path: string) => JSON.stringify([id, path]);
+
+function localizeManualDirectoryError(cause: unknown, t: TranslateFn): string {
+  if (apiErrorCode(cause) === "server_directory_unavailable") {
+    return t("errors.working_directory_unavailable");
+  }
+  return localizeAPIError(cause, t, t("errors.working_directory_check_failed"));
+}
 
 function AddDirectoryIcon() {
   return (
@@ -206,7 +214,7 @@ export function TaskDirectoryPicker({
       setOpen(false);
       return true;
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("sendFailed"));
+      setError(localizeAPIError(cause, t, t("errors.unknown_api_error")));
       if (!manualOpen && !serverOpen) setOpen(true);
       return false;
     }
@@ -229,7 +237,7 @@ export function TaskDirectoryPicker({
       if (path === undefined) openServerDirectoryPicker();
       else if (path) await choose(path);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("sendFailed"));
+      setError(localizeAPIError(cause, t, t("errors.unknown_api_error")));
       setOpen(true);
     } finally {
       setPicking(false);
@@ -468,7 +476,7 @@ export function TaskDirectoryPicker({
           const recent = cloudHistory.find((item) => cloudOptionValue(item.id, item.directory) === option);
           if (recent) {
             void chooseCloud(recent).catch((cause) => {
-              setError(cause instanceof Error ? cause.message : t("sendFailed"));
+              setError(localizeAPIError(cause, t, t("errors.unknown_api_error")));
               setOpen(true);
             });
           } else {
@@ -573,10 +581,12 @@ export function TaskDirectoryPicker({
               setError("");
               try {
                 const path = draft.trim();
+                // Probe so missing/unreadable manual paths are rejected in the dialog;
+                // room creation and PATCH still revalidate the saved directory server-side.
                 try {
                   await listServerDirectories(path);
                 } catch (cause) {
-                  setError(localizeAPIError(cause, t, t("errors.server_directory_unavailable")));
+                  setError(localizeManualDirectoryError(cause, t));
                   return;
                 }
                 if (await choose(path)) setManualOpen(false);

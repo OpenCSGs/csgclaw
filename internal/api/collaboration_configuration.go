@@ -4,8 +4,6 @@ import (
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/taskconfig"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -17,16 +15,10 @@ func validateCollaborationConfiguration(room apitypes.Room, configuration *taskc
 	if cfg.ModelID != "" || cfg.ModelProviderID != "" || cfg.ReasoningEffort != "" || cfg.ExecutionMode != "" {
 		return nil, fmt.Errorf("collaboration rooms share a working directory; each agent keeps its own model and permissions")
 	}
-	cfg.WorkspaceDir = taskconfig.NormalizeWorkspaceDir(cfg.WorkspaceDir)
-	if cfg.WorkspaceDir != "" {
-		if !filepath.IsAbs(cfg.WorkspaceDir) {
-			return nil, fmt.Errorf("working directory must be absolute")
-		}
-		info, err := os.Stat(cfg.WorkspaceDir)
-		if err != nil || !info.IsDir() {
-			return nil, taskconfig.ErrWorkingDirectoryUnavailable
-		}
-		cfg.WorkspaceDir = filepath.Clean(cfg.WorkspaceDir)
+	var err error
+	cfg.WorkspaceDir, err = taskconfig.ValidateWorkspaceDir(cfg.WorkspaceDir)
+	if err != nil {
+		return nil, err
 	}
 	if room.Configuration != nil && cfg.WorkspaceDir != room.Configuration.WorkspaceDir {
 		return nil, fmt.Errorf("working directory is locked; start a new collaboration")

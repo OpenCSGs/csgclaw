@@ -160,6 +160,11 @@ function serializeStartDraft(content: typeof emptyStartDraft) {
   return content.text || content.resources.length ? content : null;
 }
 
+type StartTaskError = {
+  message: string;
+  createdRetry: boolean;
+};
+
 export function StartTaskPage() {
   const location = useLocation();
   const [params] = useSearchParams();
@@ -250,8 +255,14 @@ function StartTaskForm({
   const [slashQuery, setSlashQuery] = useState<string | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<StartTaskError | null>(null);
   const created = useRef<IMConversation | null>(null);
+  function showError(message: string) {
+    setError({ message, createdRetry: false });
+  }
+  function clearTransientError() {
+    setError((current) => (current?.createdRetry ? current : null));
+  }
   const createdDraftKey = useRef<string | null>(null);
   const requestID = useRef(createUUID());
   const targetRevision = useRef(0);
@@ -467,6 +478,7 @@ function StartTaskForm({
     setAttachmentWarning("");
     setUploadFailed(false);
     setSlashQuery(null);
+    clearTransientError();
     if (nextTarget !== selected) setTarget({ target: nextTarget, revision: ++targetRevision.current });
     setConfiguration(nextConfiguration);
     rememberSelection(nextTarget, nextConfiguration, value);
@@ -692,7 +704,7 @@ function StartTaskForm({
 
   function startCreationWithManager(kind: "agent" | "team") {
     if (!manager?.id) {
-      setError(t("taskEntryManagerMissing"));
+      showError(t("taskEntryManagerMissing"));
       return false;
     }
     const managerTarget = `agent:${manager.id}`;
@@ -755,7 +767,7 @@ function StartTaskForm({
     });
     inlineSkillShortcut.current = "";
     setSlashQuery(null);
-    setError("");
+    setError(null);
     requestAnimationFrame(() => {
       const editor = editorRef.current;
       if (!editor) return;
@@ -806,7 +818,7 @@ function StartTaskForm({
     setAttachmentWarning("");
     setUploadFailed(false);
     setSlashQuery(null);
-    setError("");
+    setError(null);
     promptMentions.reset();
     resetFilePanel(cloudTarget, true);
   }
@@ -850,7 +862,7 @@ function StartTaskForm({
   async function start(empty = false, prompt = draft, confirmed = false, submittedDraft = getComposerDraft(draftKey)) {
     if (speechActive || requiresScion || chatNeedsRepo || scionChatBusy || (scionChat && attachments.length)) return;
     if (!empty && !managerDirect && isManagementSlashCommand(prompt)) {
-      setError(t("slashManagerOnly"));
+      showError(t("slashManagerOnly"));
       return;
     }
     const draftInput = messageInput(prompt);
@@ -867,11 +879,11 @@ function StartTaskForm({
     )
       return;
     if (!selectedCloud && !selectedAgent && !isGroup) {
-      setError(t("taskEntryMissingTarget"));
+      showError(t("taskEntryMissingTarget"));
       return;
     }
     if (selectedCloud && selectedCloud.status !== "online") {
-      setError(t("cloudChatOffline"));
+      showError(t("cloudChatOffline"));
       return;
     }
     if (
@@ -883,8 +895,9 @@ function StartTaskForm({
       return;
     inFlight.current = true;
     setBusy(true);
-    setError("");
+    setError(null);
     const releaseDraft = subscribeToComposerDraft(draftKey, () => {});
+    let sendFailedAfterCreate = false;
     try {
       const files = prepareDirectFiles(
         selectedAttachments.map(({ file }) => file),
@@ -902,7 +915,7 @@ function StartTaskForm({
         matchedSkill &&
         !canSendResources(input.content, input.resource_refs, attachments.length + fileReferences.length)
       ) {
-        setError(t("composerResourceMessageInvalid"));
+        showError(t("composerResourceMessageInvalid"));
         return;
       }
       if (!empty) {
@@ -983,6 +996,7 @@ function StartTaskForm({
         }
       }
       if (!empty && files) {
+        sendFailedAfterCreate = Boolean(created.current);
         const content = files.content(input.content);
         const fingerprint = JSON.stringify([
           content,
@@ -1022,7 +1036,10 @@ function StartTaskForm({
     } catch (cause) {
       if (!upload.current?.signal.aborted) {
         setUploadFailed(Boolean(upload.current));
-        setError(localizeAPIError(cause, t, errorMessage(cause, t("sendFailed"))));
+        setError({
+          message: localizeAPIError(cause, t, errorMessage(cause, t("sendFailed"))),
+          createdRetry: sendFailedAfterCreate,
+        });
       }
     } finally {
       releaseDraft();
@@ -1106,6 +1123,7 @@ function StartTaskForm({
                 setAttachmentWarning("");
                 setUploadFailed(false);
                 setSlashQuery(null);
+                clearTransientError();
                 const nextTarget = taskTargetKey(value);
                 const nextRepo = value.kind === "cloud" ? "" : (selectedRepo ?? scionRepo);
                 setScionRepo(nextRepo);
@@ -1254,7 +1272,7 @@ function StartTaskForm({
                     onChange={(event) => {
                       promptMentions.change(event.currentTarget);
                       syncSlash(event.currentTarget);
-                      if (error) setError("");
+                      if (error) clearTransientError();
                     }}
                     onSelect={(event) => {
                       promptMentions.sync(event.currentTarget);
@@ -1479,7 +1497,6 @@ function StartTaskForm({
                           if (created.current) await entry.patch(created.current.id, { configuration: value });
                           else requestID.current = createUUID();
                           if (value.workspace_dir !== configuration.workspace_dir) {
-                            setError("");
                             const nextDraftKey = draftKeyForWorkspace(value.workspace_dir);
                             carryDraftTo(nextDraftKey);
                             promptMentions.reset();
@@ -1489,6 +1506,7 @@ function StartTaskForm({
                             setUploadFailed(false);
                             setSlashQuery(null);
                           }
+                          clearTransientError();
                           setConfiguration(value);
                           if (!created.current) rememberSelection(awaitingAgent ? target : selected, value);
                         }}
@@ -1591,9 +1609,9 @@ function StartTaskForm({
             ) : null}
             {error ? (
               <p role="alert" className={styles.error}>
-                {error}
-                {created.current ? ` ${t("taskEntryRetryCreated")}` : ""}
-                {created.current && !cannotSend ? (
+                {error.message}
+                {error.createdRetry ? ` ${t("taskEntryRetryCreated")}` : ""}
+                {error.createdRetry && !cannotSend ? (
                   <Button size="sm" variant="secondaryGray" onClick={() => void start()}>
                     <RotateCcw aria-hidden="true" size={14} />
                     {t("retrySend")}

@@ -2,13 +2,17 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { listServerDirectories } from "@/api/agents";
 import type { usePersonalDrive } from "@/hooks/workspace/usePersonalDrive";
+import { createTranslator } from "@/shared/i18n";
 import { cloudTaskDirectory, rememberCloudTaskDirectory } from "@/shared/storage/taskDirectories";
 import { TaskDirectoryPicker } from "./TaskDirectoryPicker";
 
 vi.mock("@/api/agents", () => ({ listServerDirectories: vi.fn() }));
+
+const translate = createTranslator("zh");
+const t = (key: string) => (key.startsWith("errors.") ? translate(key) : key);
 
 function renderPicker(onChoose = vi.fn().mockResolvedValue(undefined)) {
   return render(
@@ -20,7 +24,7 @@ function renderPicker(onChoose = vi.fn().mockResolvedValue(undefined)) {
           locked={false}
           disabled={false}
           onChoose={onChoose}
-          t={(key) => (key === "errors.server_directory_unavailable" ? "目录不存在或不可用，请检查路径并重试。" : key)}
+          t={t}
         />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -28,6 +32,7 @@ function renderPicker(onChoose = vi.fn().mockResolvedValue(undefined)) {
 }
 
 beforeEach(() => vi.clearAllMocks());
+afterEach(() => vi.restoreAllMocks());
 
 it("keeps an unavailable manual path unapplied and clears the stale error while correcting it", async () => {
   vi.mocked(listServerDirectories).mockRejectedValue({
@@ -45,7 +50,7 @@ it("keeps an unavailable manual path unapplied and clears the stale error while 
   await user.type(path, "/missing/path");
   await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
 
-  expect(await screen.findByRole("alert")).toHaveTextContent("目录不存在或不可用");
+  expect(await screen.findByRole("alert")).toHaveTextContent("工作目录不存在或不可用，请选择一个可访问的目录。");
   expect(onChoose).not.toHaveBeenCalled();
   expect(screen.getByRole("dialog")).toBeVisible();
 
@@ -62,6 +67,70 @@ it("keeps an unavailable manual path unapplied and clears the stale error while 
   expect(await screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(listServerDirectories).toHaveBeenLastCalledWith("/workspace/project");
   expect(onChoose).toHaveBeenCalledExactlyOnceWith("/workspace/project");
+});
+
+it("localizes an apply failure returned after the directory probe succeeds", async () => {
+  vi.mocked(listServerDirectories).mockResolvedValue({
+    path: "/workspace/project",
+    parent: "/workspace",
+    directories: [],
+  });
+  const onChoose = vi.fn().mockRejectedValue({
+    status: 400,
+    code: "working_directory_unavailable",
+    message: "working directory is unavailable",
+  });
+  const user = userEvent.setup();
+  renderPicker(onChoose);
+
+  await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+  await user.click(screen.getByRole("button", { name: "iaWorkdirManual" }));
+  const path = screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" });
+  await user.clear(path);
+  await user.type(path, "/workspace/project");
+  await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("工作目录不存在或不可用，请选择一个可访问的目录。");
+  expect(screen.getByRole("dialog")).toBeVisible();
+  expect(onChoose).toHaveBeenCalledExactlyOnceWith("/workspace/project");
+});
+
+it("reports a verification failure instead of a server-directory error when the manual probe fails", async () => {
+  vi.mocked(listServerDirectories).mockRejectedValue(new Error("Failed to fetch"));
+  const onChoose = vi.fn().mockResolvedValue(undefined);
+  const user = userEvent.setup();
+  renderPicker(onChoose);
+
+  await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+  await user.click(screen.getByRole("button", { name: "iaWorkdirManual" }));
+  const path = screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" });
+  await user.type(path, "/workspace/project");
+  await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("无法校验工作目录，请检查路径或稍后重试。");
+  expect(screen.getByRole("dialog")).toBeVisible();
+  expect(onChoose).not.toHaveBeenCalled();
+});
+
+it("preserves known API error codes when localizing a manual probe failure", async () => {
+  vi.mocked(listServerDirectories).mockRejectedValue({
+    status: 401,
+    code: "server_directory_unauthorized",
+    message: "server directory browsing unauthorized",
+  });
+  const onChoose = vi.fn().mockResolvedValue(undefined);
+  const user = userEvent.setup();
+  renderPicker(onChoose);
+
+  await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+  await user.click(screen.getByRole("button", { name: "iaWorkdirManual" }));
+  const path = screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" });
+  await user.type(path, "/workspace/project");
+  await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("没有浏览服务端目录的权限，请检查 CSGClaw 服务认证。");
+  expect(screen.getByRole("dialog")).toBeVisible();
+  expect(onChoose).not.toHaveBeenCalled();
 });
 
 it("applies the default directory selection without probing the server", async () => {

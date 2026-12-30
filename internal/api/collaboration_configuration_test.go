@@ -37,6 +37,36 @@ func TestUnavailableWorkingDirectoryHasStableAPIErrorCode(t *testing.T) {
 	}
 }
 
+func TestCreateRoomRejectsUnavailableWorkingDirectory(t *testing.T) {
+	h := &Handler{im: im.NewService()}
+	missing := filepath.Join(t.TempDir(), "missing")
+	payload, err := json.Marshal(apitypes.CreateRoomRequest{
+		Title:           "Bad directory",
+		Type:            apitypes.RoomTypeOnDemand,
+		ClientRequestID: "bad-directory",
+		Configuration:   &taskconfig.Config{WorkspaceDir: missing},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	h.Routes().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/rooms", strings.NewReader(string(payload))))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("room creation returned %d: %s", w.Code, w.Body.String())
+	}
+	var response struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode error response: %v (%s)", err, w.Body.String())
+	}
+	if response.Error.Code != "working_directory_unavailable" {
+		t.Fatalf("error code = %q, want working_directory_unavailable", response.Error.Code)
+	}
+}
+
 func TestRoomTakesTeamGuideSnapshot(t *testing.T) {
 	svc := team.NewService()
 	meta, err := svc.CreateTeam(team.CreateTeamInput{Title: "Writers", LeadAgentID: "manager", CollaborationGuide: "Review shared files before delivery"})

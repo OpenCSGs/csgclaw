@@ -2,6 +2,8 @@ package taskconfig
 
 import (
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -17,6 +19,25 @@ func NormalizeWorkspaceDir(path string) string {
 		return path
 	}
 	return strings.TrimSpace(path)
+}
+
+// ValidateWorkspaceDir applies the same workspace-directory rules to every
+// task configuration entry point. It returns a cleaned absolute path, or ""
+// when no working directory is configured. It validates that an explicit path
+// exists and is a directory, without creating probe files to check write access.
+func ValidateWorkspaceDir(path string) (string, error) {
+	path = NormalizeWorkspaceDir(path)
+	if path == "" {
+		return "", nil
+	}
+	if !filepath.IsAbs(path) {
+		return "", fmt.Errorf("working directory must be absolute")
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return "", ErrWorkingDirectoryUnavailable
+	}
+	return filepath.Clean(path), nil
 }
 
 // Config contains session choices only; credentials always come from the catalog.

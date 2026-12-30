@@ -627,6 +627,74 @@ describe("StartTaskPage task preparation", () => {
     const sends = vi.mocked(sendMessageRequest).mock.calls;
     expect(sends[0][0].client_message_id).toBe(sends[1][0].client_message_id);
   });
+  it("localizes an unavailable working directory and clears the error after the prompt changes", async () => {
+    const { create } = setup("/new?agent=u-worker", "test-model", { locale: "zh" });
+    create.mockRejectedValueOnce({
+      status: 400,
+      code: "working_directory_unavailable",
+      message: "working directory is unavailable",
+    });
+    const prompt = screen.getByRole("textbox", { name: /描述任务/ });
+    fireEvent.change(prompt, { target: { value: "检查目录" } });
+    fireEvent.click(screen.getByRole("button", { name: "开始任务" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("工作目录不存在或不可用，请选择一个可访问的目录。");
+    fireEvent.change(prompt, { target: { value: "检查目录并修复" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+  it("keeps the created-session retry alert while editing the prompt", async () => {
+    vi.mocked(sendMessageRequest).mockRejectedValueOnce(new Error("network failure"));
+    setup();
+    const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+    fireEvent.change(prompt, { target: { value: "hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "taskEntryStart" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("taskEntryRetryCreated");
+    fireEvent.change(prompt, { target: { value: "hello again" } });
+    expect(screen.getByRole("alert")).toHaveTextContent("taskEntryRetryCreated");
+  });
+  it("clears post-creation validation errors on edit without showing the created-session retry state", async () => {
+    vi.mocked(sendMessageRequest).mockRejectedValueOnce(new Error("network failure"));
+    setup("/new?agent=u-worker");
+    const prompt = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+    fireEvent.change(prompt, { target: { value: "hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "taskEntryStart" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("taskEntryRetryCreated");
+
+    fireEvent.change(prompt, { target: { value: "/Create Agent" } });
+    fireEvent.click(screen.getByRole("button", { name: "taskEntryStart" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("slashManagerOnly");
+    expect(screen.getByRole("alert")).not.toHaveTextContent("taskEntryRetryCreated");
+    expect(screen.queryByRole("button", { name: "retrySend" })).not.toBeInTheDocument();
+
+    fireEvent.change(prompt, { target: { value: "/Create Agent now" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+  it("clears the old directory error when the same path is applied again", async () => {
+    const { create } = setup("/new?agent=u-worker", "test-model", {
+      locale: "zh",
+      configuration: { workspace_dir: "/workspace/project" },
+    });
+    create.mockRejectedValueOnce({
+      status: 400,
+      code: "working_directory_unavailable",
+      message: "working directory is unavailable",
+    });
+    const user = userEvent.setup();
+    fireEvent.change(screen.getByRole("textbox", { name: /描述任务/ }), { target: { value: "检查目录" } });
+    await user.click(screen.getByRole("button", { name: "开始任务" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("工作目录不存在或不可用，请选择一个可访问的目录。");
+
+    await user.click(screen.getByRole("combobox", { name: "工作目录" }));
+    await user.click(screen.getByRole("option", { name: "输入路径…" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "工作目录路径" }), {
+      target: { value: "/workspace/project" },
+    });
+    await user.click(screen.getByRole("button", { name: "应用" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
   it("stores the accepted first message before opening the conversation", async () => {
     const message = { id: "first", sender_id: "user-admin", content: "hello" };
     vi.mocked(sendMessageRequest).mockResolvedValue(message);

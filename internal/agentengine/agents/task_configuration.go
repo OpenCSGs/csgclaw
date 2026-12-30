@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -93,17 +92,11 @@ func (s *ModelConfiguration) ValidateTaskConfiguration(agentID string, cfg taskc
 	default:
 		return cfg, fmt.Errorf("invalid reasoning effort")
 	}
-	cfg.WorkspaceDir = taskconfig.NormalizeWorkspaceDir(cfg.WorkspaceDir)
-	if cfg.WorkspaceDir != "" {
-		if !filepath.IsAbs(cfg.WorkspaceDir) {
-			return cfg, fmt.Errorf("working directory must be absolute")
-		}
-		stat, err := os.Stat(cfg.WorkspaceDir)
-		if err != nil || !stat.IsDir() {
-			return cfg, taskconfig.ErrWorkingDirectoryUnavailable
-		}
-		cfg.WorkspaceDir = filepath.Clean(cfg.WorkspaceDir)
+	workspaceDir, err := taskconfig.ValidateWorkspaceDir(cfg.WorkspaceDir)
+	if err != nil {
+		return cfg, err
 	}
+	cfg.WorkspaceDir = workspaceDir
 	if got.RuntimeKind == RuntimeKindCodex {
 		if cfg.ExecutionMode != "" && cfg.ExecutionMode != "standard" && cfg.ExecutionMode != "read_only" {
 			return cfg, fmt.Errorf("invalid execution mode")

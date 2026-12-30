@@ -4,6 +4,7 @@ import (
 	"csgclaw/internal/config"
 	"csgclaw/internal/taskconfig"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -59,5 +60,8 @@ func TestTaskModelSelectionUsesCatalogWithoutMutatingAgent(t *testing.T) {
 	if _, err := svc.Models().ValidateTaskConfiguration("agent-test", cfg); err == nil {
 		t.Fatal("accepted a new Auto selection outside the catalog")
 	}
-
+	cfg = taskconfig.Config{WorkspaceDir: filepath.Join(t.TempDir(), "missing")}
+	if _, err := svc.Models().ValidateTaskConfiguration("agent-test", cfg); !errors.Is(err, taskconfig.ErrWorkingDirectoryUnavailable) {
+		t.Fatalf("unavailable workspace error = %v, want ErrWorkingDirectoryUnavailable", err)
+	}
 }
