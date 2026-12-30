@@ -3,6 +3,7 @@ import { LoaderCircle, LogIn, Plus, RefreshCw } from "lucide-react";
 import { InlineError, Button, Tooltip } from "@/components/ui";
 import { ResourceList, ResourceListCard } from "@/components/business/ResourceListCard";
 import { SidebarMcpIcon } from "@/components/business/Icons";
+import { ConnectorLogo } from "@/components/business/ConnectorLogo/ConnectorLogo";
 import { useWorkspaceControllerContext } from "@/hooks/workspace";
 import { ResourceFeaturedIcon, ResourceSearchField } from "@/components/business/HubDetailPane";
 import accountSectionStyles from "./AccountSection.module.css";
@@ -92,7 +93,11 @@ export function MCPMarketPane({
             return (
               <div key={item.id} className="agent-skill-candidate is-static">
                 <ResourceFeaturedIcon>
-                  <SidebarMcpIcon size={16} aria-hidden="true" />
+                  <ConnectorLogo
+                    name={item.name}
+                    identity={item.id}
+                    fallback={<SidebarMcpIcon size={16} aria-hidden="true" />}
+                  />
                 </ResourceFeaturedIcon>
                 <button type="button" className="agent-skill-candidate-copy" onClick={() => onOpenServer(item)}>
                   <span className="agent-skill-name">
@@ -167,7 +172,11 @@ export function MCPMarketPane({
               }
               icon={
                 <ResourceFeaturedIcon>
-                  <SidebarMcpIcon size={16} aria-hidden="true" />
+                  <ConnectorLogo
+                    name={item.name}
+                    identity={item.id}
+                    fallback={<SidebarMcpIcon size={16} aria-hidden="true" />}
+                  />
                 </ResourceFeaturedIcon>
               }
               active={false}

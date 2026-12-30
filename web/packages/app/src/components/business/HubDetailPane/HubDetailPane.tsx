@@ -38,6 +38,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { ConnectorBoxesIcon, SidebarMcpIcon, SidebarPuzzlePiece02Icon } from "@/components/business/Icons";
+import { ConnectorLogo } from "@/components/business/ConnectorLogo/ConnectorLogo";
 import { KnowledgeBaseDiscoveryDialog } from "@/components/business/KnowledgeBaseDiscoveryDialog";
 import { formatRuntimeKindLabel } from "@/models/agents";
 import {
@@ -2442,7 +2443,11 @@ export function HubDetailPane({
                       {templateMCPServers.map((server) => (
                         <article className={styles["hub-template-mcp-row"]} key={server.name}>
                           <span className={templateResourceStyles["hub-template-mcp-icon"]} aria-hidden="true">
-                            <Server size={18} strokeWidth={1.8} />
+                            <ConnectorLogo
+                              name={mcpServerDisplayName(server)}
+                              identity={server.name}
+                              fallback={<Server size={18} strokeWidth={1.8} />}
+                            />
                           </span>
                           <div className={templateResourceStyles["hub-template-mcp-copy"]}>
                             <div className={templateResourceStyles["hub-template-mcp-name"]}>
@@ -2714,7 +2719,11 @@ export function HubDetailPane({
                           onClick={() => openMCPDetail(server)}
                         >
                           <ResourceFeaturedIcon>
-                            <SidebarMcpIcon size={16} aria-hidden="true" />
+                            <ConnectorLogo
+                              name={mcpServerDisplayName(server)}
+                              identity={server.name}
+                              fallback={<SidebarMcpIcon size={16} aria-hidden="true" />}
+                            />
                           </ResourceFeaturedIcon>
                           <span className={skillResourceStyles["hub-skill-card-copy"]}>
                             <span className={skillResourceStyles["hub-skill-card-title"]}>
@@ -3090,7 +3099,11 @@ export function HubDetailPane({
                         {templateMCPServers.map((server) => (
                           <article className={styles["hub-template-mcp-row"]} key={server.name}>
                             <span className={templateResourceStyles["hub-template-mcp-icon"]} aria-hidden="true">
-                              <Server size={18} strokeWidth={1.8} />
+                              <ConnectorLogo
+                                name={mcpServerDisplayName(server)}
+                                identity={server.name}
+                                fallback={<Server size={18} strokeWidth={1.8} />}
+                              />
                             </span>
                             <div className={templateResourceStyles["hub-template-mcp-copy"]}>
                               <div className={templateResourceStyles["hub-template-mcp-name"]}>

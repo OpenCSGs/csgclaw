@@ -159,7 +159,8 @@ export function ConversationResourcePicker({
               >
                 {kind === "connector" ? (
                   <ConnectorLogo
-                    name={item.source === "app" ? item.description || item.name : item.name}
+                    name={item.name}
+                    identity={item.connector_id || (item.source === "app" ? item.description : item.id)}
                     className={styles.productIcon}
                     fallback={icon}
                   />

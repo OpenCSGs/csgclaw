@@ -3,6 +3,9 @@ import { connectorLogoSource } from "@/shared/connectorLogo";
 
 describe("connectorLogoSource", () => {
   it.each([
+    ["Scion", "icons/csgscion.svg"],
+    ["CSGScion", "icons/csgscion.svg"],
+    ["scion-connector", "icons/csgscion.svg"],
     ["可灵 AI", "icons/kling.png"],
     ["Kling AI", "icons/kling.png"],
     ["Kling", "icons/kling.png"],
@@ -28,5 +31,12 @@ describe("connectorLogoSource", () => {
 
   it("does not match unrelated names", () => {
     expect(connectorLogoSource("klingon-tools")).toBeUndefined();
+    expect(connectorLogoSource("scionlike")).toBeUndefined();
+  });
+
+  it("prefers a recognized identity and falls back to the display name", () => {
+    expect(connectorLogoSource("scion", "自定义名称")).toBe("icons/csgscion.svg");
+    expect(connectorLogoSource("unknown-id", "CSGScion")).toBe("icons/csgscion.svg");
+    expect(connectorLogoSource("github", "Scion integration")).toBe("icons/github.svg");
   });
 });

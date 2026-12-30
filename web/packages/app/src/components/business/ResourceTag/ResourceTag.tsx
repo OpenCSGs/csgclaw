@@ -10,7 +10,12 @@ export function ResourceTag({ resource, removal }: ResourceTagProps) {
   return (
     <span className="resource-tag" data-resource-type={resource.type} title={resourceKey(resource)}>
       {resource.type === "connector" ? (
-        <ConnectorLogo name={resourceLabel(resource)} className="resource-tag-brand" fallback={null} />
+        <ConnectorLogo
+          name={resourceLabel(resource)}
+          identity={resource.connector_id || (resource.source === "mcp" ? resource.id : undefined)}
+          className="resource-tag-brand"
+          fallback={null}
+        />
       ) : null}
       <span className="resource-tag-label">{resourceLabel(resource)}</span>
       {removal ? (

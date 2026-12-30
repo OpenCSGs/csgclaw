@@ -4,6 +4,8 @@ import type { DragEvent } from "react";
 import { BookOpen, FileCode2, Plus } from "lucide-react";
 import { RoomAvatar } from "@/components/business";
 import { ModelsIcon, SidebarMcpIcon } from "@/components/business/Icons";
+import { ConnectorLogo } from "@/components/business/ConnectorLogo/ConnectorLogo";
+import { mcpServerDisplayName } from "@/models/mcp";
 import { isDirectConversation, resolveConversationUser } from "@/models/conversations";
 import { hubTemplateFullName, hubTemplateReviewState } from "@/models/hubWorkspace";
 import { modelProviderAvatarPath, providerStatusTone, type ModelProvider } from "@/models/modelProviders";
@@ -898,7 +900,11 @@ export function WorkspaceTabPanels({
               onClick={() => onSelectMCPServer(item)}
             >
               <span className={rowStyles.icon}>
-                <SidebarMcpIcon size={16} aria-hidden="true" />
+                <ConnectorLogo
+                  name={mcpServerDisplayName(item)}
+                  identity={item.name}
+                  fallback={<SidebarMcpIcon size={16} aria-hidden="true" />}
+                />
               </span>
               <span className={rowStyles.main}>
                 <span className={classNames(rowStyles.title, "truncate")}>{item.name}</span>

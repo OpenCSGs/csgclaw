@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
 import { Button, Checkbox, TextInput, Tooltip } from "@/components/ui";
 import { AppIcon, appStatus, connectorDisplayName } from "@/components/business/Apps";
+import { ConnectorLogo } from "@/components/business/ConnectorLogo/ConnectorLogo";
+import { connectorLogoSource } from "@/shared/connectorLogo";
 import { mcpManagedKnowledgeBaseSource, mcpServerDisplayName, mcpServersFromCatalogResponse } from "@/models/mcp";
 import { mergeRemoteKnowledgeBasePages } from "@/models/knowledgeBases";
 import type { AgentCreationResources } from "@/models/agentCreation";
@@ -176,10 +178,11 @@ export function AgentCreationResourcesPicker({
               {items.map((item) => {
                 const description =
                   "disabled" in item && item.disabled ? t("agentWizardResourceUnavailable") : item.description;
+                const hasConnectorLogo = step === 3 && Boolean(connectorLogoSource(item.key, item.name));
                 return (
                   <li key={item.key}>
                     <label
-                      className={`${styles.resourceRow} ${step === 2 ? styles.skillRow : ""} ${step === 3 || step === 4 ? styles.connectorRow : ""} ${"appID" in item ? styles.appRow : ""}`}
+                      className={`${styles.resourceRow} ${step === 2 ? styles.skillRow : ""} ${step === 3 || step === 4 ? styles.connectorRow : ""} ${"appID" in item || hasConnectorLogo ? styles.appRow : ""}`}
                     >
                       <span className={styles.resourceCheckbox}>
                         <Checkbox
@@ -191,6 +194,10 @@ export function AgentCreationResourcesPicker({
                       {"appID" in item && typeof item.appID === "string" ? (
                         <span className={styles.resourceIcon} aria-hidden="true">
                           <AppIcon appID={item.appID} />
+                        </span>
+                      ) : hasConnectorLogo ? (
+                        <span className={styles.resourceIcon} aria-hidden="true">
+                          <ConnectorLogo name={item.name} identity={item.key} fallback={null} />
                         </span>
                       ) : null}
                       <span className={styles.resourceCopy}>

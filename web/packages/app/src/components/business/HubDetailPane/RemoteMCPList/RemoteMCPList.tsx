@@ -2,6 +2,7 @@ import { useCallback, useEffect } from "react";
 import type { UIEvent } from "react";
 import { CloudDownload, RefreshCw, Server } from "lucide-react";
 import { RecommendationBadge } from "@/components/business/RecommendationBadge";
+import { ConnectorLogo } from "@/components/business/ConnectorLogo/ConnectorLogo";
 import { Button, TextInput } from "@/components/ui";
 import { isRemoteMCPInstalled } from "@/models/mcp";
 import type { MCPServer, RemoteMCPServer } from "@/models/mcp";
@@ -97,7 +98,7 @@ export function RemoteMCPList({
             return (
               <div className={styles.row} key={installKey}>
                 <span className={styles.icon} aria-hidden="true">
-                  <Server size={16} strokeWidth={2} />
+                  <ConnectorLogo name={item.name} identity={item.id} fallback={<Server size={16} strokeWidth={2} />} />
                 </span>
                 <div className={styles.main}>
                   <span className={styles.titleRow}>

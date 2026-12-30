@@ -12,6 +12,7 @@ import {
 } from "@/components/ui";
 import { ResourceList, ResourceListCard } from "@/components/business/ResourceListCard";
 import { SidebarMcpIcon } from "@/components/business/Icons";
+import { ConnectorLogo } from "@/components/business/ConnectorLogo/ConnectorLogo";
 import { useWorkspaceControllerContext } from "@/hooks/workspace";
 import { isAuthenticated } from "@/models/auth";
 import { isRemoteMCPInstalled, mcpServerDisplayName } from "@/models/mcp";
@@ -154,7 +155,11 @@ export function ConnectorsSection() {
                     description={server.description || server.name}
                     icon={
                       <ResourceFeaturedIcon>
-                        <SidebarMcpIcon size={16} aria-hidden="true" />
+                        <ConnectorLogo
+                          name={mcpServerDisplayName(server)}
+                          identity={server.name}
+                          fallback={<SidebarMcpIcon size={16} aria-hidden="true" />}
+                        />
                       </ResourceFeaturedIcon>
                     }
                     active={false}

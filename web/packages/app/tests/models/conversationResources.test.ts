@@ -23,6 +23,20 @@ const skill: ResourceSnapshot = { source: "skill", id: "review", type: "skill", 
 const app: ResourceSnapshot = { source: "app", id: "installation-a", type: "connector", name: "GitLab" };
 
 describe("会话资源选择", () => {
+  it("preserves a renamed connector's identity in drafts and renders its logo", () => {
+    const renamed: ResourceSnapshot = {
+      source: "app",
+      id: "binding",
+      type: "connector",
+      name: "自定义",
+      connector_id: "scion",
+    };
+    const segment = resourceSegment(renamed, "agent");
+    expect(segment.type === "resource" && segment.resource.connector_id).toBe("scion");
+    const editor = document.createElement("div");
+    renderComposerSegments(editor, [segment]);
+    expect(editor.querySelector("img")).toHaveAttribute("src", "icons/csgscion.svg");
+  });
   it.each([
     "/Users/local/.csgclaw/hub/templates/agent-demo/.versions/1 把这个目录里的文件提交到仓库",
     "/Volumes/Work Disk/project 检查这个目录",

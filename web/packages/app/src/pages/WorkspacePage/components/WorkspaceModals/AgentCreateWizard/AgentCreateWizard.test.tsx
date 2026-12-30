@@ -52,6 +52,19 @@ function setup(valid = true, authenticated = false, queries = createQueryWrapper
 }
 
 describe("AgentCreateWizard", () => {
+  it("shows the official Scion logo for a renamed tool connector", async () => {
+    vi.mocked(fetchMCPServers).mockResolvedValue({
+      mcpServers: { scion: { display_name: "自定义连接器", command: "scion" } },
+    });
+    const user = userEvent.setup();
+    setup();
+    await user.click(screen.getByRole("button", { name: "agentAppsTab" }));
+    const checkbox = await screen.findByRole("checkbox", { name: /自定义连接器/ });
+    expect(checkbox.closest("label")?.querySelector("img")).toHaveAttribute("src", "icons/csgscion.svg");
+    await user.click(checkbox);
+    expect(checkbox).toBeChecked();
+  });
+
   it("keeps the draft across steps and submits selected resources only at the last step", async () => {
     const user = userEvent.setup();
     const save = setup();

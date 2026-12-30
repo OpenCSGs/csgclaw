@@ -1,7 +1,8 @@
-type ConnectorBrand = "feishu" | "github" | "gitlab" | "kling" | "dingtalk" | "wecom" | "tencent-meeting";
+type ConnectorBrand = "feishu" | "github" | "gitlab" | "kling" | "dingtalk" | "wecom" | "tencent-meeting" | "scion";
 
 function connectorBrand(value: string): ConnectorBrand | undefined {
   const name = value.trim().toLowerCase();
+  if (/(?:^|[^a-z0-9])(?:csgscion|scion)(?:$|[^a-z0-9])/u.test(name)) return "scion";
   if (name.startsWith("飞书") || /(?:^|[^a-z0-9])(?:feishu|lark)(?:$|[^a-z0-9])/u.test(name)) return "feishu";
   if (name.startsWith("钉钉") || /(?:^|[^a-z0-9])dingtalk(?:$|[^a-z0-9])/u.test(name)) return "dingtalk";
   if (name.startsWith("企业微信") || /(?:^|[^a-z0-9])wecom(?:$|[^a-z0-9])/u.test(name)) return "wecom";
@@ -13,8 +14,9 @@ function connectorBrand(value: string): ConnectorBrand | undefined {
   return undefined;
 }
 
-export function connectorLogoSource(name: string): string | undefined {
-  const brand = connectorBrand(name);
+export function connectorLogoSource(...names: (string | undefined)[]): string | undefined {
+  const brand = names.map((name) => connectorBrand(name ?? "")).find(Boolean);
+  if (brand === "scion") return "icons/csgscion.svg";
   if (brand === "feishu") return "icons/feishu.png";
   if (brand === "github") return "icons/github.svg";
   if (brand === "gitlab") return "icons/gitlab.svg";

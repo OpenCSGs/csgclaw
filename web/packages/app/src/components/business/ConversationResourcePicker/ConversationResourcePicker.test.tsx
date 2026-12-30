@@ -25,6 +25,26 @@ const item = (id: string, available = true): AgentResourceSummary => ({
   available,
 });
 
+it("shows the Scion logo using connector identity or display name", async () => {
+  vi.mocked(fetchConversationResourceBatch).mockResolvedValue({
+    items: [
+      { ...item("binding"), name: "自定义名称", connector_id: "scion", description: "unrelated" },
+      { ...item("scion"), source: "mcp", name: "重命名工具" },
+      { ...item("other"), name: "CSGScion", description: "unrelated" },
+    ],
+    total: 3,
+    list_revision: "r",
+    has_more: false,
+  });
+  const { wrapper } = createQueryWrapper();
+  render(<ConversationResourcePicker agentID="agent" kind="connector" t={t} onClose={() => {}} onPick={() => {}} />, {
+    wrapper,
+  });
+  for (const key of ["app:binding", "mcp:scion", "app:other"]) {
+    expect((await screen.findByTitle(key)).querySelector("img")).toHaveAttribute("src", "icons/csgscion.svg");
+  }
+});
+
 it("fits the popup above its actual anchor within desktop and clipping boundaries", async () => {
   vi.mocked(fetchConversationResourceBatch).mockResolvedValue({
     items: [item("first")],

@@ -127,6 +127,33 @@ func TestListUsesSharedPaginationAndResourceIdentity(t *testing.T) {
 	}
 }
 
+func TestAppConnectorIdentitySurvivesSelection(t *testing.T) {
+	s, _, apps := resourceFixture()
+	apps.items[0].AppID = "scion"
+	apps.items[0].Name = "自定义名称"
+	items, _, err := s.List(t.Context(), "agent", apitypes.ResourceTypeConnector, resourcequery.Query{Mode: "page", Page: 1, Size: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		if item.ID == "installation-a" {
+			if item.ConnectorID != "scion" {
+				t.Fatalf("connector identity = %q", item.ConnectorID)
+			}
+			data, err := json.Marshal(item.ResourceSnapshot)
+			if err != nil || !strings.Contains(string(data), `"connector_id":"scion"`) {
+				t.Fatalf("snapshot = %s, %v", data, err)
+			}
+			resolved, err := s.Resolve(t.Context(), "agent", []apitypes.ResourceReference{item.ResourceReference})
+			if err != nil || len(resolved.Snapshot().Refs) != 1 || resolved.Snapshot().Refs[0].ConnectorID != "scion" {
+				t.Fatalf("resolved snapshot = %+v, %v", resolved.Snapshot(), err)
+			}
+			return
+		}
+	}
+	t.Fatal("connector missing")
+}
+
 func TestResolveCurrentStateAndRenderSelection(t *testing.T) {
 	for _, runtime := range []string{"codex", "dsh"} {
 		t.Run(runtime, func(t *testing.T) {

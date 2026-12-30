@@ -177,7 +177,14 @@ export function createResourceTokenElement(
   if (agentID) token.dataset.resourceAgentId = agentID;
   token.contentEditable = "false";
   token.title = `${resource.source}:${resource.id}`;
-  const logo = resource.type === "connector" ? connectorLogoSource(resourceLabel(resource)) : undefined;
+  const logo =
+    resource.type === "connector"
+      ? connectorLogoSource(
+          resource.connector_id,
+          resource.source === "mcp" ? resource.id : undefined,
+          resourceLabel(resource),
+        )
+      : undefined;
   if (logo) {
     const image = document.createElement("img");
     image.className = "resource-tag-brand";

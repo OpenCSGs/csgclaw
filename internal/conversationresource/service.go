@@ -207,6 +207,7 @@ func (s *Service) appSummaries(ctx context.Context, agentID string) ([]apitypes.
 			kind = apitypes.ResourceTypeKnowledgeBase
 		}
 		item := resourceSummary(apitypes.ResourceSourceApp, app.InstallationID, kind, app.Name, app.AppID, app.Enabled && app.ResourceEnabled)
+		item.ConnectorID = app.AppID
 		resolved := ResolvedResource{ResourceSnapshot: item.ResourceSnapshot, AppKind: app.Kind}
 		if item.Enabled {
 			item.Available = false

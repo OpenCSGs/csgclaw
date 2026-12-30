@@ -12,6 +12,7 @@ import type { SkillSummary } from "@/models/skillhub";
 import { skillMetadataLabel } from "@/models/skillLibrary";
 import { ResourceFeaturedIcon } from "@/components/business/ResourceListCard";
 import { SidebarMcpIcon, SidebarPuzzlePiece02Icon } from "@/components/business/Icons";
+import { ConnectorLogo } from "@/components/business/ConnectorLogo/ConnectorLogo";
 import { SkillMarketPreview } from "./SkillMarketPreview";
 import { SkillUpdateDialog } from "@/components/business/SkillUpdateDialog";
 import { useSkillUpdatePrompt } from "@/hooks/workspace/useSkillUpdates";
@@ -325,7 +326,15 @@ export function AgentResourcePicker({
                           <Checkbox disabled checked={false} aria-label={item.name} />
                         ) : (
                           <ResourceFeaturedIcon>
-                            {kind === "skill" ? <SidebarPuzzlePiece02Icon size={16} /> : <SidebarMcpIcon size={16} />}
+                            {kind === "skill" ? (
+                              <SidebarPuzzlePiece02Icon size={16} />
+                            ) : (
+                              <ConnectorLogo
+                                name={item.name}
+                                identity={item.id}
+                                fallback={<SidebarMcpIcon size={16} />}
+                              />
+                            )}
                           </ResourceFeaturedIcon>
                         )}
                         <ResourcePickerCopy

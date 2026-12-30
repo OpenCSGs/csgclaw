@@ -18,6 +18,7 @@ import { AgentToolsPanel } from "./components/AgentToolsPanel";
 import { AgentModelPanel } from "./components/AgentModelPanel";
 import { defaultTemplateName, isValidTemplateName, TEMPLATE_NAME_MAX_LENGTH } from "@/models/templateNaming";
 import { SidebarMcpIcon } from "@/components/business/Icons";
+import { ConnectorLogo } from "@/components/business/ConnectorLogo/ConnectorLogo";
 import { ResourceLoadMore } from "../ResourceLoadMore";
 import type { ResourceContinuation } from "@/hooks/workspace/useInfiniteAgentResources";
 import { mcpManagedKnowledgeBaseSource } from "@/models/mcp";
@@ -2080,7 +2081,15 @@ function AgentMCPPanel({
                 description={server.description}
                 icon={
                   <ResourceFeaturedIcon>
-                    {kind === "knowledge" ? <BookOpen size={16} /> : <SidebarMcpIcon size={16} />}
+                    {kind === "knowledge" ? (
+                      <BookOpen size={16} />
+                    ) : (
+                      <ConnectorLogo
+                        name={mcpServerDisplayName(server)}
+                        identity={server.name}
+                        fallback={<SidebarMcpIcon size={16} />}
+                      />
+                    )}
                   </ResourceFeaturedIcon>
                 }
                 onOpen={() => onOpenDetail(server)}

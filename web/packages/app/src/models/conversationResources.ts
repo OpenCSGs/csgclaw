@@ -32,7 +32,13 @@ export function resourceSegment(resource: ResourceSnapshot, agentID?: string): C
     ...(agentID ? { agentID } : {}),
     type: "resource",
     text: resource.name,
-    resource: { source: resource.source, id: resource.id, type: resource.type, name: resource.name },
+    resource: {
+      source: resource.source,
+      id: resource.id,
+      type: resource.type,
+      name: resource.name,
+      ...(resource.connector_id ? { connector_id: resource.connector_id } : {}),
+    },
   };
 }
 

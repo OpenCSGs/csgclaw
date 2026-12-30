@@ -21,8 +21,9 @@ type ResourceReference struct {
 
 type ResourceSnapshot struct {
 	ResourceReference
-	Type ResourceType `json:"type"`
-	Name string       `json:"name"`
+	Type        ResourceType `json:"type"`
+	Name        string       `json:"name"`
+	ConnectorID string       `json:"connector_id,omitempty"`
 }
 
 type AgentResourceSummary struct {
