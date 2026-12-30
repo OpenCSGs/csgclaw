@@ -112,15 +112,22 @@ func (s *Service) forwardProtocol(ctx context.Context, profile agent.AgentProfil
 		for scanner.Scan() {
 			line := scanner.Bytes()
 			// Builtin translators consume SSE data lines (including the data: prefix).
-			data, ok := bytes.CutPrefix(line, []byte("data:"))
-			if !ok {
+			if !bytes.HasPrefix(line, []byte("data:")) {
 				continue
 			}
-			// The Chat translator ignores error chunks and can turn the next
-			// [DONE] into a successful completion for a partial answer.
-			if chatToResponses && chatContextOverflow(data) {
-				writer.CloseWithError(writeResponsesStreamError(writer, modelprovider.ContextLengthExceeded))
-				return
+			if chatToResponses {
+				var err error
+				line, err = readChatDataLine(scanner, line, maxResponsesSSEEventBytes)
+				if err != nil {
+					writer.CloseWithError(err)
+					return
+				}
+				// The translator ignores error chunks and can turn the next
+				// [DONE] into a successful completion for a partial answer.
+				if chatContextOverflow(line[len("data:"):]) {
+					writer.CloseWithError(writeResponsesStreamError(writer, modelprovider.ContextLengthExceeded))
+					return
+				}
 			}
 			for _, chunk := range translator.TranslateStream(ctx, to, from, profile.ModelID, original, encoded, line, &state) {
 				if len(chunk) == 0 {
@@ -142,6 +149,33 @@ func (s *Service) forwardProtocol(ctx context.Context, profile agent.AgentProfil
 		writer.Close()
 	}()
 	return &UpstreamResponse{StatusCode: resp.StatusCode, Header: header, Body: &protocolStream{ReadCloser: reader, cancel: cancel}}, nil
+}
+
+// readChatDataLine joins a JSON object split across SSE data fields. Forward
+// complete chunks immediately, even for providers that omit blank separators.
+func readChatDataLine(scanner *bufio.Scanner, line []byte, limit int) ([]byte, error) {
+	data := bytes.TrimSpace(line[len("data:"):])
+	if len(data) == 0 || data[0] != '{' || json.Valid(data) {
+		return line, nil
+	}
+	joined := bytes.Clone(line)
+	for scanner.Scan() {
+		next := scanner.Bytes()
+		if len(next) == 0 {
+			break
+		}
+		part, ok := bytes.CutPrefix(next, []byte("data:"))
+		if !ok {
+			continue
+		}
+		part = bytes.TrimPrefix(part, []byte(" "))
+		if len(joined)+1+len(part) > limit {
+			return nil, fmt.Errorf("chat SSE event exceeds %d bytes", limit)
+		}
+		joined = append(joined, '\n')
+		joined = append(joined, part...)
+	}
+	return joined, scanner.Err()
 }
 
 func chatContextOverflow(data []byte) bool {

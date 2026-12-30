@@ -1695,6 +1695,7 @@ func TestResponsesContextLimitTerminatesStream(t *testing.T) {
 		{"named error", "", "event: error\ndata: " + explicit, false},
 		{"data only after output", content, "data: " + validation, false},
 		{"chat fallback", "", "data: " + explicit, true},
+		{"chat multiline", "", "event: error\ndata: " + strings.Replace(explicit, ":", ":\ndata: ", 1), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			input := strings.NewReader(tc.before + tc.failure + "\n\n")

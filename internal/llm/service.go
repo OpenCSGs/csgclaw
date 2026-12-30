@@ -1423,8 +1423,9 @@ func streamChatCompletionAsResponse(resp *http.Response, fallbackModel string) *
 }
 
 func writeChatCompletionStreamAsResponse(w io.Writer, r io.Reader, fallbackModel string) error {
+	const maxChatEventBytes = 1024 * 1024
 	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	scanner.Buffer(make([]byte, 0, 64*1024), maxChatEventBytes)
 	responseIDValue := responseID("")
 	messageID := responseIDValue + "_msg"
 	model := fallbackModel
@@ -1512,21 +1513,25 @@ func writeChatCompletionStreamAsResponse(w io.Writer, r io.Reader, fallbackModel
 	}
 
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if !strings.HasPrefix(line, "data:") {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if !bytes.HasPrefix(line, []byte("data:")) {
 			continue
 		}
-		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if data == "" {
+		line, err := readChatDataLine(scanner, line, maxChatEventBytes)
+		if err != nil {
+			return err
+		}
+		data := bytes.TrimSpace(line[len("data:"):])
+		if len(data) == 0 {
 			continue
 		}
-		if data == "[DONE]" {
+		if bytes.Equal(data, []byte("[DONE]")) {
 			if err := complete(); err != nil {
 				return err
 			}
 			continue
 		}
-		if code, isUpstreamError := modelprovider.UpstreamError([]byte(data)); isUpstreamError {
+		if code, isUpstreamError := modelprovider.UpstreamError(data); isUpstreamError {
 			if code == "" {
 				code = "upstream_unavailable"
 			}
@@ -1539,7 +1544,7 @@ func writeChatCompletionStreamAsResponse(w io.Writer, r io.Reader, fallbackModel
 			Choices []chatChoice   `json:"choices"`
 			Usage   map[string]any `json:"usage"`
 		}
-		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+		if err := json.Unmarshal(data, &chunk); err != nil {
 			return err
 		}
 		if chunk.Usage != nil {

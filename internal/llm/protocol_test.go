@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"bufio"
 	"context"
 	agent "csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/config"
@@ -100,6 +101,22 @@ func TestConfiguredProtocolsPreserveToolRoundTrip(t *testing.T) {
 	}
 }
 
+func TestChatDataLineLimit(t *testing.T) {
+	const first = "data: {"
+	const second = `"id":1}`
+	const size = len(first) + 1 + len(second)
+	for _, limit := range []int{size, size - 1} {
+		scanner := bufio.NewScanner(strings.NewReader("data: " + second + "\n\n"))
+		line, err := readChatDataLine(scanner, []byte(first), limit)
+		if limit == size && (err != nil || string(line) != first+"\n"+second) {
+			t.Fatalf("at limit: line=%q err=%v", line, err)
+		}
+		if limit < size && err == nil {
+			t.Fatal("accepted oversized multiline event")
+		}
+	}
+}
+
 func TestConfiguredChatContextLimit(t *testing.T) {
 	const delta = `{"id":"chat-1","object":"chat.completion.chunk","model":"model","choices":[{"index":0,"delta":{"role":"assistant","content":"partial context_length_exceeded"},"finish_reason":null}]}`
 	const overflow = `{"error":{"code":"context_length_exceeded","message":"private details"}}`
@@ -113,6 +130,8 @@ func TestConfiguredChatContextLimit(t *testing.T) {
 		{"first chunk", []string{overflow}, false},
 		{"top level code", []string{`{"code":"context_length_exceeded","message":"private details"}`}, false},
 		{"after partial output", []string{delta, validation}, false},
+		{"multiline", []string{delta, strings.Replace(overflow, ":", ":\r\n: comment\r\ndata: ", 1)}, false},
+		{"multiline stop", []string{delta, strings.Replace(stop, ",", ",\ndata: ", 1)}, true},
 		{"ordinary text", []string{delta, stop}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
