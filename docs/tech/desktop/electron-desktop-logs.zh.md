@@ -34,6 +34,8 @@ macOS 和 Linux 打开 `~/.csgclaw/logs.json`，Windows 在资源管理器地址
 
 `main.log` 使用一行一个 JSON 对象的 JSON Lines 格式。每次启动都会生成新的 `runId`，排查时应查看同一个 `runId` 下的完整事件序列。
 
+macOS 和 Linux 上，桌面后端由桌面主进程通过控制管道关闭，并忽略外部 `SIGTERM`，以免按端口终止开发服务时误伤浏览器代理所在的后端进程。`backend.log` 中的 `ignoring SIGTERM for supervised desktop backend` 表示收到了此信号。请通过桌面端退出应用；独立运行的 `csgclaw serve` 仍按原方式响应 `SIGTERM`。`SIGINT` 和强制终止仍会结束后端。
+
 ## macOS
 
 默认日志目录：

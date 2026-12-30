@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -34,13 +35,23 @@ func executeWithSignalContext(args []string, execFn func(context.Context, []stri
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(signals)
 	go func() {
-		select {
-		case <-signals:
-			// Restore default signal handling before starting cleanup so a
-			// second Ctrl+C can terminate a blocked shutdown.
-			signal.Stop(signals)
-			cancel()
-		case <-ctx.Done():
+		for {
+			select {
+			case sig := <-signals:
+				if len(args) > 0 && args[0] == "_desktop-serve" && sig == syscall.SIGTERM {
+					// Desktop owns this process through its control pipe. A port-based
+					// kill can also select the browser proxy's outbound connections.
+					slog.Warn("ignoring SIGTERM for supervised desktop backend; use the desktop shutdown control")
+					continue
+				}
+				// Restore default signal handling before starting cleanup so a
+				// second Ctrl+C can terminate a blocked shutdown.
+				signal.Stop(signals)
+				cancel()
+				return
+			case <-ctx.Done():
+				return
+			}
 		}
 	}()
 	return execFn(ctx, args)
