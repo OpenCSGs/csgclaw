@@ -4,6 +4,16 @@
 
 ## Manual verification register
 
+### 2026-12-30 · [Default models, Scion comments and group messages](https://scion.opencsg.com/OpenCSG/agentichub/requirements/issues/415)
+
+Compared production builds from `b89b48c6` before and after the CSS change in Chrome 159 at 100% zoom with local demo data.
+
+| Task | Browser result |
+| --- | --- |
+| Settings → Model services · LAY-02, LOC-02, FORM-03 | At 1440 × 920 the model and provider centers were 16.5 px apart vertically before the fix. They now align in all four 32 px controls. Checked Chinese light and English dark layouts across 320–1440 px, including long names, quota and recommendation labels. The open menu keeps two lines. Escape returns focus to the trigger. |
+| Scion issues and code reviews · TXT-02, FORM-04 | At 1440 × 960 the enabled Post comment button used the shared blue primary colors in both dialogs. Text contrast was 7.73∶1 in dark mode and 6.96∶1 in light mode, rising to 8.93∶1 and 9.75∶1 on hover. No test comment was sent. |
+| Read a Scion group conversation · FLOW-04 | At 1440 × 920 the entire agent response, including its last line, appeared without a toggle. The long human message expanded and collapsed. No chat code changed. |
+
 ### 2026-12-30 · [Review 108](https://scion.opencsg.com/OpenCSG/agentichub/csgclaw/reviews/108) follow-up
 
 Compared `140eab94` with local fixes in Chrome 159 at 100% zoom using Demo fixtures. Reproduced the seven reports in English dark mode and checked the fixes in English dark and Chinese light modes.

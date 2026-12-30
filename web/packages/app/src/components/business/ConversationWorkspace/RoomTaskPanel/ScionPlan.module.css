@@ -458,12 +458,6 @@
 .completedIcon {
   color: var(--violet-500);
 }
-:is(.commentForm, .inlineReply) .commentActions .postComment {
-  --button-background: var(--success-700);
-  --button-border: var(--success-700);
-  --button-hover-background: var(--success-800);
-  --button-hover-border: var(--success-800);
-}
 :is(.commentForm, .inlineReply) :is([role="alert"], [role="status"]) {
   margin: 0;
 }

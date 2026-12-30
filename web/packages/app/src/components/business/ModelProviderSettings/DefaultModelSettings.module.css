@@ -31,6 +31,22 @@
   align-items: center;
   gap: var(--space-4);
 }
+/* Only the selected value lives in the row. Menu options keep their two-line layout. */
+.row :global(.model-option-copy) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+/* Keep the model name first. Show only badges that fit in the visible line. */
+.row :global(.model-option-model) {
+  flex-wrap: wrap;
+  max-height: var(--type-caption-line-height);
+  line-height: var(--type-caption-line-height);
+}
+.row :global(.model-option-provider) {
+  flex-shrink: 0;
+  max-width: 35%;
+}
 .label {
   display: inline-flex;
   align-items: center;
