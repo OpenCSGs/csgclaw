@@ -86,7 +86,7 @@ it.each([
       />,
       { wrapper: createQueryWrapper().wrapper },
     );
-    const group = screen.getByRole("button", { name: "5 条更新：Scion 事件 5 条", expanded: false });
+    const group = screen.getByRole("button", { name: /5 条动态.*Dev.*评论/, expanded: false });
     expect(screen.queryByRole("button", { name: /查看.*评论/ })).not.toBeInTheDocument();
     await user.click(group);
     const button = screen.getByRole("button", { name: /查看.*评论/ });
@@ -142,7 +142,7 @@ it.each(["scion_issue_commented", "scion_issue_changed"])(
       />,
       { wrapper: createQueryWrapper().wrapper },
     );
-    await user.click(screen.getByRole("button", { name: "2 条更新：Scion 事件 2 条" }));
+    await user.click(screen.getByRole("button", { name: /2 条动态/ }));
     await user.click(screen.getByRole("button", { name: t("threadReplies", { count: 1 }) }));
     expect(onOpenThread).toHaveBeenCalledWith(root);
   },
@@ -185,10 +185,12 @@ it.each(["zh", "en"] as const)(
       />,
       { wrapper: createQueryWrapper().wrapper },
     );
-    const text = screen.getByTitle(t("scionEventCreated", { actor: "Dev", issue: "#2 " + title }));
-    expect(text).toHaveTextContent(title);
-    const view = screen.getByRole("button", { name: t("taskEntryView") + " #2" });
+    const text = screen.getByTitle((value) => value.endsWith(title));
+    expect(text).toHaveTextContent(title.slice(0, 20) + "…");
+    const view = screen.getByRole("button", { name: locale === "zh" ? "查看议题 #2" : "View Issue #2" });
+    expect(view).toHaveTextContent(t("taskEntryView"));
     expect(text).not.toContainElement(view);
+    expect(view).not.toHaveTextContent(title.slice(0, 5));
     await user.click(view);
     expect(await screen.findByRole("dialog", { name: "Issue 2" })).toBeVisible();
   },
@@ -223,17 +225,17 @@ it("opens the selected issue and preserves independent event groups across updat
   };
   const { rerender } = render(list(3, "zh"), { wrapper: createQueryWrapper().wrapper });
   const first = screen.getByRole("button", { name: "2 条更新：智能体事件 1 条，任务事件 1 条", expanded: false });
-  const second = screen.getByRole("button", { name: "3 条更新：Scion 事件 3 条", expanded: false });
+  const second = screen.getByRole("button", { name: /3 条动态.*交付.*议题 #2/, expanded: false });
   expect(screen.getByText("Hello")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "查看 #9" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "查看议题 #9" })).not.toBeInTheDocument();
   await user.click(second);
   expect(first).toHaveAttribute("aria-expanded", "false");
   rerender(list(4, "en"));
-  const updated = screen.getByRole("button", { name: "4 updates: Scion (4)", expanded: true });
-  const buttons = screen.getAllByRole("button", { name: /^View #/ });
+  const updated = screen.getByRole("button", { name: "4 updates", expanded: true });
+  const buttons = screen.getAllByRole("button", { name: /^View Issue #/ });
   expect(buttons).toHaveLength(4);
   expect(buttons[0].closest(".message-event-row")).toHaveTextContent("19:32");
-  expect(buttons[3].closest(".message-event-row")).toHaveTextContent("Dev closed #2");
+  expect(buttons[3].closest(".message-event-row")).toHaveTextContent(/Dev\s*closed\s*Issue #2/);
   expect(screen.queryByRole("link", { name: "Open in Scion" })).not.toBeInTheDocument();
   expect(scionIssue).not.toHaveBeenCalled();
   for (const [button, number] of [
@@ -295,9 +297,9 @@ it("opens a standalone issue mention in an archived thread without enabling comm
   );
   expect(screen.getByText("Task", { selector: "[data-message-id=root] *" })).toBeVisible();
   expect(screen.getByText("Notice")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "4 条更新：Scion 事件 4 条", expanded: false }));
-  expect(screen.getAllByRole("button", { name: /^查看 #/ })).toHaveLength(5);
-  const view = screen.getByRole("button", { name: "查看 #14" });
+  await user.click(screen.getByRole("button", { name: /4 条动态.*关闭.*议题 #2/, expanded: false }));
+  expect(screen.getAllByRole("button", { name: /^查看议题 #/ })).toHaveLength(5);
+  const view = screen.getByRole("button", { name: "查看议题 #14" });
   expect(view).toHaveTextContent("查看");
   await user.click(view);
   const dialog = await screen.findByRole("dialog", { name: "Issue 14" });
@@ -389,4 +391,77 @@ it.each([
   );
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
   expect(screen.queryByRole("link")).not.toBeInTheDocument();
+});
+
+it("previews the latest Scion update and opens the review from an addressed event", async () => {
+  const user = userEvent.setup();
+  const t = createTranslator("zh");
+  const handoff = {
+    ...issue,
+    id: "handoff",
+    event: { key: "scion_handoff", title: "#2", target_ids: ["dev"] },
+    metadata: { review_number: 2, revision: "a123456789" },
+  };
+  render(
+    <ConversationEvents
+      events={[issue, handoff]}
+      usersById={usersById}
+      locale="zh"
+      t={t}
+      scionRoom={{ id: "room", scion_repository: "demo/project", members: [], messages: [] }}
+    />,
+    { wrapper: createQueryWrapper().wrapper },
+  );
+  expect(screen.getByRole("button", { expanded: false })).toHaveAccessibleName("2 条动态 · Dev 将评审 #2 交给 @Dev");
+  expect(screen.queryByText(/a1234567/)).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { expanded: false }));
+  await user.click(screen.getAllByRole("button", { name: /#2/ }).at(-1)!);
+  expect(await screen.findByRole("dialog", { name: "Review 2" })).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+});
+
+it("switches both object labels in place, preserving same-number issue and review destinations", async () => {
+  const user = userEvent.setup();
+  const events = [
+    { ...issue, id: "task", metadata: { scion_action: "created", issue_title: "[acceptance] Weather" } },
+    {
+      ...issue,
+      id: "comment",
+      event: { key: "scion_review_commented", title: "#2", target_ids: ["dev"] },
+      metadata: { scion_comment_id: "5", comment_excerpt: "## @Dev Good to go" },
+    },
+  ];
+  const list = (locale: "zh" | "en") => (
+    <ConversationEvents
+      events={events}
+      usersById={usersById}
+      locale={locale}
+      t={createTranslator(locale)}
+      scionRoom={{ id: "room", scion_repository: "demo/project", members: [], messages: [] }}
+    />
+  );
+  const { rerender } = render(list("zh"), { wrapper: createQueryWrapper().wrapper });
+  const toggle = screen.getByRole("button", { name: "2 条动态 · Dev 在评审 #2 的评论中提及了 @Dev" });
+  expect(toggle).not.toHaveTextContent("Good to go");
+  await user.click(toggle);
+  expect(toggle).toHaveAccessibleName("2 条动态");
+  expect(screen.getByText("Dev 创建了议题 #2").closest(".message-event-row")).toHaveTextContent("「Weather」");
+  expect(screen.getByRole("button", { name: "查看评审 #2 的评论 #5" }).closest(".message-event-row")).toHaveTextContent(
+    "@Dev「Good to go」",
+  );
+  rerender(list("en"));
+  expect(toggle).toHaveAccessibleName("2 updates");
+  expect(
+    screen.getByRole("button", { name: "View comment #5 on Review #2" }).closest(".message-event-row"),
+  ).toHaveTextContent("“Good to go”");
+  await user.click(screen.getByRole("button", { name: "View Issue #2" }));
+  expect(await screen.findByRole("dialog", { name: "Issue 2" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "View comment #5 on Review #2" }));
+  const review = await screen.findByRole("dialog", { name: "Review 2" });
+  expect(within(review).getByRole("radio", { name: "Changed files" })).toBeVisible();
+  expect(review).not.toHaveTextContent(/scion[A-Z]/);
+  await user.keyboard("{Escape}");
+  await user.click(toggle);
+  expect(toggle).toHaveAccessibleName("2 updates · Dev mentioned @Dev in a comment on Review #2");
 });

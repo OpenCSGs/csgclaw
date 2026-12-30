@@ -196,6 +196,7 @@ const t: TranslateFn = (key, params = {}) => {
     threadComposerPlaceholder: "Reply in thread",
     threadNoReplies: "No replies",
     threadPanelTitle: "Thread",
+    threadSingleReply: "{count} reply",
     previewAttachmentNamed: "Preview attachment: {name}",
   };
   if (key === "threadReplies") {
@@ -1097,7 +1098,7 @@ describe("ConversationPane", () => {
     await user.click(within(threadPanel()).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("complementary", { name: "Thread" })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "1 replies" }));
+    await user.click(screen.getByRole("button", { name: "1 reply" }));
     expect(within(threadPanel()).getByText(reply.content)).toBeInTheDocument();
     expect(screen.queryByText("Choose a color")).not.toBeInTheDocument();
   });

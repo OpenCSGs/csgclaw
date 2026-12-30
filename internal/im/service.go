@@ -3068,6 +3068,17 @@ func (s *Service) UpdateDeliveredMessageMetadataContext(ctx context.Context, roo
 }
 
 func (s *Service) DeliverEvent(req DeliverEventRequest) (Message, error) {
+	return s.deliverEvent(req, nil)
+}
+
+// DeliverEventOnce distinguishes a new append from a replay under the same lock.
+func (s *Service) DeliverEventOnce(req DeliverEventRequest) (Message, bool, error) {
+	created := false
+	m, err := s.deliverEvent(req, &created)
+	return m, created, err
+}
+
+func (s *Service) deliverEvent(req DeliverEventRequest, created *bool) (Message, error) {
 	roomID := strings.TrimSpace(req.RoomID)
 	senderID := strings.TrimSpace(req.SenderID)
 	mentionID := strings.TrimSpace(req.MentionID)
@@ -3104,9 +3115,13 @@ func (s *Service) DeliverEvent(req DeliverEventRequest) (Message, error) {
 		}
 		mentions = nil
 	}
-	if isScionMentionEvent(req.Event) {
+	handoff := IsScionHandoff(Message{Event: req.Event})
+	if isScionMentionEvent(req.Event) || handoff {
 		notice := Message{Event: req.Event, Metadata: req.Metadata}
 		valid := req.Event.Key == ScionIssueMentionEventKey && ScionIssueNoticeNumber(notice) > 0
+		if handoff {
+			valid = room.IsScion() && req.MessageID != "" && content != "" && len(req.Event.TargetIDs) == 1
+		}
 		if req.Event.Key == ScionReviewMentionEventKey {
 			valid = ScionReviewNoticeNumber(notice) > 0 && (room.IsDirect || room.IsScion())
 		}
@@ -3154,7 +3169,7 @@ func (s *Service) DeliverEvent(req DeliverEventRequest) (Message, error) {
 				return Message{}, fmt.Errorf("message id %q already exists for another sender", message.ID)
 			}
 			existing := room.Messages[idx]
-			if isScionMentionEvent(message.Event) {
+			if handoff || isScionMentionEvent(message.Event) {
 				if !equalDeliveredEventMessage(existing, message) {
 					return Message{}, fmt.Errorf("Scion mention event already exists with different content or targets")
 				}
@@ -3202,6 +3217,9 @@ func (s *Service) DeliverEvent(req DeliverEventRequest) (Message, error) {
 		}
 	}
 	presented := s.presentMessageLocked(*room, message, "")
+	if created != nil {
+		*created = true
+	}
 	s.publishMessageCreatedLocked(roomID, senderID, presented, MessageAppend)
 	return presented, nil
 }

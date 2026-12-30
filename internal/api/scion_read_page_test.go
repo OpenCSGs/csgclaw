@@ -1,10 +1,15 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 	"unicode/utf8"
+
+	"csgclaw/internal/apitypes"
 
 	"github.com/google/jsonschema-go/jsonschema"
 )
@@ -163,5 +168,73 @@ func TestScionReadPageBoundaries(t *testing.T) {
 	}
 	if _, err := scionTextPage(scionText{Content: &s, Truncated: true}, scionReadRange{}); err == nil {
 		t.Fatal("upstream truncation treated as complete text")
+	}
+}
+
+type scionBatchFixture struct {
+	scionClient
+	calls, refs atomic.Int32
+	ready       chan struct{}
+}
+
+func (f *scionBatchFixture) Call(ctx context.Context, name string, args map[string]any, out any) error {
+	switch name {
+	case "ref_list":
+		f.refs.Add(1)
+	case "read_file":
+		if f.calls.Add(1) == 2 {
+			close(f.ready)
+		}
+		select {
+		case <-f.ready:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return f.scionClient.Call(ctx, name, args, out)
+}
+
+func TestScionReadBatchPinsAndSharesParallelReads(t *testing.T) {
+	h, room, remote := repositoryTestRoom(t)
+	rev := remote.branches["trunk"]
+	remote.files = map[string]string{rev + "/a": "first\nsecond\n", rev + "/b": strings.Repeat("文<>&", 4000)}
+	fixture := &scionBatchFixture{scionClient: remote, ready: make(chan struct{})}
+	h.scionRooms.connect = func(context.Context, apitypes.Room) (scionClient, error) { return fixture, nil }
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	var in scionWorkInput
+	if err := json.Unmarshal([]byte(`{"operation":"read","requests":[{"path":"a","start_line":2},{"path":"b"},{"path":"a","limit":1},{"path":"absent"},{"path":"../escape"},{"path":"a","start_line":20}]}`), &in); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := h.scionConversation(ctx, room.ID, "dev", in, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch := raw.(scionReadBatch)
+	pages := batch.Results
+	if batch.Revision != rev || fixture.refs.Load() != 1 || fixture.calls.Load() != 3 || len(pages) != 6 {
+		t.Fatalf("%+v", batch)
+	}
+	if pages[0].Error != "" || pages[1].Error != "" || pages[2].Error != "" || *pages[0].Content != "second\n" || *pages[2].Content != "first\n" || pages[2].NextStartLine != 2 ||
+		pages[1].NextStartColumn <= 1 || !utf8.ValidString(*pages[1].Content) {
+		t.Fatal(pages)
+	}
+	for _, bad := range pages[3:] {
+		if bad.Error == "" {
+			t.Fatal(bad)
+		}
+	}
+	data, err := json.Marshal(raw)
+	if err != nil || len(data) > 11000 || !strings.Contains(string(data), "next_start_column") {
+		t.Fatal(err, len(data))
+	}
+	in.Path = "a"
+	if _, err = h.scionConversation(ctx, room.ID, "dev", in, true); err == nil {
+		t.Fatal("ambiguous input")
+	}
+	in.Path = ""
+	in.Requests = make([]scionReadRequest, scionMaxExcerpts+1)
+	if _, err = h.scionConversation(ctx, room.ID, "dev", in, true); err == nil {
+		t.Fatal("oversized batch")
 	}
 }

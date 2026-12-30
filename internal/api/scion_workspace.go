@@ -9,7 +9,7 @@ import (
 	"mime"
 	"net/http"
 	"path"
-	"regexp"
+
 	"slices"
 	"strconv"
 	"strings"
@@ -18,11 +18,13 @@ import (
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/im"
 	"csgclaw/internal/roomtask"
+	scionissue "csgclaw/internal/scion/issue"
+	"csgclaw/internal/scion/publication"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-var scionBranchPattern = regexp.MustCompile("^[a-zA-Z0-9_][a-zA-Z0-9_./-]*$")
-var scionRevision = regexp.MustCompile("^[0-9a-f]{40,128}$")
+var scionBranchPattern = publication.Branch
+var scionRevision = publication.Revision
 
 func validateScionRoom(req *apitypes.CreateRoomRequest) error {
 	if req.ScionRepository == "" && req.ScionBranch == "" {
@@ -119,10 +121,18 @@ func openScionSession(ctx context.Context, repo, token string) (scionClient, err
 	return scionSession{session}, nil
 }
 
-func (c scionSession) Call(ctx context.Context, name string, args map[string]any, out any) error {
+func (c scionSession) callNative(ctx context.Context, name string, args any) (*mcp.CallToolResult, error) {
 	result, err := c.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
 	if err != nil || result == nil || result.IsError {
-		return scionCallError(name, result, err)
+		return nil, scionCallError(name, result, err)
+	}
+	return result, nil
+}
+
+func (c scionSession) Call(ctx context.Context, name string, args map[string]any, out any) error {
+	result, err := c.callNative(ctx, name, args)
+	if err != nil {
+		return err
 	}
 	if out == nil {
 		return nil
@@ -162,7 +172,7 @@ func scionCallError(name string, result *mcp.CallToolResult, err error) error {
 	case strings.Contains(details, "already_claimed"):
 		return fmt.Errorf("Scion %s failed. The issue already has an active claim", name)
 	case strings.Contains(details, "claim_lost"):
-		return fmt.Errorf("Scion %s failed. The lease was lost. Stop work and inspect the issue", name)
+		return fmt.Errorf("Scion %s failed. %w", name, scionissue.ErrLost)
 	}
 	return fmt.Errorf("Scion %s failed. Check permission, branch and issue state before retrying", name)
 }
@@ -482,7 +492,7 @@ func (h *Handler) recordScionComment(room apitypes.Room, actor string, number in
 			RoomID: room.ID, SenderID: actor, Content: label,
 			MessageID: scionKey(room.ID, eventKey+"/"+commentID, number),
 			Event:     &im.EventPayload{Key: eventKey, ActorID: actor, Title: label, TargetIDs: ids},
-			Metadata:  map[string]any{im.ScionCommentIDKey: commentID},
+			Metadata:  map[string]any{im.ScionCommentIDKey: commentID, "comment_excerpt": scionCommentExcerpt(comment.Body, 140)},
 		})
 		if len(ids) == 0 {
 			return eventErr

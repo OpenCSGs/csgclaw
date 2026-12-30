@@ -2,19 +2,21 @@ package api
 
 import (
 	"context"
-	"csgclaw/internal/apitypes"
-	"csgclaw/internal/im"
-
-	"csgclaw/internal/taskcore"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/google/uuid"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"csgclaw/internal/apitypes"
+	"csgclaw/internal/im"
+	agentruntime "csgclaw/internal/runtime"
+	"csgclaw/internal/taskcore"
+
+	"github.com/google/uuid"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Keep unread cursors in their bound scope. Only outbound Scion messages can
@@ -136,6 +138,12 @@ func (h *Handler) postScionFinal(ctx context.Context, room, actor string, issue 
 }
 
 type scionWorkInput struct {
+	Requests  []scionReadRequest `json:"requests"`
+	Paths     []string           `json:"paths"`
+	Detached  bool               `json:"detached"`
+	NextIssue int                `json:"next_issue"`
+
+	ReviewRevision  int      `json:"review_revision"`
 	WorkspaceFiles  []string `json:"workspace_files"`
 	WorkspaceSubdir string   `json:"workspace_subdir"`
 	scionReadRange
@@ -170,14 +178,16 @@ func (h *Handler) registerScionWorkspaceTools(agentID string) {
 		fields     []string
 		read       bool
 	}{
-		{"room_scion_inspect", "Inspect the bound repository, issues, files or room flow. For parameters use room_scion_tools with this name and operation.", []string{"path", "revision", "branch"}, true},
-		{"room_scion_work", "Manage room issues and delivery. For parameters use room_scion_tools with this name and operation.", []string{"title", "path", "body", "content", "progress", "acceptance", "branch", "revision", "target"}, false},
+		{"room_scion_inspect", "Use operation=native for read-only Scion tools (name and arguments), read with requests for several excerpts, or inspect room progress. For parameters use room_scion_tools with this name and operation.", []string{"path", "revision", "branch"}, true},
+		{"room_scion_work", "Coordinate room handoffs, tracked issue delivery and optional local copies. Use room_scion_call for ordinary remote commits, issues and reviews. For parameters use room_scion_tools with this name and operation.", []string{"title", "path", "body", "content", "progress", "acceptance", "branch", "revision", "target"}, false},
 	} {
 		fields := taskToolFields(op.fields...)
 		fields["room_id"] = map[string]any{"type": "string"}
 		fields["number"] = map[string]any{"type": "integer", "minimum": 1}
 		if op.read {
 			addScionReadFields(fields)
+			addScionNativeFields(fields)
+			fields["requests"] = scionReadBatchSchema()
 			fields["scope"] = map[string]any{"type": "string", "enum": []string{"room", "repository"}}
 		}
 		if !op.read {
@@ -189,6 +199,12 @@ func (h *Handler) registerScionWorkspaceTools(agentID string) {
 			fields["all"] = map[string]any{"type": "boolean", "description": "For cancel, use the number in the current human request, typed or selected. Pass number alone for one issue, number and all=true for an epic's open issues linked to this room, or all=true alone for the requested set in this topic or room. For explicit close with not_planned, all=true closes the requested set without number."}
 			fields["outcome"] = map[string]any{"type": "string", "enum": []string{"merged", "needs_attention", "branch_only"}, "description": "Repository deliver opens a review by default. Only set branch_only for a requested unreviewed branch. For report, merged verifies all deliveries and needs_attention requests human action."}
 			fields["comment_kind"] = map[string]any{"type": "string", "enum": []string{"delivery", "accepted", "changes_requested"}, "description": "Use the exact delivery revision. Record delivery once without mentions. For accepted or changes_requested, add mention_ids to notify the next member. If notice_failed is true, retry the same comment with the same recipients. Omit comment_kind for discussion and new questions."}
+			fields["paths"] = map[string]any{"type": "array", "minItems": 1, "uniqueItems": true, "items": map[string]any{"type": "string"}}
+
+			fields["detached"] = map[string]any{"type": "boolean"}
+			fields["next_issue"] = map[string]any{"type": "integer", "minimum": 1}
+
+			fields["review_revision"] = map[string]any{"type": "integer", "minimum": 1, "description": "Scion revision number. Pass the full head in revision."}
 			fields["review_number"] = map[string]any{"type": "integer", "minimum": 1, "description": "For recovery, pass the original review number to claim after reconciling and retesting its source, or to deliver after an unconfirmed review creation."}
 			fields["confirm_no_review"] = map[string]any{"type": "boolean", "description": "For an expired, unconfirmed review creation only. After checking no review was created, use this flag on claim or deliver. If the target advanced, reconcile and retest the source first, then claim and deliver the returned source_branch and source_revision."}
 			fields["source_message_id"] = map[string]any{"type": "string", "description": "Set by the active turn. For cancel after a correction, use the latest acknowledged human message ID in this discussion."}
@@ -204,16 +220,28 @@ func (h *Handler) registerScionWorkspaceTools(agentID string) {
 		}
 		operation := map[string]any{"type": "string", "enum": scionOperationNames(op.name)}
 		if !op.read {
-			operation["description"] = `Use operation="create" with title for a new issue, "assign" for dispatch, or "cancel" to stop work. See room_scion_tools for other operations.`
+			operation["description"] = `Use operation="create" with title for an issue, "assign" for dispatch or "cancel" to stop work. Use "prepare" only for local execution or editing. Use native Scion for remote work.`
 		}
 		fields["operation"] = operation
-		h.addAppPlatformTool(agentID, op.name, op.desc, fields, []string{"room_id", "operation"}, op.read, func(ctx context.Context, _ *mcp.CallToolRequest, args map[string]any) (any, error) {
+		h.addAppPlatformTool(agentID, op.name, op.desc, fields, []string{"room_id", "operation"}, op.read, func(ctx context.Context, req *mcp.CallToolRequest, args map[string]any) (any, error) {
 			id := platformText(args, "room_id")
 			if err := h.requirePlatformRoom(agentID, id); err != nil {
 				return nil, err
 			}
 			if err := checkScionOperation(op.name, args); err != nil {
 				return nil, err
+			}
+			if op.read && platformText(args, "operation") == "native" {
+				// Both tool controls must allow this read. The session rechecks
+				// ReadOnlyHint on the current server before every invocation.
+				agent, ok := h.svc.Agent(agentID)
+				if !ok || !agentruntime.ToolEnabled(agent.RuntimeOptions, "room_scion_call") {
+					return nil, errors.New("native Scion tools disabled for this Agent")
+				}
+				return h.callScionTool(ctx, agentID, req, args, true)
+			}
+			if op.read && (args["name"] != nil || args["arguments"] != nil) {
+				return nil, errors.New("name and arguments require operation=native")
 			}
 			var input scionWorkInput
 			raw, err := json.Marshal(args)
@@ -224,8 +252,10 @@ func (h *Handler) registerScionWorkspaceTools(agentID string) {
 			if issue, ok := result.(scionIssue); err == nil && input.Operation == "assign" && ok {
 				room, _ := h.im.Room(id)
 				link := room.ScionIssueLinks[issue.Number]
-				hint := "Assignment saved. For new ready work send one message_send with handoff_issue and mention_id."
-				if input.Restart || input.SourceID != "" && link.RestartSourceID == input.SourceID {
+				hint := "Assignment saved. Send a handoff for new ready work only if the assignee still needs a notice."
+				if h.participantBridgeTargetForRoomMember(h.resolveCSGClawParticipantUserID(input.OwnerID)).matches(room.CoordinatorID) {
+					hint = "Explicit coordinator assignment saved. Claim when ready and request independent review where required."
+				} else if input.Restart || input.SourceID != "" && link.RestartSourceID == input.SourceID {
 					hint = "Handoff posted in the task topic. The previous worker received a stop notice if applicable. The next worker must claim before editing. Do not send duplicate notices."
 				} else if issue.Claim != nil {
 					hint = "The current worker is still active. Only use restart=true for an explicit same-worker restart."
@@ -242,9 +272,9 @@ func (h *Handler) registerScionWorkspaceTools(agentID string) {
 					h.scionIssueEvent(room, h.agentPlatformParticipant(agentID), 0, "creation_unconfirmed", input.SourceID+"\x00"+input.Title+"\x00"+input.Path, input.Title, "")
 				}
 			}
-			if err == nil && (input.Operation == "deliver" || input.Operation == "close" && input.CloseReason != "not_planned") {
+			if err == nil && (input.Operation == "deliver" || input.Operation == "submit" || input.Operation == "close" && input.CloseReason != "not_planned") {
 				if room, ok := h.im.Room(id); ok && room.IsScion() {
-					const hint = "If another Agent must continue, first record the result, commit/path and verification in a comment on this issue without mention_ids. Then call message_send with this issue number in handoff_issue, the next Agent in mention_id and the next action in content. A failed message can be retried independently."
+					const hint = "When a member needs to act, record the result, version and next action in a comment with mention_ids. Do not repeat this notice in the topic."
 					switch value := result.(type) {
 					case apitypes.ScionWorkItem:
 						return struct {
@@ -254,9 +284,9 @@ func (h *Handler) registerScionWorkspaceTools(agentID string) {
 					case scionIssue:
 						guidance := hint
 						if usesRepositoryScionIssues(room) && value.Kind != "epic" {
-							guidance = "Record the result once with comment_kind and revision, without mentions. Inspect each successor and use message_send with handoff_issue and next_issue for each ready owner in the original topic."
+							guidance = "Check successor readiness. Use handoff with next_issue for any ready owner who needs a notice."
 							if value.State == "open" {
-								guidance = "Record evidence once with comment_kind=delivery and revision=workspace_commit. For this issue, use message_send with handoff_issue and mention_id to notify the coordinator, QA, reviewers or the original developer for revisions. Check each send result and retry only failed notifications. Inspect workspace_review before merging and closing. Wait for closure before starting a different issue."
+								guidance = "Share workspace_commit with the requested reviewers or testers using handoff and mention_ids. For issue evidence use comment_kind=delivery with revision=workspace_commit. Check failed notices before retrying."
 							}
 						}
 						return struct {
@@ -274,6 +304,9 @@ func (h *Handler) registerScionWorkspaceTools(agentID string) {
 type conversationLease struct {
 	// A remote claim can outlive a failed local write. Retain the validated
 	// review number until the claim metadata has been saved.
+	checkoutBranch   string
+	published        string
+	renewalPending   bool
 	claimPending     bool
 	reconciledReview int
 	stopUnconfirmed  bool
@@ -320,7 +353,7 @@ func (h *Handler) scionConversationRoom(id, actor string, read bool) (apitypes.R
 }
 
 func (h *Handler) scionConversation(ctx context.Context, id, actor string, in scionWorkInput, read bool) (any, error) {
-	if !read {
+	if !read && !independentScionCopy(in) {
 		defer h.scionRooms.lock(id)()
 	}
 	room, err := h.scionConversationRoom(id, actor, read)
@@ -334,6 +367,9 @@ func (h *Handler) scionConversation(ctx context.Context, id, actor string, in sc
 		if read || !usesRepositoryScionIssues(room) || in.Operation != "deliver" || len(in.WorkspaceFiles) == 0 || in.Path != "" || in.Content != "" || in.Branch != "" || !scionRevision.MatchString(in.Revision) {
 			return nil, errors.New("workspace_files requires deliver without a flow. Pass the full source_revision from claim or resume when present, otherwise target_revision. Omit branch, path and content")
 		}
+	}
+	if in.Detached && in.Operation != "prepare" && in.Operation != "status" && in.Operation != "diff" {
+		return nil, errors.New("detached workspaces are for verification only")
 	}
 	if in.Operation == "cancel" {
 		if read || !usesRepositoryScionIssues(room) || in.CloseReason != "" || in.Number < 0 || !in.All && in.Number == 0 {
@@ -351,6 +387,9 @@ func (h *Handler) scionConversation(ctx context.Context, id, actor string, in sc
 		if in.All {
 			return nil, errors.New("only an explicit cancellation can close multiple issues")
 		}
+	}
+	if in.Requests != nil && (!read || in.Operation != "read" || in.Path != "" || in.scionReadRange != (scionReadRange{})) {
+		return nil, errors.New("use requests with operation=read and put each path and range inside requests")
 	}
 	if in.Operation != "read" && in.scionReadRange != (scionReadRange{}) {
 		return nil, errors.New("start_line, start_column and limit require operation=read")
@@ -382,11 +421,11 @@ func (h *Handler) scionConversation(ctx context.Context, id, actor string, in sc
 			branch := in.Branch
 			if branch == "" {
 				branch = refs.Default
-			} else if refs.tip(branch) == "" {
+			} else if refs.Tip(branch) == "" {
 				return nil, errors.New("Scion branch not found in the bound repository")
 			}
 			return map[string]string{
-				"branch": branch, "revision": refs.tip(branch),
+				"branch": branch, "revision": refs.Tip(branch),
 				"repository":     room.ScionRepository,
 				"url":            scionOrigin + "/" + room.ScionRepository,
 				"default_branch": refs.Default,
@@ -433,12 +472,28 @@ func (h *Handler) scionConversation(ctx context.Context, id, actor string, in sc
 			}
 			return issue, err
 		case "list", "read":
-			if in.Revision == "" {
+			if in.Revision != "" && in.Branch != "" {
+				return nil, errors.New("choose either branch or revision")
+			}
+			if !scionRevision.MatchString(in.Revision) {
 				refs, e := scionBranches(ctx, c)
 				if e != nil {
 					return nil, e
 				}
-				in.Revision = refs.tip(refs.Default)
+				branch := in.Branch
+				if branch == "" {
+					branch = in.Revision
+				}
+				if branch == "" {
+					branch = refs.Default
+				}
+				in.Revision = refs.Tip(branch)
+				if !scionRevision.MatchString(in.Revision) {
+					return nil, errors.New("provide an existing branch name or full Scion revision")
+				}
+			}
+			if in.Requests != nil {
+				return readScionBatch(ctx, c, in.Revision, in.Requests)
 			}
 			result, e := browseScionForAgent(ctx, c, in.Operation, in.Revision, in.Path, in.scionReadRange)
 			if e != nil {
@@ -450,6 +505,17 @@ func (h *Handler) scionConversation(ctx context.Context, id, actor string, in sc
 	}
 	if in.Operation == "create" {
 		return h.createScionWork(ctx, c, room, actor, in)
+	}
+	if room.Flow == nil && (room.IsScion() || room.IsDirect) {
+		if in.Operation == "handoff" {
+			return h.handoffScionVersion(ctx, c, room, actor, in)
+		}
+		if independentScionCopy(in) {
+			return h.scionCheckout(ctx, c, room, actor, in, nil)
+		}
+		if in.Number == 0 {
+			return nil, errors.New("select a tracked issue by number. For independent work call the native Scion tool via room_scion_call")
+		}
 	}
 	if usesRepositoryScionIssues(room) {
 		return h.repositoryScionWork(ctx, c, room, actor, in)
@@ -610,6 +676,9 @@ func (h *Handler) scionConversation(ctx context.Context, id, actor string, in sc
 }
 
 func (h *Handler) commentScionIssue(ctx context.Context, c scionClient, room apitypes.Room, actor string, in scionWorkInput) (scionComment, error) {
+	if err := checkScionCommentTarget(room, in.SourceID, h.im.ResolveUserID(actor), in.Number); err != nil {
+		return scionComment{}, err
+	}
 	body := strings.TrimSpace(in.Body)
 	if body == "" {
 		return scionComment{}, errors.New("provide an issue comment")
@@ -654,7 +723,11 @@ func (h *Handler) commentScionIssue(ctx context.Context, c scionClient, room api
 		if len(targets) > 0 && !strings.Contains(body, revision) {
 			body += "\n\nRevision: " + revision
 		}
-		key := scionKey(h.im.ResolveUserID(actor), in.CommentKind+"/"+in.Revision, in.Number)
+		kind := in.CommentKind
+		if in.Operation == "confirm_revision" {
+			kind = fmt.Sprintf("verified/%d/%d", in.ReviewNumber, in.ReviewRevision)
+		}
+		key := scionKey(h.im.ResolveUserID(actor), kind+"/"+in.Revision, in.Number)
 		marker = "\n\n<!-- " + key + " -->"
 		body += marker
 	}
@@ -699,58 +772,6 @@ func (h *Handler) finishScionDelivery(ctx context.Context, c scionClient, room a
 	}
 	item.PendingClose = false
 	return item, h.im.RecordScionWork(room.ID, room.ScionRepository, item)
-}
-
-func (h *Handler) renewConversationLease(room apitypes.Room, key string, held *conversationLease) {
-	ticker := time.NewTicker(time.Minute)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-h.eventStreamShutdown:
-			return
-		case <-ticker.C:
-		}
-		unlock := h.scionRooms.lock(room.ID)
-		if current, _ := h.scionRooms.leases.Load(key); current != held {
-			unlock()
-			return
-		}
-		if held.turnStopped || held.lease.finished && held.stopUnconfirmed {
-			unlock()
-			return
-		}
-		live, ok := h.im.Room(room.ID)
-		active := ok && live.ScionRepository == room.ScionRepository && !live.Archived && (live.AutonomousState == nil || !live.AutonomousState.Paused)
-		ttl := 30 * time.Minute
-		member := false
-		for _, id := range live.Members {
-			if h.participantBridgeTargetForRoomMember(held.owner).matches(id) {
-				member = true
-			}
-		}
-		if task := live.ScionRemoteTasks[held.lease.Number]; task.Active() && task.MemberID == held.owner {
-			member = remoteMember(live, held.owner).ID != ""
-			ttl = time.Hour
-		}
-		active = active && member && !held.lease.finished && time.Since(held.touched) < ttl
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		c, err := h.connectScionExecutor(ctx, room, held.owner)
-		if err == nil {
-			if active {
-				err = c.Call(ctx, "issue_claim_heartbeat", held.lease.args(), nil)
-			} else if !held.lease.finished {
-				_ = c.Call(ctx, "issue_claim_release", held.lease.args(), nil)
-			}
-			c.Close()
-		}
-		cancel()
-		if !active || err != nil {
-			h.scionRooms.leases.Delete(key)
-			unlock()
-			return
-		}
-		unlock()
-	}
 }
 
 func (h *Handler) flowOwns(actor string, stage apitypes.FlowStage) bool {

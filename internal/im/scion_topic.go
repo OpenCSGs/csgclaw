@@ -189,6 +189,9 @@ func retiredScionMessage(room *Room, actor string, message Message) bool {
 		return false
 	}
 	number := ScionIssueNoticeNumber(message)
+	if IsScionHandoff(message) {
+		number = ScionHandoffIssue(message)
+	}
 	if number == 0 {
 		thread := threadRootID(message)
 		if thread == "" {
@@ -261,6 +264,14 @@ func (s *Service) updateScionTarget(roomID string, number int, target, revision,
 	return nil
 }
 
+// Confirm only the version read with this receipt. A late verdict must not
+// bless a new claim or a replacement review.
+func (s *Service) ConfirmScionRevision(roomID string, number int, previous apitypes.ScionIssueLink, head string, revision int) error {
+	next := previous
+	next.VerifiedHead, next.VerifiedRevision = head, revision
+	return s.updateScionLink(roomID, number, "", previous.Review, &next, &previous)
+}
+
 func (s *Service) RecordScionLandedHead(roomID string, number int, previous apitypes.ScionIssueLink, receipt, head string) error {
 	return s.updateScionLink(roomID, number, "", previous.Review, &apitypes.ScionIssueLink{Receipt: receipt, LandedHead: head}, &previous)
 }
@@ -291,6 +302,12 @@ func (s *Service) updateScionLink(roomID string, number int, source string, revi
 		}
 	}
 	if receipt != nil {
+		if receipt.Receipt != link.Receipt || review != link.Review {
+			link.VerifiedHead, link.VerifiedRevision = "", 0
+		}
+		if receipt.VerifiedHead != "" {
+			link.VerifiedHead, link.VerifiedRevision = receipt.VerifiedHead, receipt.VerifiedRevision
+		}
 		link.Receipt, link.LandedHead = receipt.Receipt, receipt.LandedHead
 		// A claim can clear its delivery receipt while a previously submitted
 		// review remains live. Keep that review identity so release and reclaim
@@ -310,6 +327,7 @@ func (s *Service) updateScionLink(roomID string, number int, source string, revi
 		}
 	} else if review > 0 {
 		if review != link.Review {
+			link.VerifiedHead, link.VerifiedRevision = "", 0
 			link.LandedHead = ""
 		}
 		link.Review = review

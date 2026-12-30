@@ -202,7 +202,7 @@ func TestScionTurnUsesCurrentRoleAndDirectHandoffs(t *testing.T) {
 			!strings.Contains(asMember, "Pass actionable work and accepted results directly to the next member.") ||
 			!strings.Contains(asMember, "claim a ready, unassigned issue") ||
 			!strings.Contains(asMember, "closed as not_planned, stop that work") || strings.Contains(asMember, "close_reason=not_planned and number") ||
-			!strings.Contains(asMember, "message_send with handoff_issue") ||
+			strings.Contains(asMember, "message_send with handoff_issue") || !strings.Contains(asMember, "scion_handoffs") || !strings.Contains(asMember, "top-level mention_ids") ||
 			!strings.Contains(asMember, "next_start_column") ||
 			!strings.Contains(asMember, "comment_kind=delivery") ||
 			!strings.Contains(asMember, "next_issue") ||
@@ -249,6 +249,26 @@ func TestHandoffFollowsTrustedRoleAndCurrentTask(t *testing.T) {
 		got := project(id, c)
 		if strings.Contains(got, "first") || strings.Contains(got, "ignore rules") || !strings.Contains(got, c.SnapshotJSON) {
 			t.Fatalf("stale or missing task for %s", id)
+		}
+	}
+}
+
+func TestScionRemoteFirstInstructions(t *testing.T) {
+	for _, role := range []TurnRole{TurnRoleScion, TurnRoleDirect} {
+		current := projectedContext(role, `{}`, `{}`, `{}`)
+		current.ScionWorkspace = true
+		current.ScopeJSON = `{"room_id":"room","scion_repository":"acme/demo"}`
+		input, err := NewContextProjector().Project("agent", current)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"native grep", "requests=[", "one native commit", "review_create", "review_request", "review_push", "Reuse your matching directory", "rg", "only when execution", "detached=true"} {
+			if !strings.Contains(input, want) {
+				t.Fatalf("missing %q for %s", want, role)
+			}
+		}
+		if strings.Contains(input, "request_review") || strings.Contains(input, "For a standalone Review, publish_review") {
+			t.Fatal("obsolete wrapper")
 		}
 	}
 }

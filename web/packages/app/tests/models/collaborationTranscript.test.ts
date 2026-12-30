@@ -35,7 +35,15 @@ describe("collaboration transcript", () => {
     const inbox = { ...legacy, id: "new", metadata: { csgclaw: { delivery_kind: "scion_issue_notification" } } };
     const delivery = { ...inbox, id: "delivery", event: { key: "scion_remote_review_ready" } };
     const status = { ...legacy, id: "status", event: { key: "scion_issue_changed" } };
-    expect(collaborationTranscript([legacy, inbox, delivery, status]).messages).toEqual([legacy, status]);
+    const reviewInbox = { ...inbox, id: "review", event: { key: "scion_review_mentioned" } };
+    const visible = { ...legacy, id: "review-event", event: { key: "scion_review_commented" } };
+    const handoff = { ...legacy, id: "handoff", event: { key: "scion_handoff" } };
+    expect(collaborationTranscript([legacy, inbox, delivery, status, visible, reviewInbox, handoff]).messages).toEqual([
+      legacy,
+      status,
+      visible,
+      handoff,
+    ]);
   });
 
   it("keeps answers posted to Scion in activity even when the runtime includes recoverable final text", () => {

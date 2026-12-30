@@ -215,7 +215,7 @@ func (h *Handler) scopeAppPlatformRoomConversation(agentID, name, conversation, 
 			}
 			args["source_message_id"] = sourceID
 		}
-		if name == "room_scion_call" && platformText(args, "name") == "issue_create" {
+		if name == "room_scion_call" && (platformText(args, "name") == "issue_create" || platformText(args, "name") == "issue_comment") {
 			args["source_message_id"] = sourceID
 		}
 		return nil

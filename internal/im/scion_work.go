@@ -187,6 +187,7 @@ func (s *Service) ApproveFlowStage(id, stage string) (bool, error) {
 }
 
 const (
+	ScionHandoffEventKey       = "scion_handoff"
 	ScionIssueNoticeKey        = "scion_issue_notice"
 	ScionCommentIDKey          = "scion_comment_id"
 	ScionIssueCommentEventKey  = "scion_issue_commented"
@@ -232,6 +233,21 @@ func isScionMentionEvent(event *EventPayload) bool {
 
 func IsScionCommentNotice(message Message) bool {
 	return !IsScionRemoteReviewNotice(message) && (ScionIssueNoticeNumber(message) > 0 || ScionReviewNoticeNumber(message) > 0)
+}
+
+// A handoff has no separate discussion post. The same visible event is
+// the unread source for its validated recipients.
+func IsScionHandoff(message Message) bool {
+	return message.Event != nil && message.Event.Key == ScionHandoffEventKey
+}
+
+func ScionHandoffIssue(message Message) int {
+	if !IsScionHandoff(message) {
+		return 0
+	}
+	raw, _ := message.Metadata["handoff_issue"].(string)
+	n, _ := strconv.Atoi(raw)
+	return n
 }
 
 func isScionInboxEvent(message Message) bool {

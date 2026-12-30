@@ -513,7 +513,7 @@ func (h *Handler) deliverScionRemoteResult(ctx context.Context, room apitypes.Ro
 			return errors.New("remote claim changed")
 		}
 		refs, err := scionBranches(ctx, c)
-		if err != nil || refs.tip(task.Target) != task.Revision {
+		if err != nil || refs.Tip(task.Target) != task.Revision {
 			return errors.New("remote target advanced")
 		}
 		issue, err = h.claimRepositoryScionIssue(ctx, c, room, task.MemberID, issue, key, scionWorkInput{Target: task.Target})
@@ -533,7 +533,7 @@ func (h *Handler) deliverScionRemoteResult(ctx context.Context, room apitypes.Ro
 		return err
 	}
 	refs, err := scionBranches(ctx, c)
-	if err != nil || refs.tip(held.target) != held.targetRevision {
+	if err != nil || refs.Tip(held.target) != held.targetRevision {
 		return errors.New("remote target advanced")
 	}
 	dir, err := os.MkdirTemp("", "csgclaw-scion-delivery-")

@@ -102,7 +102,7 @@ func (h *Handler) createScionWork(ctx context.Context, c scionClient, room apity
 		if err != nil {
 			return nil, err
 		}
-		item.Base = refs.tip(refs.Default)
+		item.Base = refs.Tip(refs.Default)
 		if !scionRevision.MatchString(item.Base) {
 			return nil, errors.New("initialize a default branch first")
 		}

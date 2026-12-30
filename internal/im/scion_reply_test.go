@@ -450,3 +450,17 @@ func TestScionLegacyTopicLinksAndGuide(t *testing.T) {
 		t.Fatal("lost team-specific guidance")
 	}
 }
+
+func TestScionRemoteGuidePreservesTeamInstructions(t *testing.T) {
+	for locale, previous := range map[string]string{"zh": copyFirstGuideZH, "en": copyFirstGuideEN} {
+		const custom = "\n\nTeam-specific test policy"
+		room := Room{Type: apitypes.RoomTypeScion, Locale: locale, ScionRepository: "acme/demo", CollaborationGuide: previous + custom}
+		if got := scionCollaborationGuide(room); got != defaultCollaborationGuide(room)+custom || !strings.Contains(got, "room_scion_call") {
+			t.Fatal(got)
+		}
+		room.CollaborationGuide = "Use the release checklist."
+		if got := scionCollaborationGuide(room); got != room.CollaborationGuide {
+			t.Fatal(got)
+		}
+	}
+}

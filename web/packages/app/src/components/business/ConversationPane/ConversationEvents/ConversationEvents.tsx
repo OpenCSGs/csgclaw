@@ -6,7 +6,6 @@ import { Button } from "@/components/ui";
 import {
   formatEventMessage,
   formatMessageTimestampParts,
-  scionCommentEvent,
   type IMConversation,
   type IMMessage,
   type LocaleCode,
@@ -15,6 +14,7 @@ import {
 } from "@/models/conversations";
 import { scionMentionableAgents, scionURL } from "@/models/scion";
 import styles from "./ConversationEvents.module.css";
+import { collaborationEvent } from "./eventPresentation";
 import { countEventSources } from "./eventRows";
 
 type ConversationEventsProps = {
@@ -50,58 +50,49 @@ export function ConversationEvents({
   const grouped = events.length > 1;
 
   function renderEvent(message: IMMessage, index: number) {
-    const issueChange = message.event?.key === "scion_issue_changed";
-    const comment = scionCommentEvent(message);
-    const review = !!comment?.review;
-    const reference = issueChange || comment ? message.event?.title : "";
-    const number = reference && /^#[1-9]\d*$/.test(reference) ? Number(reference.slice(1)) : undefined;
+    const item = collaborationEvent(message, usersById, t);
+    const link = item?.link;
+    const number = link?.number;
     const time = formatMessageTimestampParts(message.created_at, locale, t);
-    const text = formatEventMessage(message, usersById, locale);
+    const text = item?.summary || formatEventMessage(message, usersById, locale);
+    const tooltip = [item && time.tooltip, item?.tooltip || text].filter(Boolean).join(" · ");
     return (
-      <div key={message.id || index} className={`message-event-row ${grouped ? styles.ruled : ""}`}>
-        <div className={styles.text}>
-          <span className={styles.eventSummary} title={text}>
-            {(grouped || inThread || issueChange || comment?.commentID) && time.dateTime && (
-              <time dateTime={time.dateTime} title={time.tooltip}>
-                {inThread ? time.label : time.shortLabel} ·{" "}
-              </time>
+      <div key={message.id || index} className={`message-event-row ${grouped || item ? styles.ruled : ""}`}>
+        <div className={styles.text} data-addressed={!!message.event?.target_ids?.length}>
+          {(grouped || inThread || item) && time.dateTime && (
+            <time dateTime={time.dateTime} title={time.tooltip}>
+              {inThread ? time.label : time.shortLabel} ·
+            </time>
+          )}
+          <span className={styles.sentence} title={tooltip}>
+            <span className={styles.summary}>{text}</span>
+            {item?.preview && (
+              <span className={styles.quote}>
+                {t("collaboration.openQuote")}
+                <span>{item.preview}</span>
+                {t("collaboration.closeQuote")}
+              </span>
             )}
-            {text}
           </span>
-          {scionRoom?.scion_repository && number !== undefined && Number.isSafeInteger(number) && (
-            <span className={styles.link}>
-              {" · "}
+          {scionRoom?.scion_repository && link && number !== undefined && (
+            <>
+              <span aria-hidden>·</span>
               <Button
                 variant="linkColor"
                 size="sm"
                 aria-haspopup="dialog"
                 aria-label={
-                  comment?.commentID
-                    ? t("scionViewCommentFor", {
-                        object: t(review ? "scionReviews" : "scionIssues"),
-                        number,
-                        comment: comment.commentID,
-                      })
-                    : t("taskEntryView") + " #" + number
+                  link.commentID
+                    ? t("scionViewCommentFor", { object: link.object, number, comment: link.commentID })
+                    : t("collaboration.view", { object: link.object, number })
                 }
-                onClick={(event) =>
-                  setSelection({
-                    number,
-                    review,
-                    commentID: comment?.commentID,
-                    title:
-                      typeof message.metadata?.issue_title === "string"
-                        ? message.metadata.issue_title
-                        : t(review ? "scionReviews" : "scionIssues"),
-                    trigger: event.currentTarget,
-                  })
-                }
+                onClick={(event) => setSelection({ ...link, number, trigger: event.currentTarget })}
               >
-                {t(comment?.commentID ? "scionViewComment" : "taskEntryView")}
+                {t("taskEntryView")}
               </Button>
-              {renderThreadAction?.(message)}
-            </span>
+            </>
           )}
+          {item && renderThreadAction?.(message)}
         </div>
       </div>
     );
@@ -136,6 +127,7 @@ export function ConversationEvents({
       />
     ));
 
+  if (!events.length) return null;
   if (!grouped)
     return (
       <>
@@ -143,9 +135,17 @@ export function ConversationEvents({
         {detail}
       </>
     );
-  const total = t("eventUpdates.total", { count: events.length });
-  const separator = t("eventUpdates.separator");
-  const sources = countEventSources(events).map(([source, count]) => t(`eventUpdates.${source}`, { count }));
+
+  const count = events.length;
+  const collaboration = events.some((message) => message.event?.key?.startsWith("scion_"));
+  const preview = !expanded && collaborationEvent(events[count - 1], usersById, t)?.summary;
+  const total = collaboration
+    ? t("collaboration.count", { count })
+    : t("eventUpdates.total", { count }) +
+      countEventSources(events)
+        .map(([source, count]) => t(`eventUpdates.${source}`, { count }))
+        .join(t("eventUpdates.separator"));
+  const summary = preview ? total + " · " + preview : total;
   return (
     <div className={styles.group}>
       <Button
@@ -153,20 +153,12 @@ export function ConversationEvents({
         size="sm"
         className={`${styles.ruled} ${styles.toggle}`}
         data-scroll-anchor-toggle
-        aria-label={total + sources.join(separator)}
+        title={summary}
         aria-expanded={expanded}
         aria-controls={detailsId}
         onClick={() => setExpanded((value) => !value)}
       >
-        <span className={styles.summary}>
-          <span>{total}</span>
-          {sources.map((source, index) => (
-            <span key={source}>
-              {source}
-              {index < sources.length - 1 && separator}
-            </span>
-          ))}
-        </span>
+        <span className={styles.summary}>{summary}</span>
         <ChevronDown aria-hidden size={14} />
       </Button>
       <div id={detailsId} hidden={!expanded} className={styles.details}>

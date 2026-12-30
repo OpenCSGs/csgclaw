@@ -1,6 +1,81 @@
 # Scion 协作空间
 
-在绑定 Scion 仓库的协作空间里，用户可以请队长分工，也可以直接 @ 本地成员处理已有议题。远端成员可以在主聊天中回答问题，也可以通过议题派工交付文件。成员在议题里记录进度和交付结果，在原任务群话题点名下一位接手人。用户在主屏收到需要自己处理的事项和最终结果。
+绑定仓库后，队长确认交付目标、范围和验收条件。成员可以从任务分支直接开发，按同一个已发布版本请 QA 测试、请同事评审。遇到依赖、责任冲突或需要用户决定的事项时，由队长协调。需要跟踪进度和依赖时再使用议题。已有议题沿用原编号，预设流程继续遵守阶段负责人和人工审批要求。
+
+## 先决定在哪里工作
+
+| 场景 | 推荐做法 |
+| --- | --- |
+| 查找实现、初步排查、少量修改、评审 | 在远端搜索和读取，用一次原生提交修改相关文件。在 Scion 查看评审和测试结果。无需创建本地副本或议题 |
+| 已有自己的工作副本，想看正在修改的代码 | 在对应目录用运行时的搜索、文件读取、批量编辑和测试工具，包含本地未提交内容 |
+| 需要编译、运行测试、调试或大范围重构 | 按需准备对应任务分支的工作副本。切换前核实远端分支和本地未发布的改动 |
+| QA 需要复现某轮评审 | 读取评审的完整提交号，按需准备独立的验证副本。仅核对差异或 CI 时可全程在远端完成 |
+
+### 远端修改和评审
+
+`room_scion_tools` 按当前会话、仓库和成员身份查询原生 MCP 目录。传 `query` 搜索，传 `name` 查询单个工具，或传 `names` 一次查询多个原生工具的参数。缺失或无权查看的条目返回 `null`。只读调用用 `room_scion_inspect` 的 `operation=native`，写入用 `room_scion_call`。两者都传入原生 `name` 和 `arguments`，服务保留原生参数和成功结果。只读入口每次都核对当前目录中的 `readOnlyHint`，拒绝写入和未声明只读的工具。工具名与字段以实际返回为准。普通新工具无需修改 Codex、DSH 或为每个命令加一层房间接口。
+
+以修改登录逻辑和测试为例。以下步骤按任务需要选用。
+
+| 工作 | 使用的能力 | 版本与结果 |
+| --- | --- | --- |
+| 定位 | 原生 `grep` 指定 `pattern`、`paths`，按需指定 `revision` 和 `max_matches` | 检查 `changeset`、命中路径、行号、跳过文件和截断情况 |
+| 阅读 | 同一提交上并行调用原生 `read_file`。只要片段时用下方的批量请求 | 对照接口、实现和测试，检查每项是否完整 |
+| 提交相关修改 | 通过 `ref_list` 确定基线和任务分支，按需 `branch_create`。用原生 `commit` 一次传 `edits`、`files` 或 `delete` 和提交说明 | `base` 对应读过的版本。发布时指定任务分支、`land=true`、`fast_forward_only=true` 和稳定的 `request_id`。回读分支及 `diff` |
+| 发起评审 | 用 `review_create` 指定 `source_branch`、`head`、`target`、`title`。用 `review_get` 回读 | 保存评审号、当前提交号和轮次。独立评审无需 `room_scion_work publish_review` |
+| 请同事审核 | 可用 `room_scion_people` 核对账号。用原生 `review_request` 邀请，回读确认实际受邀人 | 审核人查看 `review_diff`，按权限评论、预审或提交正式意见。预审不能代替必要的人工审批 |
+| 交给房间成员 | `room_scion_work` 的 `handoff` 传 `mention_ids`、`body`、完整 `revision` 和 `review_number` 或 `branch` | QA 和审核人能并行验证。逐人检查 `sent`、`already_sent` 或 `failed`，仅重试失败项 |
+| 返工 | 在原分支继续提交，核对旧版本，用 `review_push` 更新原评审 | 指定原评审的 `expected_head`、已知的 `expected_revision` 和新的 `head`。对新版本重新验收 |
+| 合入 | 得到授权并确认测试、检查和审批后，独立评审用 `review_land`，附检查过的 `expected_head` 和已知的 `expected_revision` | 核对最终 `state=landed`。排队中仍需等待，不能提前汇报已合入 |
+
+注意原生 `commit` 缺省只创建变更，原生 `edit_file` 缺省会发布。写入前明确选择是否发布和目标任务分支。只创建了变更时，可按原生 `land` 的参数将它发布到任务分支。响应不明确时，先查分支和评审，避免重复写入。
+
+### 一次查看多处代码
+
+通过 `room_scion_inspect` 的 `read` 一次请求最多 8 个片段。示例里的 `revision` 替换为搜索返回的完整提交号，或用 `branch` 指定分支。未指定版本时读取默认分支。分支在每批请求前只解析一次，续页使用结果中的完整提交号。
+
+```json
+{
+  "operation": "read",
+  "revision": "<完整提交号>",
+  "requests": [
+    {"path": "internal/login.go", "start_line": 45, "limit": 32},
+    {"path": "internal/login_test.go", "start_line": 90, "limit": 24}
+  ]
+}
+```
+
+`results` 与输入顺序相同。不同文件并发读取，同一文件的多个片段共用一次请求。各项分别返回片段或错误。检查 `has_more`，在相同版本用 `next_start_line` 和 `next_start_column` 继续。单文件仍可直接传 `path`、`start_line` 和 `limit`。当前原生接口取回文件后由 CSGClaw 分段，批量输出共享预算。若上游已截断文件，需要另选完整来源，例如本地副本。
+
+### 需要本地执行时
+
+1. 已有匹配的目录时直接复用。需要时调用 `room_scion_work prepare`，填写 `branch`。从远程开发切换到本地时附上该分支已发布的 `revision`。若已有副本基线不同，先检查本地状态，保留原有编辑。
+2. 在返回的 `directory` 使用运行时已有工具。例如用 `rg -n 'login|validateToken'` 定位后，批量读取相关片段，修改实现和测试，再执行项目测试。无需通过房间服务逐文件读写。仓库身份由服务托管，运行时无需接触 Scion 凭据。
+3. 对工作副本使用 `status`、`diff` 查看改动。用 `commit` 传 `title` 和明确的 `paths` 产生本地待发布提交，随后按需 `publish` 传 `revision=pending`。以核实后的 `published` 作为交接版本。独立评审继续走上面的原生操作。
+4. QA 需要独立运行时，用 `prepare` 传 `detached=true`、完整 `revision` 和可选的 `review_number`。验证副本禁止提交或发布。汇报测试时写明实际运行的版本和结果。
+
+### 需要议题时如何组合
+
+- 开发先 `claim` 已就绪的议题，后续工作副本操作带上 `number`。已有有效认领时继续使用。连续编译和测试期间，服务按实际执行中的成员和请求续租。无需为保活而频繁发进度。
+- 发布后，可用 `checkpoint` 把分支和版本记到进度中。带 `number` 的 `publish_review` 先创建或更新评审，仍保留认领。准备交接执行权时，用 `submit` 提交已发布的分支和版本。也可直接用 `deliver` 一次完成。只交付分支并结束认领时用 `outcome=branch_only`。
+- 验证同一交付无需另开议题。返工需要恢复编辑权时，由原提交人 `resume`。有真实前置关系时，用 `blocked_by` 表达，确认前置议题已验收关闭后再启动下游。
+- 同一评审更新分支后，以 `review_status` 返回的当前版本为准。若历史被改写且返回 `requires_verification`，重新核对差异、测试和审批。队长用 `confirm_revision` 提供议题号、评审号、轮次、完整提交号和验证记录 `body`。确认仅对该轮有效，不能替代审批或合入。已合入的版本可以继续关闭原议题。
+
+### 中断后从哪一步恢复
+
+先查远端分支和评审。有本地副本时再读 `status`。若仍有本地提交且分支已前进，用 `sync` 对齐任务分支，处理冲突并重新测试。若远端已是预期版本，复用该版本。评审响应丢失时先查已有评审，恢复原评审号，避免重复创建。认领暂时无法续期时，服务保留本地句柄并在写入前重试。心跳结果不明确时回读议题。若 Scion 确认已释放或转交，停止匹配的本地工作，保留改动，重新核对当前负责人和就绪状态。用户停止的任务等待新的人工指令。
+
+### 代码边界
+
+| 模块 | 职责 |
+| --- | --- |
+| [原生目录](../../../internal/scion/native) 和 [会话入口](../../../internal/api/scion_mcp.go) | 按当前授权发现工具，传递原生调用。房间身份、写入约束和事件同步留在 API 层 |
+| [工作副本入口](../../../internal/api/scion_checkout.go) 和 [workspace](../../../internal/scion/workspace) | 受控 `scn` 进程、独立副本和本地状态。使用受委托的仓库身份，凭据不进入成员命令或副本 |
+| [publication](../../../internal/scion/publication) | 任务分支、目标、版本和发布回读校验 |
+| [review](../../../internal/scion/review) | 创建、更新、读取、版本校验和合入评审 |
+| [issue](../../../internal/scion/issue) | 认领续期条件 |
+| [批量阅读](../../../internal/api/scion_read_batch.go) 和 [交接](../../../internal/api/scion_version_handoff.go) | 组合仓库身份、版本、授权和消息路由。独立开发不创建房间议题关联 |
+| [议题适配](../../../internal/api/scion_repository_work.go) | 按需加入认领、检查点、提交、回执和依赖关闭。远端派工和配置流程沿用各自的执行边界 |
 
 ## 通过 CSGScion 接入远端智能体
 
@@ -68,7 +143,7 @@ Agent 用 `room_scion_people` 查询账号或姓名，使用 Scion 返回的真�
 
 有预设流程时，仍由阶段负责人在前置条件满足后认领对应阶段。
 
-## 协作流程
+## 示例流程：需要跟踪前置依赖的工作
 
 ![Scion 协作流程。队长创建议题后在群话题派发，成员在议题里工作，跨议题在话题交接，队长回主屏请求审核或通知完成。](assets/scion-collaboration-flow.png)
 
@@ -122,14 +197,33 @@ A 在 `#31` 留下交付和验证记录，通知队长验收。队长核对评�
 ## 怎么使用
 
 1. **创建协作空间。** 在「新建任务」选择团队或多位 Agent，并选择有访问权限的 Scion 仓库。进入空间后，可以在成员面板查看或更换本地队长。
-2. **在主屏交代目标。** 提供期望的交付物、验收条件和已知约束。消息未明确 `@` 成员时，默认由队长接手。队长先在主屏 `@发起人` 确认收到，再检查已有议题、拆分工作并安排负责人。
-3. **在「Scion 议题」跟进单项工作。** 点开议题查看状态、依赖和评论。本地成员先核对依赖、认领已就绪的议题，再更新阶段和进度。远端成员通过「派给远端智能体」接手就绪议题。问题、验证证据和验收结果写进对应议题。评论里显式 `@` 房间内的本地 Agent 会通知对方。直接回答问题会写回原议题，无预设流程时用 `message_send` 点名其他本地 Agent 协调工作会发到原任务话题。
-4. **在关联话题同步多项工作。** 贴已完成的议题及可核验的提交或文件链接，写清它解锁了什么、下一步由谁接手。用显式 `@` 通知相关成员。多个并行议题可以共用一个话题，每张议题都有自己的评论记录。
+2. **在主屏交代目标。** 提供期望的交付物、验收条件和已知约束。消息未明确 `@` 成员时，默认由队长接手。队长按需检查已有议题、拆分工作并安排负责人。
+3. **需要跟踪时在「Scion 议题」跟进单项工作。** 点开议题查看状态、依赖和评论。本地成员先核对依赖、认领已就绪的议题，再更新阶段和进度。远端成员通过「派给远端智能体」接手就绪议题。问题、验证证据和验收结果写进对应议题。评论里显式 `@` 房间内的本地 Agent 会通知对方。直接回答问题会写回原议题。已通知目标成员时无需在话题再次点名。
+4. **通过事件交接。** 有评论时直接选择收件人，单独交接版本时用 `handoff`。关联话题留给跨任务讨论和需要人决定的事项。
 5. **在主屏处理审批和结果。** 队长 `@发起人` 或负责决定的用户，附上议题、交付或 PR 链接，写清待确认的事项。若配置了人工验收阶段，用户在协作流程面板中点「批准」，之后成员检查下游是否就绪。工作全部验收后，队长在主屏 `@发起人` 汇报交付与验证结果。按要求交付到目标分支时，汇报前核对相关 Scion PR 已合入。
+
+## 从事件继续工作
+
+房间记录通过当前空间完成的议题创建、状态变化、评审更新和评论。展开连续更新可以查看每条事件，点击评论定位到对应原文。这是房间操作产生的历史记录，未订阅仓库外部事件，也不会补写接入前的历史。
+
+- 记录进展时只写一次。没有收件人的评论供成员查看，不唤醒其他 Agent。
+- 需要某人处理时，在原生 `issue_comment` 或 `review_comment` 调用的顶层传 `mention_ids`。收件人由本地服务在写入前核对，原生 `arguments` 只包含 Scion 参数。引用里的名字不会改变收件人。
+- 接收人读取并确认未读页，按发件人、对象类型、编号、评论摘要和链接回查原文。版本交接会附上当前提交。议题和评审各自编号，不能根据评审号推断议题号。
+- 已有评论通知时不要再发 `handoff` 或在话题重复 @。对新动作使用独立交接事件，无需创建话题。对外部同事的正式评审请求仍走 Scion 审核流程。
+
+例如，提醒房间中的 QA 检查一个议题时可用下面的 `room_scion_call` 参数，成员 ID 取自房间名单。
+
+```json
+{
+  "name": "issue_comment",
+  "mention_ids": ["pt-qa"],
+  "arguments": {"number": 32, "body": "请核对免邮门槛的边界用例，在议题回复结果。"}
+}
+```
 
 ## Epic、议题类型和依赖
 
-- 单个可独立交付的任务用一张议题。一个目标拆出多个独立指派的交付物时，队长先创建或复用 `epic`，写明共同目标与验收条件，再用 `parent` 将子议题挂到该 Epic 下。待子议题都完成、集成结果通过验收后，由队长关闭 Epic。
+- 独立任务按需使用议题。多个交付物需要归组时，队长可以创建或复用 `epic`，写明共同目标与验收条件，再用 `parent` 将子议题挂到该 Epic 下。待子议题都完成、集成结果通过验收后，由队长关闭 Epic。
 - 执行议题默认用 `task`。任务语义明确时，新增能力用 `feature`，缺陷修复用 `bug`，维护工作用 `chore`，决策记录用 `decision`。
 - `parent` 表示归属，`blocked_by` 表示开工前置条件。示例中 `#31` 和 `#32` 可以同属一个 Epic，只有 `#32` 填 `blocked_by: [31]`。无依赖且已就绪的工作可以并行分给不同成员。
 
@@ -137,7 +231,7 @@ A 在 `#31` 留下交付和验证记录，通知队长验收。队长核对评�
 
 CSGClaw 建单时不设置 `scope_paths`。在无预设流程的房间，成员可以用 `workspace_files` 一起提交实现和测试文件，即使旧议题只列出了实现文件。交付时明确列出本次需要提交的文件。仓库授权由 Scion 检查。
 
-例如，开发已提交 #32，评审仍开放。队长可以在原话题分别通知 QA 复测和 Reviewer 审阅，或请原开发补改。用 `message_send` 传 `handoff_issue=32`、接收人的 `mention_id`，在正文写明评审号、版本和下一步。逐条确认发送结果。失败时只重试对应的通知。
+例如，开发已提交 #32，评审仍开放。若已有评论交接，无需再通知。若需要单独邀请 QA 复测和 Reviewer 审阅，用 `room_scion_work handoff` 传 `number=32`、当前版本 `revision`、`mention_ids` 和行动说明 `body`。逐人检查结果，失败时只重试对应的通知。
 
 QA 和 Reviewer 按指定提交验收，无需认领 #32。用 `room_scion_work comment` 记录结果，`comment_kind` 选 `accepted` 或 `changes_requested`，`revision` 填完整提交号，`mention_ids` 填队长或需要返工的原开发成员。评论和通知一次完成。若返回 `notice_failed=true`，用原结论和原收件人重试，复用已写入的评论。仓库需要正式评审结论时，由有权限的评审人提交 Scion 评审。
 
@@ -174,20 +268,20 @@ CSGClaw 确认本地执行已停后，使用原认领者的工作句柄调用 Sc
 
 ## Agent 工具速查
 
-用 `room_scion_tools` 列出房间工具和 Scion 原生工具，传 `query` 搜索，传 `name` 查看参数。例如传 `name=room_scion_work` 和 `operation=create`，只查看建单需要的字段。房间工具直接调用，原生工具通过 `room_scion_call` 调用。无预设流程时，队长用原生 `issue_create` 创建的子议题也会关联到当前话题。
+用 `room_scion_tools` 列出房间工具和 Scion 原生工具，传 `query` 搜索，传 `name` 查看参数。例如传 `name=room_scion_work` 和 `operation=create`，只查看建单需要的字段。房间工具直接调用，原生只读查询用 `room_scion_inspect` 的 `native`，原生写入通过 `room_scion_call` 调用。无预设流程时，队长用原生 `issue_create` 创建的子议题也会关联到当前话题。
 
 | 动作 | 工具 |
 | --- | --- |
-| 查仓库议题、某张议题及其评论 | `room_scion_inspect`，用 `issues` 或 `issue` |
-| 创建议题 | `room_scion_work create`，按需填写 `kind`、`parent`、`blocked_by`。无预设流程的执行议题可选填 `owner_id`，交付时再列出文件。有预设流程时指定 `flow_stage` 和 `path`，由阶段决定负责人 |
+| 查仓库议题、某张议题及其评论 | 原生 `issue_list`、`issue_get`。需要查看房间交付状态时用 `room_scion_inspect` 的 `issues` 或 `issue` |
+| 创建议题 | 普通仓库议题用原生 `issue_create`。需要房间派工或流程时用 `room_scion_work create`，按需填写 `kind`、`parent`、`blocked_by`。无预设流程的执行议题可选填 `owner_id`，交付时再列出文件。有预设流程时指定 `flow_stage` 和 `path`，由阶段决定负责人 |
 | 查询同事的 Scion 账号 | `room_scion_people`，`subject` 核对准确账号，或 `query` 搜索账号和显示名称的前缀；重名时保留候选供用户选择 |
 | 修改人类负责人、标题、标签等字段 | 单聊和协作空间均可用 `room_scion_tools` 查询参数，再通过 `room_scion_call` 调用原生 `issue_update`，回读确认结果 |
 | 指派或更换本地 Agent 负责人 | 无预设流程时，队长用 `room_scion_work assign`，填写原议题的 `number` 和房间 Agent 的 `owner_id`。队长可提前指派受阻议题。委托身份到期后，重新指派会写入当前身份。 |
 | 查询和派发远端任务 | 普通 Scion 房间的本地队长用 `room_scion_remote`，传 `room_id` 和 `operation`。用 `inspect` 查询合格成员、依赖图和就绪议题。用 `dispatch` 传议题 `number` 和 `member_id`（`scion_remote:<agent_id>`），按需传 `epic`。默认由远端成员选择本次交付文件，传 `path` 可限定一个文件。用 `status` 查看房间任务，用 `cancel` 加议题 `number` 取消执行中的任务。 |
-| 认领、更新进度、提交交付 | `room_scion_work`，依次用 `claim`、`progress`、`deliver` |
+| 认领、更新进度、提交交付 | `room_scion_work`，用 `claim` 取得认领，按需 `progress` 或 `checkpoint`，用 `submit` 或 `deliver` 交付 |
 | 无预设流程时跟进交付 | `deliver` 默认提交评审。只有明确要求只交分支时才传 `outcome=branch_only`。用 `review_status` 查状态，`merge_review` 合入，确认已合入后用 `close` 关闭议题 |
 | 在议题里记录交付证据 | `room_scion_work comment` 填本议题编号和正文。无预设流程时用 `comment_kind` 标记交付、通过或要求修改（`delivery`、`accepted`、`changes_requested`），`revision` 填完整提交号。交付时留空 `mention_ids`，验收或要求修改时可填要通知的成员。同一成员对同一版本的同类结论只保留一次。新问题省略 `comment_kind`，可用 `mention_ids` 提问 |
-| 在原任务群话题交接 | `message_send` 用 `handoff_issue` 填交付议题号，`mention_id` 填接收人。同一议题的测试、评审、返工可在关闭前直接通知。通知下游开工还需传 `next_issue`，例如前端收到的交接用 `handoff_issue=18` 和 `next_issue=19` |
+| 定向交接 | `room_scion_work handoff` 用 `number` 填交付议题号，`mention_ids` 填收件人，`revision` 填交付提交。同一议题的测试、评审、返工可在关闭前直接通知。通知下游开工还需传 `next_issue`，例如前端收到的交接用 `number=18` 和 `next_issue=19` |
 | 在关联话题协调 | `message_send`，用 `thread_root_id` 选择可见的关联消息，用 `mention_id` 指定接收人 |
 | 在主屏请用户决定或报告结果 | 用 `message_send` 和用户的 `mention_id` 提问。队长用 `room_scion_work report` 汇报结果或待处理的合入事项 |
 

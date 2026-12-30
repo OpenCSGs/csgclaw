@@ -892,8 +892,11 @@ func TestScionBranchOnlyReviewAcceptsVerifiedSuccessor(t *testing.T) {
 	if err := f.Call(t.Context(), "review_push", map[string]any{"number": 1, "expected_head": original, "head": next}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := call("review_status", ""); err == nil {
-		t.Fatal("accepted an unverified successor ancestry")
+	if result, err := call("review_status", ""); err != nil || !result.(scionDeliveryReview).RequiresVerification {
+		t.Fatal("did not expose an unverified successor for rechecking", err)
+	}
+	if _, err := call("merge_review", next); err == nil {
+		t.Fatal("merged an unverified successor")
 	}
 	f.predecessor = original
 	f.branches["feature"] = strings.Repeat("f", 66)

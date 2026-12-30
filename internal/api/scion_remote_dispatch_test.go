@@ -190,7 +190,7 @@ func TestScionRemoteReviewWakesOnlyCoordinator(t *testing.T) {
 			request := roomtask.TurnContextRequest{RoomID: room.ID, ParticipantID: lead, SourceID: msg.ID}
 			turn, err := h.roomSceneContext(live, request)
 			if err != nil || turn.Skip || !turn.ScionCoordinator || !strings.Contains(turn.TurnJSON, result.Commit) ||
-				!strings.Contains(turn.TurnJSON, fmt.Sprintf(`"review_number":%d`, result.Review)) || !strings.Contains(turn.TurnJSON, "handoff_issue") {
+				!strings.Contains(turn.TurnJSON, fmt.Sprintf(`"review_number":%d`, result.Review)) || !strings.Contains(turn.TurnJSON, "handoff with mention_ids") || strings.Contains(turn.TurnJSON, "message_send") {
 				t.Fatalf("coordinator did not receive review context: %+v %v", turn, err)
 			}
 			if replay, err := h.roomSceneContext(live, request); err != nil || !replay.Skip {

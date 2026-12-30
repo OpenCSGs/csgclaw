@@ -180,13 +180,16 @@ func (p *ContextProjector) Project(conversationID string, current PrivateTurnCon
 	}
 	if current.ScionWorkspace && (current.Role != TurnRoleDirect || forceFull) {
 		out.WriteString(scionInstructions(current.Role))
-		out.WriteString(scionFileReadInstructions)
 		if current.Role == TurnRoleDirect || current.Role == TurnRoleScion {
+			out.WriteString(scionFileReadInstructions)
+			if !current.ScionFlow {
+				out.WriteString(scionRepositoryDeliveryInstructions)
+			}
 			out.WriteString(scionIssueManagementInstructions)
 		}
 		if current.Role == TurnRoleScion {
 			if !current.ScionFlow {
-				out.WriteString(scionRepositoryDeliveryInstructions)
+				out.WriteString(scionTrackedDeliveryInstructions)
 			}
 			if current.ScionCoordinator {
 				out.WriteString(scionCoordinatorInstructions)

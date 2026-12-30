@@ -38,6 +38,9 @@ func (h *Handler) notifyScionReassignment(ctx context.Context, room apitypes.Roo
 		}
 	}
 	h.scionIssueEvent(room, actor, issue.Number, "assigned", in.SourceID, issue.Title, member)
+	if h.participantBridgeTargetForRoomMember(actor).matches(member) {
+		return nil
+	}
 	args := map[string]any{"room_id": room.ID, "handoff_issue": issue.Number, "mention_id": member, "content": start}
 	if err := h.prepareScionHandoff(ctx, args, actor); err != nil {
 		return fmt.Errorf("assignment saved but the issue is not ready for handoff: %w", err)
@@ -70,6 +73,12 @@ func (h *Handler) sendScionTaskNotice(room apitypes.Room, actor, target, topic, 
 // A handoff is a normal, Agent-authored thread message. An issue notice that
 // triggered this turn must not redirect this explicit send back to Scion.
 func (h *Handler) prepareScionHandoff(ctx context.Context, args map[string]any, actor string) error {
+	return h.checkScionHandoff(ctx, args, actor, true)
+}
+
+// Only an explicit discussion post needs a topic. Event delivery still
+// checks dependencies, ownership, stop state and the current revision.
+func (h *Handler) checkScionHandoff(ctx context.Context, args map[string]any, actor string, post bool) error {
 	number, err := strconv.Atoi(fmt.Sprint(args["handoff_issue"]))
 	room, ok := h.im.Room(platformText(args, "room_id"))
 	if err != nil || number <= 0 || !ok || !room.IsScion() || room.Archived {
@@ -117,6 +126,9 @@ func (h *Handler) prepareScionHandoff(ctx context.Context, args map[string]any, 
 		if err != nil {
 			return err
 		}
+		if expected := platformText(args, "handoff_revision"); expected != "" && expected != revision {
+			return errors.New("the handoff version changed. Refresh the issue before notifying anyone")
+		}
 		if revision == "" && latestScionProgress(issue).Commit != "" && !h.participantBridgeTargetForRoomMember(actor).matches(room.CoordinatorID) {
 			return fmt.Errorf("issue #%d has an unconfirmed file. Verify it and deliver the existing branch before handing it off", number)
 		}
@@ -124,7 +136,7 @@ func (h *Handler) prepareScionHandoff(ctx context.Context, args map[string]any, 
 			if issue.State != "closed" || issue.Reason != "completed" || revision == "" {
 				return fmt.Errorf("finish review and close #%d before assigning #%d", number, next)
 			}
-			if linked := h.im.ScionIssueTopic(room.ID, next); linked != "" && linked != topic {
+			if linked := h.im.ScionIssueTopic(room.ID, next); post && linked != "" && linked != topic {
 				return errors.New("the next issue belongs to another task topic")
 			}
 			issue, err = scionGet(ctx, c, next)
@@ -160,6 +172,9 @@ func (h *Handler) prepareScionHandoff(ctx context.Context, args map[string]any, 
 				break
 			}
 		}
+	}
+	if !post {
+		return nil
 	}
 	if topic == "" {
 		return errors.New("choose the task's conversation topic with thread_root_id")

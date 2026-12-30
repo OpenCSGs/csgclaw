@@ -134,6 +134,9 @@ func testScionMCPNativeTools(t *testing.T, direct bool) {
 				return platformToolFailure(fmt.Errorf("permission_denied dev-fixture")), nil
 			}
 			if name == "issue_comment" || name == "review_comment" {
+				if strings.Contains(string(req.Params.Arguments), "mention_ids") {
+					t.Error("leaked room routing to Scion")
+				}
 				return &mcp.CallToolResult{StructuredContent: map[string]any{"id": 21, "body": "checked"}}, nil
 			}
 			if name == "issue_update" || name == "issue_get" {
@@ -221,6 +224,22 @@ func testScionMCPNativeTools(t *testing.T, direct bool) {
 	if got := run(scionMCPRequest{name: "new_read_11"}).(*mcp.Tool); got.InputSchema == nil || !got.Annotations.ReadOnlyHint {
 		t.Fatal(got)
 	}
+	lookup := func(readOnly bool) {
+		t.Helper()
+		result, err := h.scionTools(ctx, agentID, map[string]any{"room_id": room.ID, "names": []any{"new_read_00", "new_read_11", "commit", "missing"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		schemas := result.(map[string]*mcp.Tool)
+		if len(schemas) != 4 || schemas["missing"] != nil || schemas["new_read_11"] == nil || schemas["new_read_00"] == nil || (schemas["commit"] == nil) != readOnly {
+			t.Fatal(schemas)
+		}
+	}
+	lookup(false)
+	if _, err := h.scionMCP(ctx, agentID, room.ID, scionMCPRequest{name: "commit", arguments: json.RawMessage("{}"), readOnly: true}); err == nil {
+		t.Fatal("read-only discovery must reject mutations even for a writable member")
+	}
+	run(scionMCPRequest{name: "new_read_11", arguments: json.RawMessage("{}"), readOnly: true})
 	commit := scionMCPRequest{name: "commit", arguments: json.RawMessage(`{"files":[{"id":9007199254740993,"content":"首页"}]}`)}
 	result := run(commit).(*mcp.CallToolResult)
 	if result.Content[0].(*mcp.TextContent).Text != "commit" || result.StructuredContent.(map[string]any)["tool"] != "commit" {
@@ -237,6 +256,18 @@ func testScionMCPNativeTools(t *testing.T, direct bool) {
 		event := updated.Messages[len(room.Messages)+i]
 		if event.Event == nil || event.Event.Key != key || event.Metadata[im.ScionCommentIDKey] != "21" || event.RoomSequence != 0 {
 			t.Fatalf("unexpected native comment event: %+v", event)
+		}
+	}
+	if !direct {
+		input := scionMCPRequest{name: "issue_comment", arguments: json.RawMessage(`{"number":8,"body":"checked"}`), mentionIDs: []string{"outsider"}}
+		if _, err := h.scionMCP(ctx, agentID, room.ID, input); err == nil {
+			t.Fatal("accepted a recipient outside the room")
+		}
+		input.mentionIDs = []string{"manager"}
+		run(input)
+		after, _ := h.im.Room(room.ID)
+		if len(after.Messages) != len(updated.Messages)+2 || !im.IsScionCommentNotice(after.Messages[len(after.Messages)-1]) {
+			t.Fatal("expected one public event and one addressed notification")
 		}
 	}
 	// Human colleagues need not be room members. Replacement, addition,
@@ -273,6 +304,7 @@ func testScionMCPNativeTools(t *testing.T, direct bool) {
 		t.Fatal("outsider obtained catalog")
 	}
 	grant("read")
+	lookup(true)
 	if got := run(scionMCPRequest{}).([]string); len(got) != 13 || slices.Contains(got, "commit") {
 		t.Fatal(got)
 	}
@@ -302,4 +334,31 @@ func TestScionMCPBoundConversationRequired(t *testing.T) {
 			t.Fatal("allowed cross-room call", name)
 		}
 	}
+}
+
+func TestScionNativeWritePolicy(t *testing.T) {
+	h, room, c := repositoryTestRoom(t)
+	check := func(name, args string, wantError bool) {
+		t.Helper()
+		err := h.checkScionNativeWrite(t.Context(), c, room, scionMCPRequest{name: name, arguments: json.RawMessage(args)})
+		if (err != nil) != wantError {
+			t.Fatalf("%s %s: %v", name, args, err)
+		}
+	}
+	check("edit_file", `{}`, true)
+	check("edit_file", `{"land":false}`, false)
+	check("commit", `{"files":[]}`, false)
+	check("commit", `{"land":true,"branch":"trunk"}`, true)
+	check("land", `{"branch":"work"}`, false)
+	check("land", `{"branch":"trunk","land":false}`, true)
+	check("land", `{"dry_run":true}`, false)
+	check("issue_claim", `{}`, true)
+	check("future_tool", `{"option":true}`, false)
+	check("review_land", `{"number":6}`, true)
+	args := fmt.Sprintf(`{"number":6,"expected_head":%q}`, c.branches["work"])
+	check("review_land", args, false)
+	room.ScionWork = []apitypes.ScionWorkItem{{Number: 123, Review: 6}}
+	check("review_land", args, true)
+	check("review_push", args, true)
+	check("review_diff", args, false)
 }

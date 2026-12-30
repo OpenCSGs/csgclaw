@@ -57,6 +57,10 @@ func browseScionForAgent(ctx context.Context, c scionClient, op, revision, path 
 }
 
 func scionTextPage(text scionText, r scionReadRange) (scionReadPage, error) {
+	return scionTextPageWithin(text, r, scionPageBytes)
+}
+
+func scionTextPageWithin(text scionText, r scionReadRange, budget int) (scionReadPage, error) {
 	if text.Content == nil || text.Truncated {
 		return scionReadPage{}, errors.New("Scion did not return the complete source text. Report the missing file content before proceeding")
 	}
@@ -88,7 +92,7 @@ func scionTextPage(text scionText, r scionReadRange) (scionReadPage, error) {
 	if s == "" && r.StartColumn > 1 {
 		return scionReadPage{}, errors.New("start_column exceeds the requested line")
 	}
-	end, remaining, lineNum := 0, scionPageBytes, r.StartLine
+	end, remaining, lineNum := 0, budget, r.StartLine
 	for line := range strings.Lines(s) {
 		if lineNum-r.StartLine >= r.Limit || len(line) > remaining {
 			break
@@ -105,12 +109,12 @@ func scionTextPage(text scionText, r scionReadRange) (scionReadPage, error) {
 	if end == 0 && s != "" {
 		// A single oversized line still has to make progress. Columns
 		// count Unicode characters, so a retry never splits a rune.
-		end = min(len(s), scionPageBytes)
+		end = min(len(s), budget)
 		for {
 			for end < len(s) && !utf8.RuneStart(s[end]) {
 				end--
 			}
-			if scionEncodedSize(s[:end]) <= scionPageBytes {
+			if scionEncodedSize(s[:end]) <= budget {
 				break
 			}
 			end /= 2

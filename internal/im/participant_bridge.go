@@ -943,6 +943,15 @@ func shouldNotifyParticipant(room Room, sender User, message Message, participan
 		if room.Flow == nil && !humanRole(strings.ToLower(strings.TrimSpace(sender.Role))) && !IsScionCommentNotice(message) && message.Event == nil {
 			return message.ScionRecipientID != "" && canonicalIMUserID(message.ScionRecipientID) == userID
 		}
+		if IsScionHandoff(message) || isScionMentionEvent(message.Event) {
+			// Never route on a quoted @ or markup in remote comment text.
+			for _, id := range message.Event.TargetIDs {
+				if canonicalIMUserID(id) == userID {
+					return true
+				}
+			}
+			return false
+		}
 		if len(message.Mentions) > 0 || IsScionCommentNotice(message) {
 			return messageMentionsParticipant(message, participantID)
 		}

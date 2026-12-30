@@ -10,30 +10,14 @@ import (
 	"strings"
 
 	"csgclaw/internal/apitypes"
+	"csgclaw/internal/scion/publication"
 	"csgclaw/internal/taskcore"
 )
 
-type scionRefs struct {
-	Default  string `json:"default_branch"`
-	Branches []struct {
-		Name   string `json:"name"`
-		Commit string `json:"changeset"`
-	} `json:"branches"`
-}
-
-func (refs scionRefs) tip(name string) string {
-	for _, b := range refs.Branches {
-		if b.Name == name {
-			return b.Commit
-		}
-	}
-	return ""
-}
+type scionRefs = publication.Refs
 
 func scionBranches(ctx context.Context, c scionClient) (scionRefs, error) {
-	var refs scionRefs
-	err := c.Call(ctx, "ref_list", map[string]any{"kind": "branches"}, &refs)
-	return refs, err
+	return publication.Read(ctx, c)
 }
 
 // New rooms pin the base at approval. Never attach a retry to an unrelated
@@ -46,7 +30,7 @@ func ensureScionBranch(ctx context.Context, c scionClient, t taskcore.Task) erro
 	if !scionRevision.MatchString(t.ScionBase) || t.ScionBranch == refs.Default || !strings.HasPrefix(t.ScionBranch, "task/csgclaw-") {
 		return errors.New("invalid Scion work branch")
 	}
-	if tip := refs.tip(t.ScionBranch); tip != "" {
+	if tip := refs.Tip(t.ScionBranch); tip != "" {
 		if tip != t.ScionBase && tip != t.ScionCommit {
 			return fmt.Errorf("Scion branch %s has moved. Check the latest checkpoint", t.ScionBranch)
 		}
@@ -133,6 +117,7 @@ type scionEntry struct {
 	Size int64  `json:"size"`
 }
 type scionText struct {
+	Revision  string  `json:"revision,omitempty"`
 	Content   *string `json:"content"`
 	Binary    bool    `json:"binary"`
 	Truncated bool    `json:"truncated"`
@@ -161,6 +146,10 @@ func browseScion(ctx context.Context, c scionClient, op, revision, file string) 
 		if err := c.Call(ctx, "read_file", args, &text); err != nil {
 			return nil, err
 		}
+		if text.Revision != "" && text.Revision != revision {
+			return nil, errors.New("unexpected Scion file revision")
+		}
+		text.Revision = "" // Returned once in the outer response.
 		if text.Path != file {
 			return nil, errors.New("unexpected Scion file path")
 		}
@@ -278,7 +267,7 @@ func (h *Handler) handleScionOpenReview(w http.ResponseWriter, r *http.Request) 
 		roomTaskError(w, err)
 		return
 	}
-	if refs.tip(req.Target) == "" || refs.tip(t.ScionBranch) != req.Commit {
+	if refs.Tip(req.Target) == "" || refs.Tip(t.ScionBranch) != req.Commit {
 		http.Error(w, "check source and target branches before opening a review", 409)
 		return
 	}

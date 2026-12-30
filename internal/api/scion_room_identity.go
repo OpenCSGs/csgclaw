@@ -10,6 +10,7 @@ import (
 
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/apps"
+	"csgclaw/internal/scion/publication"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -36,7 +37,7 @@ func usesScionAgentIdentity(room apitypes.Room) bool {
 }
 
 func scionIdentityRepoKey(repo string) string {
-	return strings.TrimPrefix(repo, "user/")
+	return publication.RepositoryKey(repo)
 }
 
 func (h *Handler) scionRoomAgentID(member string) string {

@@ -98,7 +98,7 @@ func (h *Handler) PublishParticipantEvent(evt im.Event) {
 }
 
 func participantMessageReset(message im.Message) (string, bool, error) {
-	if im.IsScionCommentNotice(message) {
+	if im.IsScionCommentNotice(message) || im.IsScionHandoff(message) {
 		return "", false, nil
 	}
 	return newConversationCommandReason(message.Content)

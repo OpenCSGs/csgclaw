@@ -661,7 +661,8 @@ export function threadViewKey(thread: ThreadView | null | undefined): string {
 }
 
 export function formatThreadReplyCount(count: number | null | undefined, t: TranslateFn): string {
-  return t("threadReplies", { count: Number(count) || 0 });
+  const total = Number(count) || 0;
+  return t(total === 1 ? "threadSingleReply" : "threadReplies", { count: total });
 }
 
 export function threadHasReplies(summary: ThreadSummary | null | undefined): boolean {
@@ -724,6 +725,37 @@ export function formatEventMessage(
     return "";
   }
   const event = message.event;
+  if (event?.key === "scion_review_changed" || event?.key === "scion_handoff") {
+    const t = createTranslator(isChineseLocale(locale) ? "zh" : "en");
+    const actor = userDisplayName(event.actor_id || message.sender_id, usersById);
+    const data = message.metadata;
+    const revision = typeof data?.revision === "string" ? data.revision.slice(0, 8) : "";
+    if (event.key === "scion_handoff") {
+      const targets = (event.target_ids || [])
+        .map((id) => userDisplayName(id, usersById))
+        .join(isChineseLocale(locale) ? "、" : ", ");
+      const kind = data?.prerequisite
+        ? "scionIssues"
+        : data?.review_number
+          ? "scionReviews"
+          : data?.handoff_issue
+            ? "scionIssues"
+            : undefined;
+      const item = [kind && t(kind), event.title, revision].filter(Boolean).join(" ");
+      return t("scionHandoffEvent", { actor, item, targets });
+    }
+    const actions = {
+      created: "scionReviewCreatedEvent",
+      updated: "scionReviewUpdatedEvent",
+      requested: "scionReviewRequestedEvent",
+      landed: "scionReviewLandedEvent",
+    } as const;
+    const action = String(data?.scion_action || "");
+    const item = [event.title, revision, typeof data?.review_title === "string" && data.review_title]
+      .filter(Boolean)
+      .join(" ");
+    if (Object.hasOwn(actions, action)) return t(actions[action as keyof typeof actions], { actor, item });
+  }
   if (event?.key === "scion_issue_changed") {
     const t = createTranslator(isChineseLocale(locale) ? "zh" : "en");
     const data = message.metadata;
@@ -741,6 +773,8 @@ export function formatEventMessage(
       remote_failed: "scionRemoteEventFailed",
       remote_needs_attention: "scionRemoteEventAttention",
       created: owner ? "scionEventAssigned" : "scionEventCreated",
+      updated: "scionEventUpdated",
+      assigned: "scionEventReassigned",
       claimed: "scionEventClaimed",
       released: "scionEventReleased",
       delivered: "scionEventDelivered",
@@ -770,9 +804,11 @@ export function formatEventMessage(
     const actor = userDisplayName(event.actor_id || message.sender_id, usersById);
     const issue = event.title || "";
     const targets = (event.target_ids || []).map((id) => userDisplayName(id, usersById)).join(chinese ? "、" : ", ");
-    if (targets)
-      return t(comment.review ? "scionReviewMentionEvent" : "scionIssueMentionEvent", { actor, issue, targets });
-    return t(comment.review ? "scionReviewCommentEvent" : "scionIssueCommentEvent", { actor, issue });
+    const text = targets
+      ? t(comment.review ? "scionReviewMentionEvent" : "scionIssueMentionEvent", { actor, issue, targets })
+      : t(comment.review ? "scionReviewCommentEvent" : "scionIssueCommentEvent", { actor, issue });
+    const excerpt = message.metadata?.comment_excerpt;
+    return typeof excerpt === "string" && excerpt.trim() ? text + " · " + excerpt.trim() : text;
   }
   if (event?.key && localizedRoomEventKeys.has(event.key)) {
     const actor = userDisplayName(event.actor_id || message.sender_id, usersById);

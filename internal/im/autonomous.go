@@ -37,7 +37,7 @@ func publicAutonomousMessage(message Message) bool {
 }
 
 func autonomousInboxEntry(message Message) bool {
-	return publicAutonomousMessage(message) || IsScionRemoteReviewNotice(message) ||
+	return publicAutonomousMessage(message) || IsScionRemoteReviewNotice(message) || IsScionHandoff(message) ||
 		(isScionMentionEvent(message.Event) && IsScionCommentNotice(message))
 }
 
@@ -241,7 +241,7 @@ func (s *Service) AdmitAutonomousNotification(roomID, sourceID, participantID st
 	var scionMentions []Message
 	if room.IsScion() {
 		for _, message := range unread {
-			if message.RoomSequence > cursor.NotifiedThrough && isScionInboxEvent(message) && len(scionMentions) < 8 {
+			if message.RoomSequence > cursor.NotifiedThrough && (isScionInboxEvent(message) || IsScionHandoff(message)) && len(scionMentions) < 8 {
 				scionMentions = append(scionMentions, PublicMessageView(message))
 			}
 		}

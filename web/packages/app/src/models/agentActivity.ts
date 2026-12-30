@@ -281,7 +281,9 @@ export function isAutonomousCoordinationNotice(message: IMMessage | null | undef
   return (
     kind === "autonomous_task_update" ||
     (kind === "scion_issue_notification" &&
-      (message?.event?.key === "scion_issue_mentioned" || message?.event?.key === "scion_remote_review_ready"))
+      (message?.event?.key === "scion_issue_mentioned" ||
+        message?.event?.key === "scion_review_mentioned" ||
+        message?.event?.key === "scion_remote_review_ready"))
   );
 }
 

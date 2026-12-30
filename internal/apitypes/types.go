@@ -359,7 +359,9 @@ type ScionIssueLink struct {
 	// claim and a completed claim can both return to the ready queue.
 	Receipt string `json:"receipt,omitempty"`
 	// The verified head of the same review after a follow-up commit landed.
-	LandedHead string `json:"landed_head,omitempty"`
+	LandedHead       string `json:"landed_head,omitempty"`
+	VerifiedHead     string `json:"verified_head,omitempty"`
+	VerifiedRevision int    `json:"verified_revision,omitempty"`
 }
 
 // ScionWork records which remote issues this room created. Credentials and leases never persist here.

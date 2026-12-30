@@ -197,7 +197,7 @@ func (h *Handler) publishScionWorkspaceFiles(ctx context.Context, c scionClient,
 		if held.path != "" || lease.commit != "" || held.branch != "" && held.review == 0 {
 			return errors.New("retry this delivery with its original inputs")
 		}
-		if held.target == "" || held.targetRevision == "" || refs.tip(held.target) != held.targetRevision {
+		if held.target == "" || held.targetRevision == "" || refs.Tip(held.target) != held.targetRevision {
 			return fmt.Errorf("target branch %q changed since claim. Inspect its latest full revision, reconcile changes and retest before delivering workspace_files", held.target)
 		}
 		if held.review > 0 {
@@ -213,7 +213,7 @@ func (h *Handler) publishScionWorkspaceFiles(ctx context.Context, c scionClient,
 	} else {
 		// A repeated claim reports the published tip. Keep using the original
 		// parent for the immutable workspace snapshot on this lease.
-		if lease.commit != "" && in.Revision == lease.commit && refs.tip(branch) == lease.commit {
+		if lease.commit != "" && in.Revision == lease.commit && refs.Tip(branch) == lease.commit {
 			in.Revision = held.base
 		}
 		if held.workspaceDigest != digest || held.base != in.Revision {
@@ -223,7 +223,7 @@ func (h *Handler) publishScionWorkspaceFiles(ctx context.Context, c scionClient,
 	if err := c.Call(ctx, "issue_claim_heartbeat", lease.args(), nil); err != nil {
 		return err
 	}
-	if tip := refs.tip(branch); held.workspaceDigest != "" && lease.commit == "" && tip != "" && tip != in.Revision {
+	if tip := refs.Tip(branch); held.workspaceDigest != "" && lease.commit == "" && tip != "" && tip != in.Revision {
 		if len(files.blobs) > 0 && tip != held.workspaceChangeset {
 			return errors.New("unexpected Scion changeset on the task branch")
 		}

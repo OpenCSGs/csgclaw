@@ -17,6 +17,7 @@ import (
 
 type scionRooms struct {
 	locks        [256]sync.Mutex
+	copies       [256]sync.Mutex
 	leases       sync.Map
 	connect      func(context.Context, apitypes.Room) (scionClient, error)
 	dialIdentity func() (scionRoomRPC, error)
@@ -83,7 +84,7 @@ func (h *Handler) handleScionApprove(w http.ResponseWriter, r *http.Request) {
 	} else {
 		var refs scionRefs
 		refs, err = scionBranches(ctx, c)
-		base = refs.tip(refs.Default)
+		base = refs.Tip(refs.Default)
 		if err == nil && !scionRevision.MatchString(base) {
 			err = errors.New("initialize the Scion repository default branch before starting work")
 		}

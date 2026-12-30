@@ -7,27 +7,11 @@ import (
 	"strings"
 
 	"csgclaw/internal/apitypes"
+	"csgclaw/internal/scion/review"
 )
 
-type scionDeliveryReview struct {
-	SourceBranch string                `json:"source_branch,omitempty"`
-	SourceRepo   string                `json:"source_repo,omitempty"`
-	Revisions    []scionReviewRevision `json:"revisions,omitempty"`
-	Number       int                   `json:"number"`
-	State        string                `json:"state"`
-	Head         string                `json:"head"`
-	Target       string                `json:"target"`
-	Landed       string                `json:"landed,omitempty"`
-	URL          string                `json:"url"`
-	Checks       string                `json:"checks_state,omitempty"`
-	Readiness    map[string]any        `json:"readiness,omitempty"`
-	Queued       bool                  `json:"queued,omitempty"`
-}
-
-type scionReviewRevision struct {
-	Revision int    `json:"revision"`
-	Head     string `json:"head"`
-}
+type scionDeliveryReview = review.Snapshot
+type scionReviewRevision = review.Revision
 
 func (h *Handler) scionDeliveryReview(ctx context.Context, c scionClient, room apitypes.Room, actor string, item apitypes.ScionWorkItem, op string) (scionDeliveryReview, error) {
 	var review scionDeliveryReview
@@ -43,7 +27,7 @@ func (h *Handler) scionDeliveryReview(ctx context.Context, c scionClient, room a
 		if err != nil {
 			return review, err
 		}
-		if refs.Default == "" || refs.Default == item.Branch || refs.tip(item.Branch) != item.Commit {
+		if refs.Default == "" || refs.Default == item.Branch || refs.Tip(item.Branch) != item.Commit {
 			return review, errors.New("verify the delivery branch and target before opening a review")
 		}
 		issue, err := scionGet(ctx, c, item.Number)
@@ -86,13 +70,12 @@ func (h *Handler) scionDeliveryReview(ctx context.Context, c scionClient, room a
 			return review, err
 		}
 	}
-	var landed struct{ Queued bool }
-	err = c.Call(ctx, "review_land", map[string]any{"number": item.Review, "expected_head": item.Commit, "delete_branch": false, "request_id": "land-" + key}, &landed)
+	queued, err := review.Land(ctx, c, "land-"+key)
 	if err != nil {
 		return review, fmt.Errorf("review #%d (%s): %w", review.Number, review.URL, err)
 	}
 	review, err = read()
-	review.Queued = landed.Queued && review.State != "landed"
+	review.Queued = queued && review.State != "landed"
 	return review, err
 }
 
