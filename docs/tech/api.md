@@ -2036,7 +2036,7 @@ Notes:
 
 Forwards OpenAI-compatible Responses API requests to the LLM bridge. Codex runtime uses this entrypoint for provider traffic. If the selected upstream provider returns an unsupported Responses endpoint status, the bridge falls back to upstream chat completions and wraps the result in a Responses-compatible response for Codex.
 
-For POST streams, a confirmed context overflow ends with a `response.failed` event. Read `response.error.code` for `context_length_exceeded` and `response.error.message` for the safe description. This applies to both native Responses and the Chat Completions fallback. Other bridge errors retain their existing format.
+For POST streams, a confirmed context overflow ends with a `response.failed` event. Read `response.error.code` for `context_length_exceeded` and `response.error.message` for the safe description. This applies to native Responses, explicitly configured `chat_completions`, and the Chat Completions fallback. After a context failure, a trailing Chat `[DONE]` cannot mark a partial answer as complete. Other bridge errors retain their existing format.
 
 The `GET` variants are websocket upgrade endpoints for Responses API sessions.
 

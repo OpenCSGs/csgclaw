@@ -100,6 +100,68 @@ func TestConfiguredProtocolsPreserveToolRoundTrip(t *testing.T) {
 	}
 }
 
+func TestConfiguredChatContextLimit(t *testing.T) {
+	const delta = `{"id":"chat-1","object":"chat.completion.chunk","model":"model","choices":[{"index":0,"delta":{"role":"assistant","content":"partial context_length_exceeded"},"finish_reason":null}]}`
+	const overflow = `{"error":{"code":"context_length_exceeded","message":"private details"}}`
+	const validation = `{"error":{"code":400,"message":"This model's maximum context length is 8192 tokens. However, your request has 9100 input tokens. private details"}}`
+	const stop = `{"id":"chat-1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`
+	for _, tc := range []struct {
+		name    string
+		chunks  []string
+		success bool
+	}{
+		{"first chunk", []string{overflow}, false},
+		{"top level code", []string{`{"code":"context_length_exceeded","message":"private details"}`}, false},
+		{"after partial output", []string{delta, validation}, false},
+		{"ordinary text", []string{delta, stop}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/v1/chat/completions" {
+					t.Errorf("unexpected endpoint %s", r.URL.Path)
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				for _, chunk := range tc.chunks {
+					fmt.Fprintf(w, "data: %s\n\n", chunk)
+				}
+				fmt.Fprint(w, "data: [DONE]\n\n")
+			}))
+			defer upstream.Close()
+			profile := agent.AgentProfile{Provider: agent.ProviderAPI, BaseURL: upstream.URL + "/v1", APIKey: "fixture", ModelID: "model", APIProtocol: modelpreset.ChatCompletions}
+			svc := NewService(config.ModelConfig{}, protocolProfile{profile})
+			resp, err := svc.Responses(t.Context(), "agent", []byte(`{"input":"hi","stream":true}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := string(body)
+			if tc.chunks[0] == delta && !strings.Contains(got, "partial context_length_exceeded") {
+				t.Fatalf("lost text: %s", got)
+			}
+			if tc.success {
+				if !strings.Contains(got, "response.completed") || strings.Contains(got, "response.failed") {
+					t.Fatalf("unexpected success stream: %s", got)
+				}
+				return
+			}
+			_, data, ok := strings.Cut(got, "event: response.failed\ndata: ")
+			if !ok || strings.Contains(got, "response.completed") || strings.Contains(got, "private details") {
+				t.Fatalf("expected safe terminal failure: %s", got)
+			}
+			var event struct {
+				Response struct{ Error struct{ Code string } }
+			}
+			if err := json.Unmarshal([]byte(data), &event); err != nil || event.Response.Error.Code != "context_length_exceeded" {
+				t.Fatalf("expected a single terminal context failure: %s", got)
+			}
+		})
+	}
+}
+
 func TestProtocolStreamCloseCancelsUpstream(t *testing.T) {
 	canceled := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

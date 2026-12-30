@@ -1965,7 +1965,7 @@ SSE 事件 `request_user_input` 的顶层字段为 `type`、`interaction_id`、`
 
 转发 OpenAI-compatible Responses API 请求到 LLM bridge。Codex runtime 使用这个入口发送 provider 流量。如果所选上游 provider 返回不支持 Responses endpoint 的状态，bridge 会回退到上游 chat completions，并把结果包装成 Codex 可消费的 Responses-compatible response。
 
-POST 流式请求确认上下文超限时，模型桥接层发送 `response.failed` 终止事件。`response.error.code` 为 `context_length_exceeded`，`response.error.message` 提供脱敏后的说明。原生 Responses 和回退到 Chat Completions 的请求都采用此格式，其他错误保持原有格式。
+POST 流式请求确认上下文超限时，模型桥接层发送 `response.failed` 终止事件。`response.error.code` 为 `context_length_exceeded`，`response.error.message` 提供脱敏后的说明。原生 Responses、显式配置的 `chat_completions` 和回退到 Chat Completions 的请求都采用此格式。确认超限后，后续的 Chat `[DONE]` 不会将部分回答标记为成功。其他错误保持原有格式。
 
 `GET` 形式是 Responses API session 的 websocket upgrade 入口。
 

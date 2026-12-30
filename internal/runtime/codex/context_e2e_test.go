@@ -22,12 +22,13 @@ import (
 	"csgclaw/internal/config"
 	"csgclaw/internal/llm"
 	"csgclaw/internal/modelcap"
+	"csgclaw/internal/modelpreset"
 	agentruntime "csgclaw/internal/runtime"
 )
 
 // Exercises the bundled process, real Responses transport and event subscription.
 func TestContextUsageBundledCodexE2E(t *testing.T) {
-	for _, mode := range []string{"diagnostics", "usage", "unsent_cold_resume", "missing_used_rollout", "manual_compact", "auto_compact", "overflow", "persistent_overflow", "stream_overflow", "cold_resume", "default_cold_resume", "luna_history", "sol61_history", "sol61_auto_compact", "auto_compact_failure", "output_budget"} {
+	for _, mode := range []string{"diagnostics", "usage", "unsent_cold_resume", "missing_used_rollout", "manual_compact", "auto_compact", "overflow", "persistent_overflow", "stream_overflow", "chat_overflow", "chat_partial_overflow", "cold_resume", "default_cold_resume", "luna_history", "sol61_history", "sol61_auto_compact", "auto_compact_failure", "output_budget"} {
 		t.Run(mode, func(t *testing.T) { testContextBundledCodex(t, mode) })
 	}
 }
@@ -42,7 +43,20 @@ func testContextBundledCodex(t *testing.T, mode string) {
 	t.Setenv("CODEX_HOME", filepath.Join(home, "host"))
 	diagnosticStore := diagnostics.New("")
 	var requests atomic.Int64
+	chatOverflow := mode == "chat_overflow" || mode == "chat_partial_overflow"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if chatOverflow {
+			if r.URL.Path != "/v1/chat/completions" {
+				t.Errorf("unexpected endpoint %s", r.URL.Path)
+			}
+			requests.Add(1)
+			w.Header().Set("Content-Type", "text/event-stream")
+			if mode == "chat_partial_overflow" {
+				fmt.Fprint(w, "data: "+`{"id":"chat-1","object":"chat.completion.chunk","model":"fixture-model","choices":[{"index":0,"delta":{"role":"assistant","content":"partial answer"},"finish_reason":null}]}`+"\n\n")
+			}
+			fmt.Fprint(w, "data: "+`{"error":{"code":"context_length_exceeded","message":"too long"}}`+"\n\ndata: [DONE]\n\n")
+			return
+		}
 		if r.URL.Path != "/v1/responses" {
 			http.NotFound(w, r)
 			return
@@ -149,10 +163,13 @@ func testContextBundledCodex(t *testing.T, mode string) {
 		profile.ModelMetadata = modelcap.Resolve("codex", "", profile.ModelID, modelcap.Metadata{}, modelcap.Metadata{})
 	}
 	profile.BaseURL = server.URL + "/v1"
-	if mode == "stream_overflow" {
+	if mode == "stream_overflow" || chatOverflow {
 		// Run the real bridge so this test also detects changes to its SSE framing.
 		bridge := llm.NewService(config.ModelConfig{}, nil)
 		upstream := agents.AgentProfile{Provider: agents.ProviderAPI, ModelID: profile.ModelID, BaseURL: profile.BaseURL, APIKey: "fixture"}
+		if chatOverflow {
+			upstream.APIProtocol = modelpreset.ChatCompletions
+		}
 		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			body, err := io.ReadAll(r.Body)
 			if err != nil {
@@ -235,7 +252,14 @@ func testContextBundledCodex(t *testing.T, mode string) {
 		diagnostic.Running()
 		ctx = diagnostics.WithRecord(ctx, diagnostic)
 	}
-	if mode == "persistent_overflow" || mode == "stream_overflow" {
+	if mode == "chat_partial_overflow" {
+		err := rt.Prompt(ctx, h.RuntimeID, thread, "Hello")
+		if !isContextWindowError(err) || requests.Load() != 1 {
+			t.Fatalf("expected a terminal overflow without replay, requests=%d, error=%v", requests.Load(), err)
+		}
+		return
+	}
+	if mode == "persistent_overflow" || mode == "stream_overflow" || mode == "chat_overflow" {
 		err := rt.Prompt(ctx, h.RuntimeID, thread, "Hello")
 		if !isContextWindowError(err) || requests.Load() < 2 {
 			t.Fatalf("expected overflow after recovery, requests=%d, error=%v", requests.Load(), err)

@@ -108,11 +108,19 @@ func (s *Service) forwardProtocol(ctx context.Context, profile agent.AgentProfil
 		var state any
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 64<<10), maxResponsesSSEEventBytes)
+		chatToResponses := from == translator.FormatOpenAIResponse && to == translator.FormatOpenAI
 		for scanner.Scan() {
 			line := scanner.Bytes()
 			// Builtin translators consume SSE data lines (including the data: prefix).
-			if !bytes.HasPrefix(line, []byte("data:")) {
+			data, ok := bytes.CutPrefix(line, []byte("data:"))
+			if !ok {
 				continue
+			}
+			// The Chat translator ignores error chunks and can turn the next
+			// [DONE] into a successful completion for a partial answer.
+			if chatToResponses && chatContextOverflow(data) {
+				writer.CloseWithError(writeResponsesStreamError(writer, modelprovider.ContextLengthExceeded))
+				return
 			}
 			for _, chunk := range translator.TranslateStream(ctx, to, from, profile.ModelID, original, encoded, line, &state) {
 				if len(chunk) == 0 {
@@ -134,6 +142,15 @@ func (s *Service) forwardProtocol(ctx context.Context, profile agent.AgentProfil
 		writer.Close()
 	}()
 	return &UpstreamResponse{StatusCode: resp.StatusCode, Header: header, Body: &protocolStream{ReadCloser: reader, cancel: cancel}}, nil
+}
+
+func chatContextOverflow(data []byte) bool {
+	// Avoid unmarshalling every token delta. Providers may return a nested
+	// error or an explicit code at the top level of an error event.
+	if !bytes.Contains(data, []byte(`"error"`)) && !bytes.Contains(data, []byte(modelprovider.ContextLengthExceeded)) {
+		return false
+	}
+	return modelprovider.UpstreamErrorCode(data) == modelprovider.ContextLengthExceeded
 }
 
 type protocolStream struct {

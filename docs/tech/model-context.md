@@ -90,6 +90,11 @@ Completions adapter must emit a terminal `response.failed` event with
 and a safe message. Discard the upstream diagnostic. Direct bridge consumers
 that handle only `error` must also handle this event.
 
+For an explicitly configured Chat Completions upstream, check for the
+same context error before translating a chunk to Responses. End forwarding
+on that error so a trailing `[DONE]` cannot complete an unfinished answer.
+Keep earlier deltas and leave the reverse translation direction unchanged.
+
 Only the model bridge changes. Keep the outer session SSE protocol, HTTP
 errors, WebSockets, other error categories and successful streams unchanged.
 The runtime owns compaction and recovery. A recovered turn still succeeds.
