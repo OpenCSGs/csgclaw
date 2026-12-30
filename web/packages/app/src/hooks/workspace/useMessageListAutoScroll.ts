@@ -215,7 +215,7 @@ export function useMessageListAutoScroll({
       if (!(target instanceof Element)) return;
       const toggle = target.closest<HTMLElement>("[data-scroll-anchor-toggle]");
       if (!toggle) return;
-      preserveAnchor(toggle.closest<HTMLElement>("[data-turn-id]") ?? toggle);
+      preserveAnchor(toggle.closest<HTMLElement>("[data-scroll-anchor], [data-turn-id]") ?? toggle);
     },
     [preserveAnchor],
   );

@@ -222,6 +222,16 @@ describe("WorkspaceSidebar", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  it("exposes the full build version on keyboard focus", async () => {
+    const version = "v0.5.0-beta.6-5-ge6a80cb1-dirty+local";
+    renderSidebar({ appVersion: version });
+    const user = userEvent.setup();
+    screen.getByText(version).focus();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(version);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+
   it("shows the selected appearance in the account menu and updates it after a theme change", async () => {
     const user = userEvent.setup();
     const zh = createTranslator("zh");

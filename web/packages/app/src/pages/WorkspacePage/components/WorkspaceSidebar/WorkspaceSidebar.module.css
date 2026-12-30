@@ -87,6 +87,9 @@
 }
 
 .brandVersion {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin-inline-start: 10px;
   padding-block-end: 1px;
   color: var(--muted);
@@ -94,11 +97,14 @@
   font-weight: 400;
   letter-spacing: 0;
   white-space: nowrap;
+}
+
+.primaryHeader .brandVersion {
   opacity: 0.78;
 }
 
 .brandTitle {
-  min-width: 0;
+  flex: none;
   padding-inline-start: 8px;
   color: var(--text);
   font-family: var(--font-sans);

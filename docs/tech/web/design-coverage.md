@@ -4,6 +4,19 @@
 
 ## Manual verification register
 
+### 2026-12-30 · [Review 108](https://scion.opencsg.com/OpenCSG/agentichub/csgclaw/reviews/108) follow-up
+
+Compared `140eab94` with local fixes in Chrome 159 at 100% zoom using Demo fixtures. Reproduced the seven reports in English dark mode and checked the fixes in English dark and Chinese light modes.
+
+| Task | Browser result |
+| --- | --- |
+| Start a task · LAY-01, FORM-04 | With the sidebar collapsed, choose an agent with run mode and recording, then type a draft. At 390 × 844 with touch emulation the start button moved from x=423–455 to x=314–358. All toolbar targets measured 44 × 44. Checked control hit points at 320, 360, 480, 768 and 960 px and cleared the draft. |
+| Drive · LAY-01, LAY-04, FLOW-04 | At 390 × 760 tapping the file menu level with the launcher opened chat before the fix. It now opens the file menu and Escape closes it. Mouse checks also passed at 390, 540, 820 and 960 px. |
+| Read messages · LAY-02, TXT-04, LOC-02, FORM-03 | At 1260 × 800 the first line of a 100-line message stayed at y=198 on expansion. Tab revealed the line 75 link in the direct chat and in a 1440 × 900 group thread. Eight lines fit at 192 px. Nine short lines showed the full localized button. Run `/tests/browser/long-message.html` on the app dev server for the boundary check. |
+| Sidebar · LAY-02, FORM-03 | At 1280 × 760 the title retained its 75 px width. The version truncated with an ellipsis and keyboard focus revealed the complete build identifier. |
+
+These checks cover local layout and navigation. No physical touch device, screen reader or live task submission was tested.
+
 ### 2026-12-30 · UI scope review
 
 The [current checklist](../../ux/csgclaw-ui-v1.2-checklist.zh.md) supersedes the earlier behavior checks and pixel counts below. The application retains the original flat conversation list, task examples, team selection and notification route. Chrome 159 checks of the same 15 entries at all three sizes found no document overflow or violations of the sampled accessibility rules. Some contrast checks require manual review. The notification entry showed the empty state with these fixtures.

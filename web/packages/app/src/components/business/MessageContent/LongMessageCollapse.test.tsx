@@ -1,8 +1,11 @@
-import { render, screen, within } from "@testing-library/react";
+import { useRef } from "react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTranslator } from "@/shared/i18n";
+import { useMessageListAutoScroll } from "@/hooks/workspace/useMessageListAutoScroll";
 import { sourceSelection } from "@/models/messageSelection";
+import { MESSAGE_LIST_NAVIGATE_EVENT } from "@/shared/constants/workspace";
 import { MessageContent } from "./MessageContent";
 import styles from "./MessageContent.module.css";
 
@@ -25,7 +28,62 @@ function mockHeight(height: number) {
 
 afterEach(() => vi.restoreAllMocks());
 
+function Transcript() {
+  const messageListRef = useRef<HTMLDivElement>(null);
+  useMessageListAutoScroll({ active: true, conversationId: "room", messageListRef, visibleMessagesKey: "1" });
+  return (
+    <div ref={messageListRef} role="log">
+      <MessageContent collapsible content={summary} t={t} />
+    </div>
+  );
+}
+
 describe("chat reading and folding", () => {
+  it("anchors the preview on expansion and the button on collapse", async () => {
+    mockHeight(1000);
+    const user = userEvent.setup();
+    render(<Transcript />);
+    const list = screen.getByRole("log");
+    const toggle = screen.getByRole("button", { name: "展开" });
+    vi.spyOn(toggle, "getBoundingClientRect").mockImplementation(() => {
+      const top = toggle.getAttribute("aria-expanded") === "true" ? 1200 : 400;
+      return new DOMRect(0, top - list.scrollTop, 90, 28);
+    });
+    const settle = () =>
+      act(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await settle();
+    list.scrollTop = 200;
+    await user.click(toggle);
+    await settle();
+    expect(list.scrollTop).toBe(200);
+    list.scrollTop = 1000;
+    await user.click(toggle);
+    await settle();
+    expect(list.scrollTop).toBe(200);
+  });
+
+  it.each(["messages", "thread-panel-body"])("reveals a focused link after expanding in .%s", async (listClass) => {
+    mockHeight(2400);
+    const user = userEvent.setup();
+    const { container } = render(
+      <div className={listClass}>
+        <MessageContent collapsible content="[Details](https://example.com)" t={t} />
+      </div>,
+    );
+    const list = container.firstElementChild!;
+    const navigate = vi.fn();
+    list.addEventListener(MESSAGE_LIST_NAVIGATE_EVENT, navigate);
+    vi.spyOn(list, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 50, 300, 400));
+    const link = screen.getByRole("link", { name: "Details" });
+    vi.spyOn(link, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 500, 40, 24));
+    const scroll = vi.spyOn(link, "scrollIntoView");
+    await user.tab();
+    expect(link).toHaveFocus();
+    expect(screen.getByRole("button", { name: "收起" })).toHaveAttribute("aria-expanded", "true");
+    expect(navigate).toHaveBeenCalledOnce();
+    expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+  });
+
   it("preserves the original text and selection across keyboard expansion and collapse", async () => {
     mockHeight(425);
     const user = userEvent.setup();

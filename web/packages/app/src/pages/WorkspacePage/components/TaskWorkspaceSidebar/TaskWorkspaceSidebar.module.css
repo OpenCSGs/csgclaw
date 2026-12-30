@@ -27,34 +27,6 @@
   font-weight: 600;
 }
 
-.brand {
-  display: flex;
-  align-items: flex-end;
-  min-width: 0;
-}
-
-.brandTitle {
-  min-width: 0;
-  padding-inline-start: 8px;
-  color: var(--text);
-  font-family: var(--font-sans);
-  font-size: var(--type-title-sm);
-  font-weight: 600;
-  line-height: var(--type-title-sm-line-height);
-  letter-spacing: -0.01em;
-  white-space: nowrap;
-}
-
-.brandVersion {
-  margin-inline-start: 10px;
-  padding-block-end: 1px;
-  color: var(--muted);
-  font: var(--text-xs-normal);
-  font-weight: 400;
-  letter-spacing: 0;
-  white-space: nowrap;
-}
-
 .headerControl {
   position: relative;
   display: grid;

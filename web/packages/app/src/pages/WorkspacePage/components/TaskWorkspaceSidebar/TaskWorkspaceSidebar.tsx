@@ -8,14 +8,13 @@ import { resolveAgentChannelUserID, agentRuntimeOptions, isManagerAgent } from "
 import { resolveConversationUser, agentMatchesUser, userIDForLocalIdentity } from "@/models/conversations";
 import { pathForPane, WorkspacePaneTypes } from "@/models/routing";
 import { Tooltip } from "@/components/ui";
-import { formatSidebarVersionLabel } from "@/models/upgradeStatus";
 import type { WorkspaceSidebarProps } from "@/hooks/workspace/contracts/sidebar";
 import type { TaskEntryController } from "@/hooks/workspace/useTaskEntry";
 import type { IMConversation } from "@/models/conversations";
 import styles from "./TaskWorkspaceSidebar.module.css";
 import { ManagerSetupNotice } from "../ManagerSetupNotice";
 import { WorkspaceAccountFooter } from "../WorkspaceUserMenu";
-import { LogoMark } from "../WorkspaceSidebar/WorkspaceSidebarBrand";
+import { LogoMark, SidebarBrand } from "../WorkspaceSidebar/WorkspaceSidebarBrand";
 
 function AgentNavigationIcon({ size = 16 }: { size?: number }) {
   return (
@@ -108,12 +107,7 @@ export function TaskWorkspaceSidebar(props: WorkspaceSidebarProps & { entry: Tas
       aria-label={t("taskEntryNavigation")}
     >
       <header>
-        {!isSidebarCollapsed ? (
-          <div className={styles.brand}>
-            <span className={styles.brandTitle}>CSGClaw</span>
-            <span className={styles.brandVersion}>{formatSidebarVersionLabel(props.appVersion)}</span>
-          </div>
-        ) : null}
+        {!isSidebarCollapsed ? <SidebarBrand appVersion={props.appVersion} /> : null}
         <Tooltip content={t(isSidebarCollapsed ? "expandSidebar" : "collapseSidebar")}>
           <button
             type="button"

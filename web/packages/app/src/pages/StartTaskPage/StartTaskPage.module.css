@@ -276,7 +276,8 @@
   flex: 0 0 auto;
   align-self: center;
 }
-.cloudActions .addButton {
+.cloudActions .addButton,
+[data-compact="all"] .addButton {
   margin-right: auto;
 }
 .attachmentFeedback {
@@ -367,6 +368,9 @@
   cursor: pointer;
 }
 @media (pointer: coarse) {
+  .actions button:global(.btn) {
+    min-width: 44px;
+  }
   .examplesClose {
     flex-basis: 44px;
     width: 44px;
@@ -377,6 +381,9 @@
   .inner {
     padding: 32px 20px 40px;
   }
+  .panelToggle + .inner {
+    padding-top: var(--space-16);
+  }
   .examples {
     flex-wrap: wrap;
   }
@@ -386,6 +393,8 @@
   flex-shrink: 0;
 }
 [data-compact="all"] .actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 2px;
 }
 

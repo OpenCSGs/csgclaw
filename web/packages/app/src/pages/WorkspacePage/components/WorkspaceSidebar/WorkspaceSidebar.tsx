@@ -19,7 +19,7 @@ import {
 import { SidebarRailControlButton } from "./SidebarRailControlButton";
 import { WorkspaceAccountFooter } from "../WorkspaceUserMenu";
 import { KnowledgeBaseDiscoveryDialog } from "@/components/business/KnowledgeBaseDiscoveryDialog";
-import { LogoMark } from "./WorkspaceSidebarBrand";
+import { LogoMark, SidebarBrand } from "./WorkspaceSidebarBrand";
 import { SkillUploadDialog } from "@/components/business/SkillUploadDialog";
 import { WorkspacePrimaryNavigation } from "./WorkspacePrimaryNavigation";
 import { WorkspaceTabPanels } from "./WorkspaceTabPanels";
@@ -32,7 +32,6 @@ import type { ComponentType, ReactNode } from "react";
 
 import type { PrimaryNavigationItem, PrimaryNavigationSection } from "./WorkspacePrimaryNavigation";
 import type { WorkspaceSidebarProps } from "@/hooks/workspace/contracts/sidebar";
-import { formatSidebarVersionLabel } from "@/models/upgradeStatus";
 import { WorkspaceContextSectionId } from "./types";
 type SidebarNavigationIcon = ComponentType<{ size?: number | string }>;
 
@@ -423,10 +422,7 @@ function LegacyWorkspaceSidebar({
                 </span>
               ) : (
                 <>
-                  <div className={styles.brand}>
-                    <span className={styles.brandTitle}>CSGClaw</span>
-                    <span className={styles.brandVersion}>{formatSidebarVersionLabel(appVersion)}</span>
-                  </div>
+                  <SidebarBrand appVersion={appVersion} />
                   <SidebarRailControlButton
                     className={styles.primaryHeaderControl}
                     label={t("collapseSidebar")}

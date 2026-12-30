@@ -471,7 +471,7 @@ button.fileName:hover .nameText {
   width: 158px;
 }
 .actionsColumn {
-  /* Keep the 26px menu button clear of the floating chat launcher. */
+  /* Leave the end of each row clear for the floating chat launcher. */
   width: 106px;
 }
 .notice,
@@ -598,18 +598,23 @@ button.fileName:hover .nameText {
   .timeColumn {
     display: none;
   }
-  .actionsColumn {
-    width: 48px;
-  }
   .rowActions {
     opacity: 1;
-    justify-content: center;
   }
   .nameText {
     min-width: 0;
   }
   .selectionBar {
     margin-inline: var(--space-3);
+  }
+}
+
+@container (max-width: 300px) {
+  .fileIcon {
+    display: none;
+  }
+  .sizeColumn {
+    width: 54px;
   }
 }
 
@@ -633,5 +638,11 @@ button.fileName:hover .nameText {
   }
   .table :is(td, th):last-child {
     padding-right: 0;
+  }
+}
+
+@media (pointer: coarse) and (min-width: 721px) {
+  .actionsColumn {
+    width: calc(44px + var(--space-16) + var(--space-2));
   }
 }

@@ -1,5 +1,21 @@
+import { Tooltip } from "@/components/ui";
+import { formatSidebarVersionLabel } from "@/models/upgradeStatus";
 import { classNames } from "@/shared/lib/classNames";
 import styles from "./WorkspaceSidebar.module.css";
+
+export function SidebarBrand({ appVersion }: { appVersion: string }) {
+  const version = formatSidebarVersionLabel(appVersion);
+  return (
+    <div className={styles.brand}>
+      <span className={styles.brandTitle}>CSGClaw</span>
+      <Tooltip content={version}>
+        <span className={styles.brandVersion} tabIndex={0}>
+          {version}
+        </span>
+      </Tooltip>
+    </div>
+  );
+}
 
 export function LogoWordmark() {
   return (

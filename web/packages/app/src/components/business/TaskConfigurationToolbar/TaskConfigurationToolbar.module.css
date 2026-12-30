@@ -705,6 +705,9 @@
   .root {
     flex-wrap: wrap;
   }
+  [data-compact="all"] .root {
+    flex-shrink: 1;
+  }
   .root :is(.directoryTrigger, .modelTrigger, .trigger, .lockedDirectory) {
     min-width: 44px;
     min-height: 44px;

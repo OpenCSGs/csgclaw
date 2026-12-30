@@ -399,9 +399,8 @@
 }
 
 .fold {
-  position: relative;
-  min-inline-size: min(100%, 96px);
-  padding-bottom: 44px;
+  display: flex;
+  flex-direction: column;
   overflow-anchor: none;
 }
 
@@ -440,10 +439,8 @@
   --btn-font-weight: var(--font-weight-normal);
   --btn-font-size: var(--type-caption);
   --btn-line-height: var(--space-4);
-  position: absolute;
-  left: 50%;
-  bottom: var(--space-2);
-  transform: translateX(-50%);
+  align-self: center;
+  margin-block: var(--space-2);
   z-index: 3;
   padding-inline: 9px;
   gap: var(--space-1);
