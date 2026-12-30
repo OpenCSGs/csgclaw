@@ -37,7 +37,7 @@ export const scionReference: TokenizerAndRendererExtension = {
         return escapeHTML(`#${objectID || "?"}`);
       }
       const detail = [repository, kind, objectID, revision].filter(Boolean).join(" · ");
-      return `<a class="message-scion-reference" href="${escapeHTML(url.href)}" target="_blank" rel="noopener noreferrer" title="${escapeHTML(detail)}">#${escapeHTML(label)}</a>`;
+      return `<a class="message-scion-reference" href="${escapeHTML(url.href)}" target="_blank" rel="noopener noreferrer" title="${escapeHTML(detail)}">${kind === "file" ? "" : "#"}${escapeHTML(label)}</a>`;
     } catch {
       return escapeHTML("Scion reference");
     }

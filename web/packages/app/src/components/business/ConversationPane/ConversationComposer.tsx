@@ -273,6 +273,19 @@ export const ConversationComposer = memo(function ConversationComposer({
     onAddAttachments(files);
   }
 
+  const attachmentFailure = attachmentDrafts.length > 0 && sendStatus === "failed";
+  const errorMessage = sendError || composerError || (attachmentFailure ? t("attachmentUploadFailed") : "");
+  const errorNotice = errorMessage ? (
+    <DismissibleInlineError className="composer-error" messageKey={errorMessage} closeLabel={t("close")}>
+      <span role="alert">{errorMessage}</span>
+      {attachmentFailure && onRetrySend ? (
+        <Button variant="linkColor" size="sm" disabled={sendDisabled} onClick={onRetrySend}>
+          {t("retrySend")}
+        </Button>
+      ) : null}
+    </DismissibleInlineError>
+  ) : null;
+
   return (
     <footer
       className={`composer ${conversationComposerStyles["composer"]}${workingParticipants.length > 0 ? " has-working-status" : ""}`}
@@ -310,6 +323,7 @@ export const ConversationComposer = memo(function ConversationComposer({
         }
         t={t}
       />
+      {attachmentFailure && errorNotice}
       <div
         ref={composerBoxRef}
         className={`composer-box ${conversationComposerStyles["composer-box"]}`}
@@ -500,7 +514,7 @@ export const ConversationComposer = memo(function ConversationComposer({
                   : t("sending")}
               </span>
             ) : null}
-            {sendStatus === "failed" && onRetrySend ? (
+            {sendStatus === "failed" && !attachmentFailure && onRetrySend ? (
               <Tooltip content={t("retrySend")}>
                 <Button
                   aria-label={t("retrySend")}
@@ -593,15 +607,7 @@ export const ConversationComposer = memo(function ConversationComposer({
           </Button>
         </div>
       ) : null}
-      {composerError || sendError ? (
-        <DismissibleInlineError
-          className={"composer-error"}
-          messageKey={sendError || composerError}
-          closeLabel={t("close")}
-        >
-          <span role="alert">{sendError || composerError}</span>
-        </DismissibleInlineError>
-      ) : null}
+      {!attachmentFailure && errorNotice}
     </footer>
   );
 });

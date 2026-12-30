@@ -40,7 +40,7 @@
 .content[data-files="true"] {
   height: 100%;
   min-height: 22rem;
-  grid-template-rows: auto auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
 }
 
 @container (max-width: 680px) {
@@ -51,4 +51,28 @@
   .content[data-files="true"] .branches {
     font: var(--text-xs-normal);
   }
+}
+
+.overview {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.status {
+  line-height: var(--space-4);
+}
+.dialogActions {
+  margin-inline-start: auto;
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-1);
+}
+.dialogActions > :is(button, a) {
+  --btn-height: var(--space-8);
+  --btn-padding-x: 0;
+  width: var(--btn-height);
+  min-width: var(--btn-height);
+  height: var(--btn-height);
+  min-height: var(--btn-height);
 }

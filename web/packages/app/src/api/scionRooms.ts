@@ -1,4 +1,4 @@
-import { get, patch, post } from "@/api/client";
+import { get, patch, post, resolveRequestPath, apiErrorFromResponse } from "@/api/client";
 import type { MessageAttachment } from "@/models/attachments";
 import type { CollaborationFlow } from "@/models/scionFlow";
 
@@ -151,6 +151,8 @@ export type ScionIssue = {
 };
 
 export type ScionReference = {
+  kind?: string;
+  title?: string;
   repository: string;
   object_type: "issue" | "review" | "pipeline";
   object_id: string;
@@ -290,4 +292,21 @@ export function roomFlow(room: string, signal: AbortSignal) {
 
 export function approveFlowStage(room: string, stage: string) {
   return post<CollaborationFlow>(`${endpoint(room)}/flow/stages/${encodeURIComponent(stage)}/approve`, {});
+}
+
+export function submitScionAttachments(room: string, repository: string, message: string, branch: string) {
+  return post<{ branch: string; revision: string }>(endpoint(room) + "/scion/files", {
+    message_id: message,
+    repository,
+    branch,
+  });
+}
+export async function readScionBinary(room: string, revision: string, path: string, signal: AbortSignal) {
+  const response = await fetch(
+    resolveRequestPath(endpoint(room) + "/scion/files?" + new URLSearchParams({ revision, path, operation: "binary" })),
+    { cache: "no-store", signal },
+  );
+  if (!response.ok) throw await apiErrorFromResponse(response);
+  const blob = await response.blob();
+  return new File([blob], path.split("/").at(-1) ?? path, { type: blob.type });
 }

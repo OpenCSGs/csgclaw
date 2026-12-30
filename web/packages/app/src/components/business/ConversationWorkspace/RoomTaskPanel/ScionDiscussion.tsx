@@ -1,5 +1,6 @@
 import { useId, useRef, type ReactNode } from "react";
-import { CornerDownRight, MessageCircle, Quote } from "lucide-react";
+import { CornerDownRight, MessageCircle } from "lucide-react";
+import { QuoteIcon } from "@/components/business/Icons";
 import type { ScionIssue, ScionReviewComment } from "@/api/scionRooms";
 import { MessageContent } from "@/components/business/MessageContent";
 import { Button } from "@/components/ui";
@@ -51,8 +52,12 @@ export function ScionDiscussion({
 
   return (
     <>
-      <section aria-labelledby={headingID} className={styles.issueComments}>
-        <h3 id={headingID}>{t(review ? "scionReviewComments" : "scionComments")}</h3>
+      <section
+        aria-labelledby={review ? undefined : headingID}
+        aria-label={review ? t("scionReviewComments") : undefined}
+        className={styles.issueComments}
+      >
+        {!review && <h3 id={headingID}>{t("scionComments")}</h3>}
         {activity.length ? (
           <ol ref={list}>
             {activity.map((item, index) => {
@@ -110,7 +115,7 @@ export function ScionDiscussion({
                                       composer.startReply({ ...comment, replyTo, quote: review }, event.currentTarget)
                                     }
                                   >
-                                    <Quote size={14} aria-hidden="true" />
+                                    <QuoteIcon size={14} aria-hidden="true" />
                                     {t(review ? "scionQuoteAction" : "scionQuoteReplyAction")}
                                   </Button>
                                 </div>

@@ -1,13 +1,17 @@
+import { useContext, useRef } from "react";
+import { ScionContext } from "@/components/business/ScionContext";
+import { DropdownMenuRoot, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui";
 import chatSidePanelStyles from "./ChatSidePanel.module.css";
 import { createUUID } from "@/shared/lib/uuid";
 import type { RefObject } from "react";
 import { ComputerUseDialog } from "./ComputerUseDialog";
 import { WorkspaceLinkActions } from "./WorkspaceLinkActions";
 import type { ChatFileScope } from "./types";
+import { scionPanelLabels } from "./scionPanels";
 import { ScionMenu } from "./ScionMenu";
-import { Activity, FolderGit2, GitPullRequest, Globe, ListTodo } from "lucide-react";
+import { Activity, CircleDot, Ellipsis, Folder, FolderGit2, GitPullRequest, Globe, ListTodo } from "lucide-react";
 import { FolderIcon } from "@/components/business/FileTypeIcon";
-import { Button, Tooltip } from "@/components/ui";
+import { Button, IconButton, Tooltip } from "@/components/ui";
 import type { TranslateFn } from "@/models/conversations";
 import type { useChatSidePanel } from "./useChatSidePanel";
 import { SCION_PAGE_TAB_ID } from "@/models/chatSidePanel";
@@ -36,17 +40,25 @@ export function ChatToolsToolbar({
   triggerRef: RefObject<HTMLElement | null>;
   t: TranslateFn;
 }) {
+  const compact = Boolean(useContext(ScionContext) && scionRepository);
   const tasks = {
     id: "tasks",
+    shortcut: scionPanelLabels.tasks,
     label: t(scionRepository ? "scionTasks" : "roomTasksOpen"),
-    icon: ListTodo,
+    icon: compact ? CircleDot : ListTodo,
     action: () => controller.openTab({ id: "tasks", kind: "tasks" }),
   };
-  const activity = { id: "activity", label: t("conversationActivityOpen"), icon: Activity, action: onActivity };
+  const activity = {
+    id: "activity",
+    label: t("conversationActivityOpen"),
+    icon: Activity,
+    action: onActivity,
+  };
   const files = {
     id: "files",
+    shortcut: scionPanelLabels.files,
     label: t(scionRepository ? "scionFiles" : "chatFiles"),
-    icon: scionRepository ? FolderGit2 : FolderIcon,
+    icon: compact ? Folder : scionRepository ? FolderGit2 : FolderIcon,
     action: () => controller.openTab({ id: "files", kind: "files" }),
   };
   const browser = {
@@ -62,46 +74,63 @@ export function ChatToolsToolbar({
   const taskActions = hasRoomTasks ? [tasks] : [];
   const reviews = {
     id: "reviews",
+    shortcut: scionPanelLabels.reviews,
     label: t("scionReviews"),
     icon: GitPullRequest,
     action: () => controller.openTab({ id: "reviews", kind: "reviews" }),
   };
-  const actions = scionRepository
-    ? [activity, browser, ...taskActions, reviews, files]
-    : [...taskActions, activity, files, browser];
-  const activeTab = controller.state.tabs.find((tab) => tab.id === controller.state.activeID);
+  const actions = compact
+    ? [...taskActions, files, reviews]
+    : scionRepository
+      ? [activity, browser, ...taskActions, reviews, files]
+      : [...taskActions, activity, files, browser];
+  const moreButton = useRef<HTMLButtonElement | null>(null);
+  const moreActions = [activity, browser];
+  const { tabs, open, activeID } = controller.state;
+  const activeTab = tabs.find((tab) => tab.id === activeID);
+  const panelVisible = open && !suspended;
   return (
-    <div className={chatSidePanelStyles["chat-tools-actions"]} data-chat-tools>
+    <div className={chatSidePanelStyles["chat-tools-actions"]} data-chat-tools data-scion-compact={compact}>
       {fileScope?.defaultAgentID && fileScope.workspaceAccess?.allowed !== false && !suspended ? (
         <WorkspaceLinkActions key={`workspace:${fileScope.roomID}`} scope={fileScope} t={t} />
       ) : null}
-      {actions.map(({ id, label, icon: Icon, action }) => {
-        const active =
-          !suspended && controller.state.open && activeTab?.kind === id && activeTab.id !== SCION_PAGE_TAB_ID;
+      {actions.map((item) => {
+        const { id, label, icon: Icon, action } = item;
+        const active = panelVisible && activeTab?.kind === id && activeTab.id !== SCION_PAGE_TAB_ID;
         return (
           <Tooltip key={id} content={label} contentProps={{ side: "bottom" }}>
             <Button
-              iconOnly
-              size="lg"
-              variant="secondaryGray"
+              id={compact ? "chat-tab-label-" + id : undefined}
+              aria-controls={compact && tabs.some((tab) => tab.id === id) ? "chat-tab-" + id : undefined}
+              iconOnly={!compact}
+              className={compact ? chatSidePanelStyles.shortcut : undefined}
+              size={compact ? "sm" : "lg"}
+              variant={compact ? "tertiaryGray" : "secondaryGray"}
               active={active}
               aria-label={label}
               aria-pressed={active}
               onClick={(event) => {
                 triggerRef.current = event.currentTarget;
+                if (compact && active) {
+                  controller.patch({ open: false });
+                  return;
+                }
                 onOpenTool?.();
                 action();
               }}
             >
-              <Icon size={19} />
+              <Icon size={compact ? 16 : 19} aria-hidden="true" />
+              {compact && "shortcut" in item && (
+                <span className={chatSidePanelStyles.shortcutLabel}>{t(item.shortcut)}</span>
+              )}
             </Button>
           </Tooltip>
         );
       })}
-      {roomID && !suspended ? <ComputerUseDialog key={`computer:${roomID}`} room={roomID} t={t} /> : null}
       {scionRepository && (
         <ScionMenu
           repo={scionRepository}
+          compact={compact}
           t={t}
           onOpenInPanel={
             isDesktopRuntime()
@@ -113,6 +142,46 @@ export function ChatToolsToolbar({
           }
         />
       )}
+      {compact && (
+        <span className={chatSidePanelStyles.moreTools}>
+          <DropdownMenuRoot>
+            <DropdownMenuTrigger asChild>
+              <IconButton
+                size="sm"
+                variant="tertiaryGray"
+                icon={<Ellipsis />}
+                iconSize={16}
+                label={t("scionMoreTools")}
+                title={t("scionMoreTools")}
+                ref={moreButton}
+                active={
+                  panelVisible &&
+                  activeTab?.id !== SCION_PAGE_TAB_ID &&
+                  moreActions.some((item) => item.id === activeTab?.kind)
+                }
+                className={chatSidePanelStyles.utility}
+              />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" sideOffset={6} className={chatSidePanelStyles.moreMenu}>
+              {moreActions.map(({ id, label, icon: Icon, action }) => (
+                <DropdownMenuItem
+                  key={id}
+                  className={chatSidePanelStyles.scionLink}
+                  onSelect={() => {
+                    triggerRef.current = moreButton.current;
+                    onOpenTool?.();
+                    action();
+                  }}
+                >
+                  <Icon size={16} />
+                  {label}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenuRoot>
+        </span>
+      )}
+      {roomID && !suspended ? <ComputerUseDialog key={`computer:${roomID}`} room={roomID} t={t} /> : null}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import styles from "./MessageSelectionMenu.module.css";
-import { Check, Quote } from "lucide-react";
+import { Check } from "lucide-react";
+import { QuoteIcon } from "@/components/business/Icons";
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { writeTextToClipboard } from "@/shared/lib/clipboard";
@@ -104,7 +105,7 @@ export function MessageSelectionMenu({ menu, menuRef, onQuote, onDismiss, t }: M
             onDismiss();
           }}
         >
-          <Quote aria-hidden="true" className={styles.icon} />
+          <QuoteIcon aria-hidden="true" className={styles.icon} />
           <span>{t("selectionQuote")}</span>
         </button>
       ) : null}

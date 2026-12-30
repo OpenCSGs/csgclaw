@@ -704,6 +704,9 @@
   flex: none;
 }
 @container (max-width: 450px) {
+  .viewControls .filters button {
+    padding-inline: var(--space-1);
+  }
   .displayOptions .optionLabel svg {
     display: none;
   }
@@ -717,6 +720,46 @@
   }
   .displayOptions .optionLabel svg {
     display: block;
+  }
+}
+/* Keep search and view together, with status and display settings below. */
+@container (400px <= width < 680px) {
+  .issueToolbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    margin-bottom: var(--space-2);
+  }
+  .issueToolbar .viewControls {
+    display: contents;
+  }
+  .viewControls > [role="radiogroup"] {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
+  .issueToolbar .filterSummary {
+    grid-column: 1 / -1;
+  }
+  .issueToolbar .filters {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .issueToolbar:has(.filterSummary) .filters {
+    grid-row: 3;
+  }
+  .displayOptions {
+    grid-column: 2;
+    justify-self: end;
+    gap: var(--space-1);
+  }
+  .displayOptions .optionLabel span {
+    display: none;
+  }
+  .displayOptions .optionLabel svg {
+    display: block;
+  }
+  .filters button {
+    padding-inline: var(--space-1);
   }
 }
 @container (min-width: 680px) {
@@ -871,23 +914,30 @@
   display: flex;
   align-items: center;
   min-width: 0;
+  border-top: 1px solid var(--line);
+  padding-inline-end: var(--space-1);
 }
 .referenceRow .issueRow {
   flex: 1;
-  min-width: 0;
+  border-top: 0;
+  padding-inline-end: var(--space-1);
 }
-.referenceButton {
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-  padding: var(--space-2);
-}
-.referenceButton:hover,
-.referenceButton:focus-visible {
-  color: var(--accent-text-strong);
+.referenceRow:is(:hover, :focus-within) {
   background: var(--panel-soft);
+}
+.referenceRow:has(.issueRow[aria-current="true"]) {
+  background: var(--control-selected-background);
+  box-shadow: inset var(--space-1) 0 var(--primary);
+}
+.referenceRow[data-picked="true"] {
+  background: color-mix(in srgb, var(--primary) 6%, transparent);
+}
+.referenceRow[data-picked="true"] > button:last-child {
+  color: var(--accent-text);
+}
+.referenceRow:is(:hover, :focus-within) > button + button {
+  color: var(--accent-text-strong);
+  background: var(--control-selected-background);
 }
 
 .issueRow:hover {
@@ -903,7 +953,7 @@
   flex: 1;
   min-width: 0;
   display: grid;
-  gap: var(--space-1);
+  gap: var(--space-0-5);
 }
 
 .epicTitle,
@@ -1331,5 +1381,37 @@
   }
   .issueProperties dl {
     grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+  }
+}
+@container (max-width: 38rem) {
+  .issueModal .issueModalHeader {
+    flex-wrap: wrap;
+  }
+  .issueModalActions {
+    margin-inline-start: auto;
+  }
+}
+.issueStepper > span {
+  min-inline-size: 11ch;
+  text-align: center;
+}
+.issueStepper {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-0);
+  font: var(--text-xs-medium);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--muted);
+}
+@container (max-width: 32rem) {
+  .issueModalActions:has(.issueStepper) {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: 100%;
+    gap: var(--space-1);
+  }
+  .issueModalActions .actionText {
+    display: none;
   }
 }

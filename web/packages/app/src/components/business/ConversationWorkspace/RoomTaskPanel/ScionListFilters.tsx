@@ -54,7 +54,7 @@ export function ScionListFilters<Field extends string>({
     <>
       <div className={styles.issueSearch}>
         <div className={styles.searchField}>
-          <Search size={15} aria-hidden="true" />
+          <Search size={16} aria-hidden="true" />
           <TextInput
             size="sm"
             value={search}
@@ -82,7 +82,7 @@ export function ScionListFilters<Field extends string>({
         <PopoverRoot>
           <PopoverTrigger asChild>
             <Button size="sm" variant={count ? "secondaryColor" : "secondaryGray"}>
-              <SlidersHorizontal size={15} aria-hidden="true" />
+              <SlidersHorizontal size={16} aria-hidden="true" />
               {t("agentActivityFilter")}
               {count > 0 && <span>{count}</span>}
             </Button>

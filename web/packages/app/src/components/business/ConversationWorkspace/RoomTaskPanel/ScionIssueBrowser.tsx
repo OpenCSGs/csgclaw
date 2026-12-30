@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { ScionContext } from "@/components/business/ScionContext";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDownWideNarrow, CircleCheck, CircleDot, List, Layers } from "lucide-react";
 import { roomFlow, scionEpics, searchScionIssues, type ScionGraphEdge, type ScionIssue } from "@/api/scionRooms";
@@ -56,6 +57,7 @@ export function ScionIssueBrowser({
   mentionableAgents: IMUser[];
   onReferenceIssue?: (issue: Pick<ScionIssue, "number" | "title">) => void;
 }) {
+  const actions = useContext(ScionContext);
   const [search, setSearch] = useState("");
   const [criteria, setCriteria] = useState<IssueFilters>({});
   const fields = useMemo(() => issueFilterOptions(nodes, t), [nodes, t]);
@@ -145,7 +147,8 @@ export function ScionIssueBrowser({
   for (const epic of epics.data?.issues ?? []) {
     if (missingEpics.has(epic.number) && epic.title.trim()) epicTitles.set(`#${epic.number}`, epic.title.trim());
   }
-  const select = (issue: ScionIssue, trigger: HTMLButtonElement) => setSelection({ issue, trigger });
+  const select = (issue: ScionIssue, trigger: HTMLButtonElement, fromList = false) =>
+    actions?.openIssue ? actions.openIssue(issue, trigger, fromList) : setSelection({ issue, trigger });
   const { blockers, criticalEdges } = issueDependencies(nodes, edges, room.scion_repository);
   const graphNumbers = new Set(matches.map((issue) => issue.number));
   if (view === "graph" && matches.length < nodes.length) {
@@ -321,7 +324,7 @@ export function ScionIssueBrowser({
           epicTitles={epicTitles}
           group={group}
           t={t}
-          onSelect={select}
+          onSelect={(issue, trigger) => select(issue, trigger, true)}
         />
       )}
       {selection && (

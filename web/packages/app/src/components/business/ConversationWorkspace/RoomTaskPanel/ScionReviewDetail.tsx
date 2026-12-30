@@ -10,6 +10,7 @@ import {
 import { MessageContent } from "@/components/business/MessageContent";
 import {
   Button,
+  StatusBadge,
   DialogBody,
   DialogCloseButton,
   DialogContent,
@@ -41,6 +42,22 @@ const checkLabels: Record<string, string> = {
   skipped: "scionReviewCheckSkipped",
   canceled: "scionReviewCheckCanceled",
 };
+
+export function ScionReviewStatus({ review, t }: { review: ScionReviewSummary; t: TranslateFn }) {
+  const tone =
+    review.state === "landed"
+      ? "positive"
+      : review.state === "closed" || review.draft
+        ? "neutral"
+        : review.approved
+          ? "positive"
+          : "primary";
+  return (
+    <StatusBadge className={reviewStyles.status} kind="compact" tone={tone}>
+      {review.state === "open" && !review.draft && !review.approved ? t("scionReviewReady") : reviewStatus(review, t)}
+    </StatusBadge>
+  );
+}
 
 export function ScionReviewDetail({
   room,
@@ -117,11 +134,7 @@ export function ScionReviewDetail({
               </span>
             </DialogTitle>
             <DialogDescription className={styles.issueTitleMeta}>
-              {data && (
-                <span className={styles.status} data-state={data.state === "landed" ? "completed" : undefined}>
-                  {reviewStatus(data, t)}
-                </span>
-              )}
+              {data && <ScionReviewStatus review={data} t={t} />}
               <span>{repo}</span>
               {data && (
                 <span>
@@ -130,7 +143,7 @@ export function ScionReviewDetail({
               )}
             </DialogDescription>
           </div>
-          <div className={styles.issueModalActions}>
+          <div className={reviewStyles.dialogActions}>
             <IconButton
               size="sm"
               variant="tertiaryGray"
@@ -150,7 +163,14 @@ export function ScionReviewDetail({
             >
               <ExternalLink size={16} aria-hidden="true" />
             </LinkButton>
-            <DialogCloseButton label={t("close")} disabled={busy} />
+            <DialogCloseButton
+              variant="tertiaryGray"
+              size="sm"
+              iconOnly
+              iconSize={16}
+              label={t("close")}
+              disabled={busy}
+            />
           </div>
         </DialogHeader>
         <DialogBody className={styles.issueModalBody}>
@@ -166,29 +186,31 @@ export function ScionReviewDetail({
           {details.isLoading && <p role="status">{t("scionWorking")}</p>}
           {data && (
             <div className={reviewStyles.content} data-files={tab === "files"}>
-              <div className={reviewStyles.branches}>
-                <GitBranch size={16} aria-hidden="true" />
-                <span>
-                  {data.source_repo && data.source_repo + " · "}
-                  {data.source_branch || data.head.slice(0, 8)}
-                </span>
-                <span>→</span>
-                <span>{data.target}</span>
-              </div>
-              <div className={styles.issueMeta}>
-                <span>{scionActorName(actorNames, data.author)}</span>
-                <IssueDate value={data.updated_at_ms} />
-                {checks && (
+              <div className={reviewStyles.overview}>
+                <div className={reviewStyles.branches}>
+                  <GitBranch size={16} aria-hidden="true" />
                   <span>
-                    {t("scionReviewChecks")} · {t(checks)}
+                    {data.source_repo && data.source_repo + " · "}
+                    {data.source_branch || data.head.slice(0, 8)}
                   </span>
-                )}
-                {!!data.requested_reviewers?.length && (
-                  <span>
-                    {t("scionReviewReviewers")} ·{" "}
-                    {data.requested_reviewers.map((name) => scionActorName(actorNames, name)).join(", ")}
-                  </span>
-                )}
+                  <span>→</span>
+                  <span>{data.target}</span>
+                </div>
+                <div className={styles.issueMeta}>
+                  <span>{scionActorName(actorNames, data.author)}</span>
+                  <IssueDate value={data.updated_at_ms} />
+                  {checks && (
+                    <span>
+                      {t("scionReviewChecks")} · {t(checks)}
+                    </span>
+                  )}
+                  {!!data.requested_reviewers?.length && (
+                    <span>
+                      {t("scionReviewReviewers")} ·{" "}
+                      {data.requested_reviewers.map((name) => scionActorName(actorNames, name)).join(", ")}
+                    </span>
+                  )}
+                </div>
               </div>
               <SegmentedControl
                 size="sm"

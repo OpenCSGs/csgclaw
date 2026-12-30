@@ -25,9 +25,21 @@ it("keeps same-numbered Scion objects distinct and preserves the exact selected 
     { type: "text", text: "@dev check " },
     issue,
     { type: "text", text: " and " },
-    { ...issue, objectType: "review", revision: "2", label: "review · #32 · v2 → release", url: "https://scion.opencsg.com/demo/project/reviews/32" },
+    {
+      ...issue,
+      objectType: "review",
+      revision: "2",
+      label: "review · #32 · v2 → release",
+      url: "https://scion.opencsg.com/demo/project/reviews/32",
+    },
     { type: "text", text: " plus failed run " },
-    { ...issue, objectType: "pipeline", objectID: "701", label: "pipeline · #701 · failed", url: "https://scion.opencsg.com/demo/project/pipelines/701" },
+    {
+      ...issue,
+      objectType: "pipeline",
+      objectID: "701",
+      label: "pipeline · #701 · failed",
+      url: "https://scion.opencsg.com/demo/project/pipelines/701",
+    },
   ];
   const serialized = serializeComposerSegments(segments);
   expect(serialized).toContain("<scion_ref>");
@@ -138,4 +150,24 @@ it("provides an accessible remove control for a selected reference", () => {
   expect(remove?.getAttribute("aria-label")).toContain("Remove");
   expect(remove && removeComposerResourceToken(editor, remove)).toBe(true);
   expect(parseComposerSegments(editor)).toEqual([]);
+});
+
+it("preserves a repository file at its selected revision alongside a removable issue", () => {
+  const file: ComposerSegment = {
+    ...issue,
+    objectType: "file",
+    objectID: "docs/plan.pdf",
+    label: "plan.pdf · main@c72e815",
+    revision: "c72e815ab6",
+    url: "https://scion.opencsg.com/demo/project/blob/c72e815ab6/docs/plan.pdf",
+  };
+  const draft = [issue, file];
+  const editor = document.createElement("div");
+  renderComposerSegments(editor, draft, "Remove");
+  expect(parseComposerSegments(editor)).toEqual(draft);
+  expect(composerSegmentsFromMessageContent(serializeComposerSegments(draft), new Map())).toEqual(draft);
+  expect(segmentsToPlainText([file])).toBe(file.label);
+  const first = editor.querySelector<HTMLButtonElement>("[data-composer-scion-reference-remove]");
+  expect(removeComposerResourceToken(editor, first)).toBe(true);
+  expect(parseComposerSegments(editor)).toEqual([file]);
 });

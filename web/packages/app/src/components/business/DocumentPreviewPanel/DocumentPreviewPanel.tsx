@@ -61,6 +61,7 @@ export function DocumentPreviewPanel({
   active = true,
   titleIcon,
   toolbarAccessory,
+  embeddedBackControl,
   onIndexChange,
   t,
 }: DocumentPreviewPanelProps) {
@@ -252,6 +253,7 @@ export function DocumentPreviewPanel({
         />
       ) : null}
       <header className={documentPreviewPanelStyles["document-preview-header"]}>
+        {mode === "embedded" && embeddedBackControl}
         {titleIcon}
         <div className={documentPreviewPanelStyles["document-preview-title-group"]}>
           <strong title={item.name}>
@@ -396,18 +398,20 @@ export function DocumentPreviewPanel({
               </LinkButton>
             </Tooltip>
           ) : null}
-          <Tooltip content={t("close")} contentProps={{ side: "bottom" }}>
-            <Button
-              className={documentPreviewPanelStyles["document-preview-close-button"]}
-              iconOnly
-              size="sm"
-              variant="tertiaryGray"
-              aria-label={t("close")}
-              onClick={onClose}
-            >
-              <X aria-hidden="true" size={17} />
-            </Button>
-          </Tooltip>
+          {!(mode === "embedded" && embeddedBackControl) && (
+            <Tooltip content={t("close")} contentProps={{ side: "bottom" }}>
+              <Button
+                className={documentPreviewPanelStyles["document-preview-close-button"]}
+                iconOnly
+                size="sm"
+                variant="tertiaryGray"
+                aria-label={t("close")}
+                onClick={onClose}
+              >
+                <X aria-hidden="true" size={17} />
+              </Button>
+            </Tooltip>
+          )}
         </div>
       </header>
       <div className={documentPreviewPanelStyles["document-preview-body"]}>

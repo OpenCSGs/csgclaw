@@ -66,7 +66,7 @@ function renderConversationComposer(overrideProps: Partial<React.ComponentProps<
 }
 
 describe("ConversationComposer working activity", () => {
-  it.each(["zh", "en"])("shows the # shortcut only for Scion workspaces (%s)", (locale) => {
+  it.each(["zh", "en"])("shows workspace-specific composer shortcuts (%s)", (locale) => {
     const t = createTranslator(locale);
     const { rerenderComposer } = renderConversationComposer({ t });
     expect(screen.getByRole("textbox")).toHaveAccessibleName(t("inputPlaceholder"));
@@ -125,6 +125,9 @@ describe("ConversationComposer working activity", () => {
       t: createTranslator("zh"),
     });
     expect(screen.getByRole("listbox").parentElement).toContainElement(screen.getByRole("textbox"));
+    const results = screen.getByRole("option").parentElement;
+    expect(screen.getByRole("listbox")).toContainElement(screen.getByText("demo/project"));
+    expect(results).not.toContainElement(screen.getByText("demo/project"));
     rerenderComposer({ scionReferenceLoading: true });
     expect(screen.getByRole("option")).toBeDisabled();
     expect(screen.queryByText("正在搜索…")).toBeNull();

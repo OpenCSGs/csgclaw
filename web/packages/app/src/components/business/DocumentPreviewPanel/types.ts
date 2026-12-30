@@ -15,6 +15,7 @@ export type DocumentPreviewPanelProps = DocumentPreviewRequest & {
   active?: boolean;
   titleIcon?: ReactNode;
   toolbarAccessory?: ReactNode;
+  embeddedBackControl?: ReactNode;
   onIndexChange: (index: number) => void;
   t: (key: string, params?: Record<string, string | number>) => string;
 };

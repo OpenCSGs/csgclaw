@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { Button, Field, InlineError, TextArea } from "@/components/ui";
+import { ScionContext } from "@/components/business/ScionContext";
+import { useContext, useState } from "react";
+import { Button, Field, StatusBadge, TextArea } from "@/components/ui";
 import type { TranslateFn } from "@/models/conversations";
 import styles from "./RoomMembersPanel.module.css";
 
@@ -14,6 +15,7 @@ export function RoomCollaborationGuide({
   onSave?: (guide: string) => Promise<void>;
   t: TranslateFn;
 }) {
+  const compact = Boolean(useContext(ScionContext));
   const [draft, setDraft] = useState<string | undefined>();
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<"saved" | "error">();
@@ -38,9 +40,29 @@ export function RoomCollaborationGuide({
     }
   }
 
+  if (compact && !isCoordinatorGuide && !onSave)
+    return (
+      <section className={styles.guide}>
+        <div className={styles.guideTitle}>
+          <strong>{t("teamGuideTab")}</strong>
+          <StatusBadge kind="compact">{t("scionGuideReadOnly")}</StatusBadge>
+        </div>
+        {value.trim() ? (
+          <p className={styles.guideText}>{value}</p>
+        ) : (
+          <p className={styles.hint}>{t("scionGuideEmpty")}</p>
+        )}
+      </section>
+    );
   return (
     <div className={styles.guide}>
       <Field
+        as="div"
+        error={
+          status === "error"
+            ? t(isCoordinatorGuide ? "scionLeaderInstructionsSaveFailed" : "roomGuideSaveFailed")
+            : undefined
+        }
         label={isCoordinatorGuide ? undefined : t("teamGuideTab")}
         hint={t(isCoordinatorGuide ? "scionLeaderInstructionsHint" : "roomGuideDescription")}
       >
@@ -55,21 +77,17 @@ export function RoomCollaborationGuide({
           }}
         />
       </Field>
-      {status === "error" && (
-        <InlineError role="alert">
-          {t(isCoordinatorGuide ? "scionLeaderInstructionsSaveFailed" : "roomGuideSaveFailed")}
-        </InlineError>
-      )}
-      {status === "saved" && (
-        <p role="status" className={styles.hint}>
-          {t(isCoordinatorGuide ? "scionLeaderInstructionsSaved" : "roomGuideSaved")}
-        </p>
-      )}
       {onSave && (
         <div className={styles.guideActions}>
+          {status === "saved" && (
+            <p role="status" className={styles.hint}>
+              {t(isCoordinatorGuide ? "scionLeaderInstructionsSaved" : "roomGuideSaved")}
+            </p>
+          )}
+
           {isCoordinatorGuide && (
             <Button
-              size="sm"
+              size="md"
               variant="secondaryGray"
               disabled={saving || value === defaultGuide}
               onClick={() => {
@@ -80,7 +98,7 @@ export function RoomCollaborationGuide({
               {t("scionLeaderInstructionsReset")}
             </Button>
           )}
-          <Button variant="primary" size="sm" disabled={!dirty || saving} loading={saving} onClick={() => void save()}>
+          <Button variant="primary" size="md" disabled={!dirty || saving} loading={saving} onClick={() => void save()}>
             {t("save")}
           </Button>
         </div>

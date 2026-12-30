@@ -1,3 +1,5 @@
+import { ScionContext } from "@/components/business/ScionContext";
+import * as scion from "@/api/scionRooms";
 import { subscribeSidebarAutoCollapse } from "@/shared/layout/sidebarAutoCollapse";
 import testChatSidePanelStyles from "@/components/business/ChatSidePanel/ChatSidePanel.module.css";
 import { useEffect, useRef } from "react";
@@ -1001,4 +1003,47 @@ test.each(["personal-alice", "legacy-alice"])("hides %s files and previews on ac
   expect(screen.queryByText("owner-file.txt")).not.toBeInTheDocument();
   rendered.rerender(view(""));
   expect(screen.queryByText("owner-file.txt")).not.toBeInTheDocument();
+});
+
+it("keeps Scion issues, files and reviews as peer views when switching and closing temporary tabs", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(scion, "scionReviews").mockResolvedValue({ reviews: [], truncated: false });
+  vi.spyOn(scion, "scionRefs").mockResolvedValue({ default_branch: "", branches: [] });
+  const room = { ...conversation, id: "scion-peer-panels", is_direct: false, scion_repository: "acme/demo" };
+  render(
+    <ScionContext.Provider
+      value={{ cite: vi.fn(), selected: () => false, binary: () => undefined, receipt: () => null }}
+    >
+      <Harness room={room} hasRoomTasks />
+    </ScionContext.Provider>,
+    { wrapper: createQueryWrapper().wrapper },
+  );
+  const button = (name: string) => screen.getByRole("button", { name });
+  const views = [t("scionTasks"), t("scionFiles"), t("scionReviews")];
+  for (const name of views) {
+    await user.click(button(name));
+    expect(button(name)).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("tablist")).toBeNull();
+  }
+  const search = screen.getByRole("textbox", { name: t("scionReviewSearch") });
+  await user.type(search, "demo");
+  await user.click(button(t("scionFiles")));
+  expect(search).not.toBeVisible();
+  expect(screen.queryByRole("tab", { name: t("scionReviews") })).toBeNull();
+  expect(screen.getByRole("heading", { name: t("chatFiles") })).toBeVisible();
+  await user.click(button(t("chatSideNew")));
+  expect(screen.queryByText(t("scionReviewsHint"))).toBeNull();
+  await user.click(screen.getByRole("button", { name: /^Close tab / }));
+  expect(button(t("scionFiles"))).toHaveAttribute("aria-pressed", "true");
+  await user.click(button(t("chatSideNew")));
+  await user.click(button(t("chatSideCloseAll")));
+  expect(button(t("scionFiles"))).toHaveAttribute("aria-pressed", "true");
+  await user.click(button(t("scionReviews")));
+  expect(search).toBeVisible();
+  expect(search).toHaveValue("demo");
+  await user.click(button(t("scionReviews")));
+  expect(search).not.toBeVisible();
+  await user.click(button(t("scionTasks")));
+  expect(screen.queryByRole("tablist")).toBeNull();
+  expect(screen.getByText("Current room task board")).toBeVisible();
 });

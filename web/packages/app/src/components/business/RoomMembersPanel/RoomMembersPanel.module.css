@@ -23,12 +23,8 @@
   background: var(--panel);
 }
 
-.header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
-  flex: 0 0 auto;
+.panel .header {
+  flex: none;
   padding: var(--space-4);
   border-bottom: 1px solid var(--line);
   background: var(--panel-strong);
@@ -37,16 +33,14 @@
 .header h2 {
   margin: 0;
   color: var(--text);
-  font-size: var(--text-md-size);
-  font-weight: var(--font-weight-semibold);
+  font: var(--text-md-semibold);
 }
 
 .header p,
 .hint {
   margin: var(--space-1) 0 0;
   color: var(--muted);
-  font-size: var(--text-xs-size);
-  line-height: 1.6;
+  font: var(--text-xs-normal);
 }
 
 .content {
@@ -58,11 +52,13 @@
 
 .settingsTabs {
   padding: var(--space-3) var(--space-4) 0;
+  flex: none;
 }
 
 .guide {
   display: grid;
-  gap: var(--space-3);
+  gap: var(--space-4);
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .guideActions {
@@ -73,7 +69,7 @@
 }
 
 .appointmentDialog {
-  width: min(27rem, calc(100vw - 2rem));
+  width: min(var(--space-120), calc(100vw - var(--space-8)));
 }
 
 .appointmentDialog p {
@@ -81,18 +77,22 @@
 }
 
 .instructionsDialog {
-  width: min(41rem, calc(100vw - 2rem));
-}
-
-.instructionsDialog [data-csg-field] {
-  margin: 0;
+  width: min(var(--space-160), calc(100vw - var(--space-8)));
 }
 
 .instructionsDialog textarea {
-  min-height: min(15rem, 35dvh);
   max-height: 50dvh;
-  font: inherit;
-  line-height: 1.6;
+}
+.sectionHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+.section .sectionHeading h3 {
+  margin: 0;
 }
 
 .section + .section {
@@ -102,8 +102,7 @@
 .section h3 {
   margin: 0 0 var(--space-2);
   color: var(--muted);
-  font-size: var(--text-sm-size);
-  font-weight: var(--font-weight-normal);
+  font: var(--text-sm-normal);
 }
 
 .memberList {
@@ -119,7 +118,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: 58px;
+  min-height: var(--space-12);
   padding: var(--space-2);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
@@ -132,8 +131,8 @@
 .candidateRow:has(:checked),
 .candidateRow:has([data-state="checked"]),
 .selectAll {
-  border-color: var(--state-border);
-  background: var(--surface-2);
+  border-color: var(--primary);
+  background: var(--control-selected-background);
 }
 
 .memberRow:focus-within {
@@ -145,7 +144,7 @@
   display: grid;
   flex: 1 1 auto;
   min-width: 0;
-  gap: 2px;
+  gap: var(--space-0-5);
 }
 
 .memberCopy strong,
@@ -157,14 +156,13 @@
 
 .memberCopy strong {
   color: var(--text);
-  font-size: var(--text-sm-size);
-  font-weight: var(--font-weight-normal);
+  font: var(--text-sm-normal);
 }
 
 .memberCopy small,
 .status {
   color: var(--muted);
-  font-size: var(--text-xs-size);
+  font: var(--text-xs-normal);
 }
 
 .status {
@@ -174,16 +172,16 @@
 .avatar,
 .avatarMore {
   display: inline-flex;
-  flex: 0 0 28px;
+  flex: none;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: var(--space-8);
+  height: var(--space-8);
   overflow: hidden;
   border-radius: var(--radius-full);
   background: var(--panel-soft);
   color: var(--text);
-  font-size: var(--text-xs-size);
+  font: var(--text-xs-normal);
 }
 
 .avatar :global(.agent-avatar-image),
@@ -203,15 +201,6 @@
   line-height: 1;
 }
 
-.avatarButton {
-  display: inline-flex;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-full);
-  background: transparent;
-  cursor: pointer;
-}
-
 .avatarGroup {
   display: flex;
   flex-shrink: 0;
@@ -219,7 +208,7 @@
 }
 
 .avatarGroup > span {
-  margin-left: -8px;
+  margin-left: calc(-1 * var(--space-2));
   border: 2px solid var(--panel);
 }
 
@@ -235,11 +224,6 @@
 .footer > button {
   flex: 1 1 0;
   min-width: 0;
-}
-
-.error {
-  color: var(--danger);
-  font-size: var(--text-sm-size);
 }
 
 :global(.chat-panel):has(> .panel[data-overlay]) {
@@ -267,71 +251,170 @@
 
 .leaderBadge {
   display: inline-flex;
+  flex: none;
   align-items: center;
-  flex-shrink: 0;
-  gap: 4px;
-  padding: 2px 6px;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--primary) 12%, var(--panel));
-  color: var(--accent-text-strong);
-  font: var(--text-xs-medium);
+  gap: var(--space-1);
+  line-height: var(--space-4);
 }
 
 .leaderBadge svg {
   fill: color-mix(in srgb, currentColor 24%, transparent);
 }
 
-.search {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-bottom: var(--space-3);
-  padding: 0 var(--space-2);
-  min-height: var(--space-8);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-md);
-  background: var(--field);
-  color: var(--muted);
-  font: var(--text-xs-normal);
-}
-
-.search:focus-within {
-  border-color: var(--primary);
+.leaderBadge:focus-visible {
   box-shadow: var(--focus-ring);
 }
-
-.search > input {
-  flex: 1;
-  min-width: 0;
-  font: var(--text-xs-normal);
+.picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
 }
-
-.search > input::-webkit-search-cancel-button,
-.search > input::-webkit-search-decoration {
+.search {
+  position: relative;
+}
+.search > input[data-csg-control] {
+  padding-inline-end: var(--space-10);
+}
+.search > input::-webkit-search-cancel-button {
   display: none;
 }
-
-.search > span {
-  white-space: nowrap;
-}
-
-.search > svg {
-  flex-shrink: 0;
+.search > button {
+  position: absolute;
+  inset-inline-end: var(--space-1);
+  top: 50%;
+  transform: translateY(-50%);
 }
 
 .candidateScroll {
-  max-height: min(340px, 42dvh);
+  max-height: min(var(--space-80), 42dvh);
   overflow-y: auto;
   padding: var(--space-0-5);
   margin: calc(-1 * var(--space-0-5));
   scrollbar-width: thin;
 }
 
-.empty {
-  display: grid;
-  justify-items: center;
-  gap: var(--space-2);
-  padding: var(--space-4);
+:global(.chat-panel):has(> .panel[data-room-settings]:not([data-overlay])) {
+  grid-template-columns: minmax(0, 1fr) var(--room-panel-width, 496px);
+}
+.panel[data-room-settings] {
+  grid-row: 2/4;
+  min-width: 0;
+  width: 100%;
+  background: var(--surface);
+}
+.panel[data-room-settings] .header {
+  align-items: center;
+  min-height: var(--space-12);
+  background: var(--surface);
+  padding: 0 var(--space-3) 0 var(--space-4);
+}
+.panel[data-room-settings] .header h2,
+.panel[data-room-settings] .section h3,
+.guideTitle {
+  color: var(--text);
+  font: var(--text-sm-semibold);
+}
+.panel[data-room-settings] .section + .section {
+  margin-top: var(--space-4);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--line);
+}
+.panel[data-room-settings] .section .hint {
+  margin: 0;
+}
+.panel[data-room-settings] .hint + .memberList {
+  margin-top: var(--space-2);
+}
+.panel[data-room-settings] .memberList,
+.inviteDialog .memberList {
+  gap: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.panel[data-room-settings] .memberRow,
+.inviteDialog .memberRow {
+  border: 0;
+  padding: var(--space-2) 0;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.panel[data-room-settings] .memberRow + .memberRow {
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+.panel[data-room-settings] .memberCopy strong,
+.inviteDialog .memberCopy strong {
+  font: var(--text-sm-medium);
+}
+.count,
+.selectionCount {
   color: var(--muted);
+  font: var(--text-xs-medium);
+  font-variant-numeric: tabular-nums;
+}
+.selectionCount {
+  margin-inline-end: auto;
+  align-self: center;
+}
+.inviteDialog .memberRow {
+  padding-inline: var(--space-2);
+  cursor: pointer;
+}
+.inviteDialog .selectAll {
+  min-height: var(--space-10);
+  background: var(--panel-soft);
+  margin-bottom: var(--space-2);
+}
+.inviteDialog .selectAll .memberCopy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.inviteDialog .candidateRow:hover {
+  background: var(--panel-soft);
+}
+.inviteDialog .candidateRow:has([data-state="checked"]) {
+  background: var(--control-selected-background);
+}
+.inviteDialog .memberRow:has(:disabled) {
+  cursor: default;
+}
+.inviteError {
+  padding: var(--space-2) var(--space-5);
+}
+.guideTitle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.guideActions > [role="status"] {
+  align-self: center;
+  margin: 0 auto 0 0;
+}
+
+.guideText {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   font: var(--text-sm-normal);
+  color: var(--text);
+}
+
+.panel[data-room-settings] .settingsClose {
+  --btn-height: var(--space-8);
+}
+
+/* DialogBody and the settings panel already provide the first field's inset. */
+.picker > [data-csg-field],
+.guide > [data-csg-field] {
+  margin-block-start: 0;
+}
+
+.inviteDialog[data-scroll-body] {
+  height: var(--space-160);
+}
+
+.inviteDialog .inviteBody {
+  flex: 1;
 }

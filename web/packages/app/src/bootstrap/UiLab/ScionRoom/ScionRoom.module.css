@@ -1,0 +1,85 @@
+.shell {
+  display: grid;
+  height: 100%;
+  grid-template-columns: var(--workspace-primary-sidebar-width) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  --workspace-primary-sidebar-width: 18rem;
+  --workspace-primary-sidebar-collapsed-width: var(--space-16);
+}
+.shell[data-collapsed="true"] {
+  --workspace-primary-sidebar-width: var(--space-16);
+}
+.rail {
+  position: relative;
+  min-width: 0;
+  grid-column: 1;
+  grid-row: 1;
+}
+.shell > main {
+  grid-column: 2;
+  min-width: 0;
+}
+.figure {
+  margin: var(--space-3) 0 0;
+  max-width: min(100%, 34rem);
+  width: 100%;
+  min-width: 0;
+}
+.figure > button {
+  display: block;
+  position: relative;
+  cursor: zoom-in;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line);
+  padding: 0;
+  background: var(--panel);
+  width: 100%;
+}
+.figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.figure > button svg {
+  position: absolute;
+  right: var(--space-3);
+  bottom: var(--space-3);
+  opacity: 0;
+  color: var(--accent-text-strong);
+}
+.figure > button:is(:hover, :focus-visible) svg {
+  opacity: 1;
+}
+.figure figcaption,
+.submit,
+.submit > span {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+  font: var(--text-xs-normal);
+}
+.figure figcaption {
+  justify-content: space-between;
+  margin-top: var(--space-1);
+}
+.submit {
+  margin-top: var(--space-2);
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.submit [role="status"] {
+  color: var(--success-text);
+}
+.submit [role="alert"] {
+  color: var(--danger-text);
+}
+@media (max-width: 720px) {
+  .shell {
+    grid-template-columns: 0 minmax(0, 1fr);
+  }
+  .rail {
+    display: none;
+  }
+}

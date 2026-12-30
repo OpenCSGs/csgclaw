@@ -2,3 +2,17 @@
   color: var(--mention);
   font-weight: 600;
 }
+.editor [data-composer-scion-reference] {
+  display: inline-flex;
+  max-width: calc(100% - var(--space-1));
+  gap: var(--space-1);
+  align-items: center;
+  vertical-align: middle;
+  margin-block: var(--space-0-5);
+  border: 1px solid color-mix(in srgb, var(--primary) 22%, var(--line));
+  background: color-mix(in srgb, var(--primary) 7%, var(--panel));
+  border-radius: var(--radius-md);
+  padding: var(--space-0-5) var(--space-1) var(--space-0-5) var(--space-2);
+  font: var(--text-sm-medium);
+  color: var(--accent-text-strong);
+}

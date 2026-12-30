@@ -459,7 +459,7 @@ it("switches both object labels in place, preserving same-number issue and revie
   await user.keyboard("{Escape}");
   await user.click(screen.getByRole("button", { name: "View comment #5 on Review #2" }));
   const review = await screen.findByRole("dialog", { name: "Review 2" });
-  expect(within(review).getByRole("radio", { name: "Changed files" })).toBeVisible();
+  expect(within(review).getByRole("radio", { name: "Files changed" })).toBeVisible();
   expect(review).not.toHaveTextContent(/scion[A-Z]/);
   await user.keyboard("{Escape}");
   await user.click(toggle);

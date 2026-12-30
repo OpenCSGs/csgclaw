@@ -1,9 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowDownWideNarrow, ChevronRight, CircleDot, CircleCheck, GitMerge, Layers, List } from "lucide-react";
+import {
+  ArrowDownWideNarrow,
+  ChevronRight,
+  CircleDot,
+  CircleCheck,
+  GitPullRequest,
+  GitMerge,
+  Layers,
+  List,
+} from "lucide-react";
 import { scionReviews, type ScionReviewSummary } from "@/api/scionRooms";
 import { ScionHeader } from "@/components/business/ChatSidePanel/ScionHeader";
-import { Button, Select } from "@/components/ui";
+import { Button, EmptyState, Select } from "@/components/ui";
 import { reviewStatus, scionActorName, scionMentionableAgents, scionURL } from "@/models/scion";
 import {
   compareReviews,
@@ -195,27 +204,30 @@ export function ScionReviews({
         ) : (
           !list.isError &&
           !reviews.length && (
-            <div className={styles.empty}>
-              <p>{t(!term && !list.data?.reviews?.length ? "scionReviewEmpty" : "scionReviewNoMatch")}</p>
-              {matches.length ? (
-                <Button size="sm" variant="linkColor" onClick={() => setState("all")}>
-                  {t("scionReviewSeeAll", { count: matches.length })}
-                </Button>
-              ) : (
-                (term || Object.values(criteria).some((value) => value !== undefined)) && (
-                  <Button
-                    size="sm"
-                    variant="linkColor"
-                    onClick={() => {
-                      setCriteria({});
-                      setSearch("");
-                    }}
-                  >
-                    {t("scionResetSearch")}
+            <EmptyState
+              icon={<GitPullRequest size={24} aria-hidden="true" />}
+              title={t(!term && !list.data?.reviews?.length ? "scionReviewEmpty" : "scionReviewNoMatch")}
+              actions={
+                matches.length ? (
+                  <Button size="sm" variant="linkColor" onClick={() => setState("all")}>
+                    {t("scionReviewSeeAll", { count: matches.length })}
                   </Button>
+                ) : (
+                  (term || Object.values(criteria).some((value) => value !== undefined)) && (
+                    <Button
+                      size="sm"
+                      variant="linkColor"
+                      onClick={() => {
+                        setCriteria({});
+                        setSearch("");
+                      }}
+                    >
+                      {t("scionResetSearch")}
+                    </Button>
+                  )
                 )
-              )}
-            </div>
+              }
+            />
           )
         )}
         {!searching && !!reviews.length && (

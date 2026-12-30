@@ -29,3 +29,19 @@ it("saves the guide inline and shows the saved value", async () => {
   expect(editor).toHaveValue("Ask before publishing.");
   expect(screen.getByRole("status")).toHaveTextContent("roomGuideSaved");
 });
+
+it("retains the edited guide for a retry after a failed save", async () => {
+  const user = userEvent.setup();
+  const save = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(undefined);
+  render(<RoomCollaborationGuide guide="" t={(key) => key} onSave={save} />);
+  const editor = screen.getByRole("textbox", { name: "teamGuideTab" });
+  const submit = screen.getByRole("button", { name: "save" });
+  await user.type(editor, "Retry this.");
+  await user.click(submit);
+  expect(await screen.findByText("roomGuideSaveFailed")).toBeVisible();
+  expect(editor).toHaveValue("Retry this.");
+  await user.click(submit);
+  expect(save).toHaveBeenNthCalledWith(2, "Retry this.");
+  expect(await screen.findByText("roomGuideSaved")).toBeVisible();
+  expect(screen.queryByText("roomGuideSaveFailed")).toBeNull();
+});

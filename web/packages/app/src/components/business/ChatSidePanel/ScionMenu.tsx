@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import {
   BookMarked,
   ChevronDown,
@@ -25,10 +26,12 @@ import styles from "./ChatSidePanel.module.css";
 
 export function ScionMenu({
   repo,
+  compact = false,
   t,
   onOpenInPanel,
 }: {
   repo: string;
+  compact?: boolean;
   t: TranslateFn;
   onOpenInPanel?: (url: string) => void;
 }) {
@@ -47,23 +50,34 @@ export function ScionMenu({
     <DropdownMenuRoot>
       <DropdownMenuTrigger asChild>
         <Button
-          size="lg"
-          variant="secondaryGray"
-          className={styles.scionTrigger}
+          size={compact ? "sm" : "lg"}
+          variant={compact ? "tertiaryGray" : "secondaryGray"}
+          className={compact ? styles.shortcut : styles.scionTrigger}
           aria-label={t("scionWorkspaceMenu")}
           title={t("scionWorkspaceMenu")}
         >
-          <img src="icons/csgscion.svg" width={20} height={19} alt="" />
-          <span className={styles.scionName}>Scion</span>
+          {compact ? (
+            <>
+              <BookMarked size={16} aria-hidden="true" />
+              <span className={styles.shortcutLabel}>{t("scionRepoShortcut")}</span>
+            </>
+          ) : (
+            <>
+              <img src="icons/csgscion.svg" width={20} height={19} alt="" />
+              <span className={styles.scionName}>Scion</span>
+            </>
+          )}
           <ChevronDown size={13} aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" sideOffset={6} className={styles.scionMenu}>
+      <DropdownMenuContent align="end" sideOffset={6} className={styles.scionMenu} data-room-links={compact}>
         <DropdownMenuLabel className={styles.scionRepo} title={repo}>
           {repo}
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         {links.map(({ path, label, Icon }) => {
+          // Reviews have their own room shortcut and a link to Scion in the panel header.
+          if (compact && path === "/reviews") return null;
           const href = repositoryURL + path;
           const content = (
             <>
@@ -71,17 +85,22 @@ export function ScionMenu({
               <span>{label}</span>
             </>
           );
-          return onOpenInPanel ? (
-            <DropdownMenuItem key={path} className={styles.scionLink} onSelect={() => onOpenInPanel(href)}>
-              {content}
-            </DropdownMenuItem>
-          ) : (
-            <DropdownMenuItem key={path} asChild className={styles.scionLink}>
-              <a href={href} target="_blank" rel="noopener noreferrer">
-                {content}
-                <ExternalLink size={13} aria-hidden="true" />
-              </a>
-            </DropdownMenuItem>
+          return (
+            <Fragment key={path}>
+              {compact && (path === "/issues?view=board" || path === "/refs") && <DropdownMenuSeparator />}
+              {onOpenInPanel ? (
+                <DropdownMenuItem className={styles.scionLink} onSelect={() => onOpenInPanel(href)}>
+                  {content}
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem asChild className={styles.scionLink}>
+                  <a href={href} target="_blank" rel="noopener noreferrer">
+                    {content}
+                    <ExternalLink size={13} aria-hidden="true" />
+                  </a>
+                </DropdownMenuItem>
+              )}
+            </Fragment>
           );
         })}
       </DropdownMenuContent>

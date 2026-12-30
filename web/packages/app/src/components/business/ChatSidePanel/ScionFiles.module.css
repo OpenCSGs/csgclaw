@@ -68,7 +68,8 @@
 .entry {
   width: 100%;
   text-align: left;
-  padding: var(--space-2);
+  padding: var(--space-1) var(--space-2) var(--space-1) 0;
+  gap: var(--space-1);
   color: var(--text);
   border-radius: var(--radius-md);
   background: transparent;
@@ -126,7 +127,7 @@
   color: var(--accent-text-strong);
 }
 .repository span,
-.entry span,
+.entryName,
 .path strong,
 .path button {
   min-width: 0;
@@ -176,12 +177,8 @@
   font: var(--text-xs-normal);
   font-variant-numeric: tabular-nums;
 }
-.entry span {
+.entryName {
   flex: 1;
-}
-.entry[data-directory="true"] svg:first-child {
-  color: var(--accent-text-strong);
-  fill: color-mix(in srgb, currentColor 15%, transparent);
 }
 .entry:focus-visible,
 .path button:focus-visible {
@@ -297,4 +294,92 @@
 }
 .markdown td {
   border-top: 1px solid var(--line);
+}
+.viewer {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.fileRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding-inline-end: var(--space-1);
+  border-radius: var(--radius-md);
+}
+.fileRow:hover {
+  background: var(--panel-soft);
+}
+.fileRow .entry {
+  --file-icon-scale: 0.5;
+  flex: 1;
+  min-height: var(--space-12);
+  padding-inline: var(--space-1) var(--space-2);
+  gap: var(--space-1);
+}
+.header[data-room-repo] {
+  flex: 1;
+  padding: 0;
+  gap: var(--space-1);
+}
+.header[data-room-repo] .repoLink {
+  min-width: 0;
+  max-width: 100%;
+  padding-inline: var(--space-1);
+  color: var(--muted);
+  font: var(--text-xs-medium);
+  gap: var(--space-1);
+  margin-inline-end: auto;
+  border-radius: var(--radius-md);
+}
+.repoLink svg {
+  flex: none;
+}
+.repoName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.header[data-room-repo] .repoLink:is(:hover, :focus-visible) {
+  background: var(--control-hover-background);
+  color: var(--text);
+}
+@container room-header (max-width: 122px) {
+  .repoName {
+    display: none;
+  }
+  .header[data-room-repo] .repoLink {
+    width: var(--space-8);
+    flex: none;
+  }
+}
+.fileRow:focus-within {
+  background: var(--panel-soft);
+}
+.fileRow > button[aria-disabled="true"] {
+  color: var(--accent-text);
+}
+.fileRow .entry:is(:hover, :focus-visible) .entryName {
+  color: var(--accent-text-strong);
+}
+
+.panel[data-room-files="true"] .bar {
+  padding: var(--space-3) var(--space-4);
+  justify-content: space-between;
+}
+.panel[data-room-files="true"] .bar [role="combobox"] {
+  flex: 0 1 14rem;
+}
+.panel[data-room-files="true"] .revision {
+  font: var(--text-xs-normal);
+  font-variant-numeric: tabular-nums;
+}
+.fileRow[data-picked="true"] {
+  background: var(--control-selected-background);
+}
+.fileRow:is(:hover, :focus-within) > button:last-child:not(.entry) {
+  color: var(--accent-text-strong);
+  background: var(--control-selected-background);
 }

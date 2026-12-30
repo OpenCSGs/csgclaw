@@ -1,0 +1,61 @@
+.icon {
+  position: relative;
+  display: flex;
+  width: var(--space-10);
+  height: var(--space-10);
+  flex: 0 0 var(--space-10);
+  align-items: center;
+  justify-content: center;
+  transform: scale(var(--file-icon-scale, 0.6));
+}
+
+.icon > img:first-child {
+  display: block;
+  width: var(--space-8);
+  height: var(--space-10);
+}
+
+.folder {
+  transform: none;
+}
+
+.folder::before {
+  content: "";
+  width: var(--space-6);
+  height: var(--space-6);
+  display: block;
+  background: var(--primary-strong);
+  -webkit-mask: url("../../../assets/file-types/folder.svg") center / contain no-repeat;
+  mask: url("../../../assets/file-types/folder.svg") center / contain no-repeat;
+}
+
+.icon > span:not(.mark) {
+  position: absolute;
+  inset: 57.5% 10% 15%;
+  color: var(--white);
+  font-size: 9px;
+  font-weight: var(--font-weight-semibold);
+  line-height: normal;
+  text-align: center;
+  word-break: break-word;
+}
+
+.mark {
+  position: absolute;
+  inset: 40% 30% 20%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mark img {
+  display: block;
+  width: var(--space-4);
+  height: var(--space-4);
+}
+
+.wideMark img {
+  width: 14.4px;
+  height: 9.6px;
+  transform: translateY(0.8px);
+}

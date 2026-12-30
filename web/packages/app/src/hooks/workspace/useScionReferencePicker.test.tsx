@@ -3,7 +3,8 @@ import { act, renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as scionRooms from "@/api/scionRooms";
-import { useScionReferencePicker } from "./useScionReferencePicker";
+import { roomReference, parseRoomLink } from "@/models/scionRoomReference";
+import { useScionReferencePicker, validateScionReferences } from "./useScionReferencePicker";
 import { showScionReferenceResults } from "./useScionReferenceSearch";
 
 afterEach(() => {
@@ -97,4 +98,22 @@ describe("Scion reference suggestions", () => {
     unmount();
     editor.remove();
   });
+});
+
+it("validates a pinned file in its own room and opens only canonical links", async () => {
+  const room = { id: "test", scion_repository: "acme/demo" };
+  const path = "docs/验证 #1.png";
+  const revision = "c1" + "a".repeat(64);
+  const ref = roomReference(room.scion_repository, { path, revision, branch: "main" });
+  const signal = new AbortController().signal;
+  const read = vi.spyOn(scionRooms, "scionBrowse").mockResolvedValue({ path, binary: true });
+  expect(parseRoomLink(room.scion_repository, ref.url)).toEqual({ path, revision });
+  expect(parseRoomLink("acme/other", ref.url)).toBeUndefined();
+  expect(parseRoomLink(room.scion_repository, ref.url + "/%2e%2e")).toBeUndefined();
+  expect(await validateScionReferences([ref], signal, (k) => k, room)).toBe("");
+  expect(read).toHaveBeenCalledWith("test", revision, path, "read", signal);
+  expect(await validateScionReferences([ref], signal, (k) => k, { ...room, scion_repository: "other" })).toBe(
+    "scionReferenceNoLongerAvailable",
+  );
+  expect(read).toHaveBeenCalledTimes(1);
 });

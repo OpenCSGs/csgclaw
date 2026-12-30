@@ -330,6 +330,26 @@ describe("ConversationComposer attachments", () => {
     expect(onStopSend).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps upload failures and their retry action together above the composer", async () => {
+    const user = userEvent.setup();
+    const onRetrySend = vi.fn();
+    const { container } = renderComposer({
+      attachmentDrafts: createAttachmentDrafts([new File(["hello"], "report.pdf")]),
+      sendError: "Upload failed. Draft kept.",
+      sendStatus: "failed",
+      onRetrySend,
+    });
+    const notice = container.querySelector(".composer-box")?.previousElementSibling;
+    expect(notice).toContainElement(screen.getByRole("alert"));
+    const retry = screen.getByRole("button", { name: "Retry send" });
+    expect(notice).toContainElement(retry);
+    await user.click(retry);
+    expect(onRetrySend).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+  });
+
   it("offers retry after failure and undo after attachment removal", async () => {
     const user = userEvent.setup();
     const onRetrySend = vi.fn();

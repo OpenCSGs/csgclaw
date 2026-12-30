@@ -1,6 +1,8 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { ScionContext } from "@/components/business/ScionContext";
+import { CHAT_OVERLAY_CONTAINER_WIDTH } from "@/models/chatSidePanel";
+import { useContext, useEffect, useId, useRef, useState } from "react";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
-import { BellRing, Crown, Ellipsis, ScrollText, Search, Trash2, X } from "lucide-react";
+import { BellRing, Crown, Ellipsis, ScrollText, Trash2, UserPlus, X } from "lucide-react";
 import { CloudBadge } from "@/components/business/CloudBadge";
 import { AgentAvatarContent } from "@/components/business/AgentAvatar";
 import {
@@ -8,12 +10,19 @@ import {
   Checkbox,
   DialogBody,
   DialogCloseButton,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogRoot,
   DialogTitle,
+  DialogTrigger,
+  EmptyState,
+  Field,
+  PanelHeader,
+  StatusBadge,
+  Tooltip,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuRoot,
@@ -52,7 +61,7 @@ export type RoomMembersPanelProps = {
   members: IMUser[];
   memberActionBusyID?: string;
   memberActionError?: string;
-  onRemoveMember: (memberID: string) => void | Promise<void>;
+  onRemoveMember?: (memberID: string) => void | Promise<void>;
   onExternalMembershipChange: (memberID: string, connected: boolean) => void | Promise<void>;
   onClose: () => void;
   onInvite: () => void | Promise<void>;
@@ -85,6 +94,7 @@ export function RoomMembersPanel({
   submitError = "",
   t,
 }: RoomMembersPanelProps) {
+  const compact = Boolean(useContext(ScionContext));
   const titleID = useId();
   const panelRef = useRef<HTMLElement>(null);
   const [overlay, setOverlay] = useState(false);
@@ -104,11 +114,16 @@ export function RoomMembersPanel({
     isNotificationBotAgent(resolveAgentForUser(agents, user));
   const regularMembers = members.filter((user) => !isExternal(user));
   const regularCandidates = candidates.filter((user) => !isExternal(user));
+  const canInvite = !compact || regularCandidates.length > 0;
   const externalMembers = members.filter(isExternal);
   const externalCandidates = candidates.filter(isExternal);
+  const sources = [...externalMembers, ...externalCandidates];
+  if (compact) sources.sort((a, b) => memberDisplayName(a).localeCompare(memberDisplayName(b)));
+  const [inviting, setInviting] = useState(false);
+  const [attempted, setAttempted] = useState(false);
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
-  const showSearch = regularCandidates.length > 6;
+  const showSearch = compact || regularCandidates.length > 6;
   const terms = showSearch && query.trim() ? query.trim().toLocaleLowerCase().split(/\s+/) : [];
   const visibleCandidates = regularCandidates.filter((user) => {
     const fields = [
@@ -138,7 +153,8 @@ export function RoomMembersPanel({
   useEffect(() => {
     const parent = panelRef.current?.parentElement;
     if (!parent) return;
-    const measure = () => setOverlay(parent.getBoundingClientRect().width < 780);
+    const measure = () =>
+      setOverlay(parent.getBoundingClientRect().width < (compact ? CHAT_OVERLAY_CONTAINER_WIDTH : 780));
     measure();
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     observer?.observe(parent);
@@ -147,18 +163,19 @@ export function RoomMembersPanel({
       observer?.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, []);
+  }, [compact]);
 
   useEffect(() => {
     if (!overlay) return;
     const panel = panelRef.current;
     const siblings = Array.from(panel?.parentElement?.children ?? []).filter(
-      (node): node is HTMLElement => node instanceof HTMLElement && node !== panel,
+      (node): node is HTMLElement =>
+        node instanceof HTMLElement && node !== panel && !(compact && node.matches(".chat-header")),
     );
     const previous = siblings.map((node) => Boolean(node.inert));
     siblings.forEach((node) => (node.inert = true));
     return () => siblings.forEach((node, index) => (node.inert = previous[index]));
-  }, [overlay]);
+  }, [overlay, compact]);
 
   useEffect(() => {
     const panel = panelRef.current;
@@ -168,6 +185,7 @@ export function RoomMembersPanel({
       if (
         event.key === "Escape" &&
         !event.defaultPrevented &&
+        !event.isComposing &&
         !document.querySelector('[role="dialog"], [data-state="open"][role="menu"]') &&
         panelRef.current?.contains(event.target as Node)
       ) {
@@ -222,19 +240,20 @@ export function RoomMembersPanel({
     const own = user.id === currentUserID;
     const name = memberDisplayName(user);
     const canMakeLeader = !user.scion && !own && !leader && Boolean(coordinator?.onChange) && isActiveScionAgent(user);
-    const canRemove = !own && !leader;
+    const canRemove = !own && !leader && Boolean(onRemoveMember);
     const hasInstructions = leader && Boolean(coordinator?.instructions);
     return (
       <div key={user.id} className={styles.memberRow}>
         {onPreviewUser ? (
-          <button
-            type="button"
-            className={styles.avatarButton}
+          <Button
+            variant="tertiaryGray"
+            size="sm"
+            iconOnly
             aria-label={`${t(user.scion ? "scionRemoteProfile" : "profilePreview")} ${memberDisplayName(user)}`}
             onClick={(event) => onPreviewUser(user, event.currentTarget)}
           >
             <MemberAvatar user={user} />
-          </button>
+          </Button>
         ) : (
           <MemberAvatar user={user} />
         )}
@@ -243,14 +262,18 @@ export function RoomMembersPanel({
           t={t}
           badge={
             leader ? (
-              <span className={styles.leaderBadge}>
-                <Crown size={13} aria-hidden="true" />
-                <span>{t("scionLeader")}</span>
-              </span>
+              <Tooltip content={t("scionLeaderHint")} contentProps={{ side: "bottom" }}>
+                <StatusBadge kind="compact" tone="primary" className={styles.leaderBadge} tabIndex={0}>
+                  <Crown size={14} aria-hidden="true" />
+                  {t("scionLeader")}
+                </StatusBadge>
+              </Tooltip>
+            ) : compact && own ? (
+              <span className={styles.status}>{t("cloudChatYou")}</span>
             ) : undefined
           }
         />
-        {own && <span className={styles.status}>{t("memberOwner")}</span>}
+        {own && !compact && <span className={styles.status}>{t("memberOwner")}</span>}
         {(hasInstructions || canMakeLeader || canRemove) && (
           <DropdownMenuRoot>
             <DropdownMenuTrigger asChild>
@@ -259,7 +282,7 @@ export function RoomMembersPanel({
                   if (button) memberMenuTriggers.current.set(user.id, button);
                   else memberMenuTriggers.current.delete(user.id);
                 }}
-                icon={<Ellipsis size={17} aria-hidden="true" />}
+                icon={<Ellipsis size={16} aria-hidden="true" />}
                 label={t("memberActions", { name })}
                 size="sm"
                 variant="tertiaryGray"
@@ -284,7 +307,7 @@ export function RoomMembersPanel({
                     setInstructionsOpen(true);
                   }}
                 >
-                  <ScrollText size={15} aria-hidden="true" />
+                  <ScrollText size={16} aria-hidden="true" />
                   {t("scionLeaderInstructions")}
                 </DropdownMenuItem>
               )}
@@ -296,14 +319,14 @@ export function RoomMembersPanel({
                     setPendingLeader(user);
                   }}
                 >
-                  <Crown size={15} aria-hidden="true" />
+                  <Crown size={16} aria-hidden="true" />
                   {t("scionMakeLeader")}
                 </DropdownMenuItem>
               )}
               {canMakeLeader && canRemove && <DropdownMenuSeparator />}
               {canRemove && (
-                <DropdownMenuItem danger disabled={user.scion?.busy} onSelect={() => void onRemoveMember(user.id)}>
-                  <Trash2 size={15} aria-hidden="true" />
+                <DropdownMenuItem danger disabled={user.scion?.busy} onSelect={() => void onRemoveMember?.(user.id)}>
+                  <Trash2 size={16} aria-hidden="true" />
                   {t("removeMemberTitle")}
                 </DropdownMenuItem>
               )}
@@ -329,22 +352,138 @@ export function RoomMembersPanel({
     );
   }
 
+  const inviteButton = (
+    <Button
+      variant="primary"
+      size="md"
+      disabled={busy || !inviteUserIDs.length}
+      loading={inviteBusy}
+      onClick={() => {
+        setAttempted(true);
+        void onInvite();
+      }}
+    >
+      {t(compact ? "roomInviteAction" : "inviteSelectedMembers")}
+    </Button>
+  );
+  const picker = (!compact || inviting) && (
+    <div className={styles.picker}>
+      {showSearch && (
+        <Field
+          as="div"
+          label={t("memberSearchLabel")}
+          labelAction={
+            <span
+              role="status"
+              className={styles.count}
+              aria-label={t("memberSearchResultCount", {
+                shown: visibleCandidates.length,
+                total: regularCandidates.length,
+              })}
+            >
+              {visibleCandidates.length}/{regularCandidates.length}
+            </span>
+          }
+        >
+          <div className={styles.search}>
+            <TextInput
+              ref={searchRef}
+              type="search"
+              size="sm"
+              placeholder={t("roomMemberSearchPlaceholder")}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            {query && (
+              <IconButton
+                icon={<X size={16} />}
+                size="sm"
+                variant="tertiaryGray"
+                label={t("memberSearchClear")}
+                onClick={clearSearch}
+              />
+            )}
+          </div>
+        </Field>
+      )}
+      <div className={styles.memberList}>
+        {visibleCandidates.length ? (
+          <>
+            <label className={classNames(styles.memberRow, styles.selectAll)}>
+              <Checkbox
+                checked={allSelected ? true : selectedCount > 0 ? "indeterminate" : false}
+                disabled={busy}
+                aria-label={selectAllLabel}
+                onCheckedChange={() =>
+                  onInviteUserIDsChange((current) =>
+                    candidateIDs.every((id) => current.includes(id))
+                      ? current.filter((id) => !candidateIDs.includes(id))
+                      : Array.from(new Set([...current, ...candidateIDs])),
+                  )
+                }
+              />
+              <span className={styles.memberCopy}>
+                <strong>{selectAllLabel}</strong>
+                {!compact && (
+                  <small>
+                    {selectedCount}/{candidateIDs.length}
+                  </small>
+                )}
+              </span>
+              {!compact && (
+                <span className={styles.avatarGroup} aria-hidden="true">
+                  {visibleCandidates.slice(0, 6).map((user) => (
+                    <MemberAvatar key={user.id} user={user} />
+                  ))}
+                  {visibleCandidates.length > 6 ? (
+                    <span className={styles.avatarMore}>+{visibleCandidates.length - 6}</span>
+                  ) : null}
+                </span>
+              )}
+            </label>
+            <div className={classNames(styles.memberList, !compact && showSearch && styles.candidateScroll)}>
+              {visibleCandidates.map(renderCandidate)}
+            </div>
+          </>
+        ) : terms.length ? (
+          <EmptyState
+            title={t("memberSearchEmptyTitle")}
+            actions={
+              <Button size="sm" onClick={clearSearch}>
+                {t("memberSearchClear")}
+              </Button>
+            }
+          />
+        ) : (
+          <p className={styles.hint}>{t("noInviteCandidates")}</p>
+        )}
+      </div>
+    </div>
+  );
+
   return (
-    <aside ref={panelRef} className={styles.panel} data-overlay={overlay || undefined} aria-labelledby={titleID}>
-      <header className={styles.header}>
+    <aside
+      data-room-settings={compact || undefined}
+      ref={panelRef}
+      className={styles.panel}
+      data-overlay={overlay || undefined}
+      aria-labelledby={titleID}
+    >
+      <PanelHeader className={styles.header}>
         <div>
           <h2 id={titleID}>{t(collaborationGuide ? "collaborationRoomSettings" : "memberManagementTitle")}</h2>
           {!collaborationGuide && <p>{t("memberManagementSubtitle")}</p>}
         </div>
         <IconButton
           ref={closeButtonRef}
-          icon={<X size={18} />}
+          icon={<X size={compact ? 16 : 18} />}
+          className={compact ? styles.settingsClose : undefined}
           label={t("close")}
           variant="tertiaryGray"
           size="sm"
           onClick={onClose}
         />
-      </header>
+      </PanelHeader>
       {collaborationGuide && (
         <div className={styles.settingsTabs}>
           <SegmentedControl
@@ -366,109 +505,109 @@ export function RoomMembersPanel({
       )}
       <div className={styles.content} hidden={showGuide}>
         <section className={styles.section} aria-label={t("currentMembers")}>
-          <h3>{t("currentMembers")}</h3>
-          {coordinator && <p className={styles.hint}>{t("scionLeaderHint")}</p>}
-          <div className={styles.memberList}>{regularMembers.map(renderMember)}</div>
-        </section>
-        <section className={styles.section} aria-label={t("addMembers")}>
-          <h3>{t("addMembers")}</h3>
-          {scionError && <InlineError>{scionError}</InlineError>}
-          {showSearch && (
-            <div className={styles.search}>
-              <Search size={15} aria-hidden="true" />
-              <TextInput
-                ref={searchRef}
-                type="search"
-                variant="plain"
-                aria-label={t("memberSearchLabel")}
-                placeholder={t("roomMemberSearchPlaceholder")}
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-              <span
-                role="status"
-                aria-label={t("memberSearchResultCount", {
-                  shown: visibleCandidates.length,
-                  total: regularCandidates.length,
-                })}
+          <div className={styles.sectionHeading}>
+            <h3>
+              {t("currentMembers")} {compact && <span className={styles.count}>{regularMembers.length}</span>}
+            </h3>
+            {compact && canInvite && (
+              <DialogRoot
+                open={inviting}
+                onOpenChange={(next) => {
+                  if (inviteBusy) return;
+                  setInviting(next);
+                  if (!next) {
+                    setQuery("");
+                    setAttempted(false);
+                    onInviteUserIDsChange([]);
+                  }
+                }}
               >
-                {visibleCandidates.length}/{regularCandidates.length}
-              </span>
-              {query && (
-                <IconButton
-                  icon={<X size={14} />}
-                  size="sm"
-                  variant="tertiaryGray"
-                  label={t("memberSearchClear")}
-                  onClick={clearSearch}
-                />
-              )}
-            </div>
-          )}
-          <div className={styles.memberList}>
-            {visibleCandidates.length ? (
-              <>
-                <label className={classNames(styles.memberRow, styles.selectAll)}>
-                  <Checkbox
-                    checked={allSelected ? true : selectedCount > 0 ? "indeterminate" : false}
-                    disabled={busy}
-                    aria-label={selectAllLabel}
-                    onCheckedChange={() =>
-                      onInviteUserIDsChange((current) =>
-                        candidateIDs.every((id) => current.includes(id))
-                          ? current.filter((id) => !candidateIDs.includes(id))
-                          : Array.from(new Set([...current, ...candidateIDs])),
-                      )
+                <DialogTrigger asChild>
+                  <Button size="sm" variant="secondaryGray" disabled={busy}>
+                    <UserPlus size={16} aria-hidden="true" />
+                    {t("addMembers")}
+                  </Button>
+                </DialogTrigger>
+                <DialogContent
+                  scrollBody
+                  aria-describedby={undefined}
+                  className={styles.inviteDialog}
+                  onOpenAutoFocus={(event) => {
+                    if (!searchRef.current) return;
+                    event.preventDefault();
+                    searchRef.current.focus({ preventScroll: true });
+                  }}
+                  onEscapeKeyDown={(event) => {
+                    if (event.isComposing || inviteBusy) event.preventDefault();
+                    else if (query) {
+                      event.preventDefault();
+                      clearSearch();
                     }
-                  />
-                  <span className={styles.memberCopy}>
-                    <strong>{selectAllLabel}</strong>
-                    <small>
-                      {selectedCount}/{candidateIDs.length}
-                    </small>
-                  </span>
-                  <span className={styles.avatarGroup} aria-hidden="true">
-                    {visibleCandidates.slice(0, 6).map((user) => (
-                      <MemberAvatar key={user.id} user={user} />
-                    ))}
-                    {visibleCandidates.length > 6 ? (
-                      <span className={styles.avatarMore}>+{visibleCandidates.length - 6}</span>
-                    ) : null}
-                  </span>
-                </label>
-                <div className={classNames(styles.memberList, showSearch && styles.candidateScroll)}>
-                  {visibleCandidates.map(renderCandidate)}
-                </div>
-              </>
-            ) : terms.length ? (
-              <div className={styles.empty}>
-                <span>{t("memberSearchEmptyTitle")}</span>
-                <Button size="sm" onClick={clearSearch}>
-                  {t("memberSearchClear")}
-                </Button>
-              </div>
-            ) : (
-              <p className={styles.hint}>{t("noInviteCandidates")}</p>
+                  }}
+                >
+                  <DialogHeader>
+                    <DialogTitle>{t("addMembers")}</DialogTitle>
+                    <DialogCloseButton label={t("close")} variant="tertiaryGray" size="sm" disabled={inviteBusy} />
+                  </DialogHeader>
+                  <DialogBody className={styles.inviteBody}>{picker}</DialogBody>
+                  {attempted && submitError && (
+                    <div className={styles.inviteError}>
+                      <InlineError role="alert">{submitError}</InlineError>
+                    </div>
+                  )}
+                  <DialogFooter>
+                    <span role="status" className={styles.selectionCount}>
+                      {t("roomInviteCount", { count: inviteUserIDs.length })}
+                    </span>
+                    <DialogClose asChild>
+                      <Button size="md" variant="secondaryGray" disabled={inviteBusy}>
+                        {t("cancel")}
+                      </Button>
+                    </DialogClose>
+                    {inviteButton}
+                  </DialogFooter>
+                </DialogContent>
+              </DialogRoot>
             )}
           </div>
+          {compact && scionError && <InlineError role="alert">{scionError}</InlineError>}
+          {!compact && coordinator && <p className={styles.hint}>{t("scionLeaderHint")}</p>}
+          <div className={styles.memberList}>{regularMembers.map(renderMember)}</div>
         </section>
+        {!compact && (
+          <section className={styles.section} aria-label={t("addMembers")}>
+            <h3>{t("addMembers")}</h3>
+            {scionError && <InlineError>{scionError}</InlineError>}
+            {picker}
+          </section>
+        )}
         <section className={styles.section} aria-label={t("externalMessagesTitle")}>
-          <h3>{t("externalMessagesTitle")}</h3>
-          <p className={styles.hint}>{t("externalMessagesHint")}</p>
+          <div className={styles.sectionHeading}>
+            <h3>{t("externalMessagesTitle")}</h3>
+            {onManageExternalMessages && (
+              <Button variant="linkColor" size="sm" onClick={onManageExternalMessages}>
+                {t("externalMessagesManage")}
+              </Button>
+            )}
+          </div>
+          {(!compact || sources.length > 0) && (
+            <p className={styles.hint}>{t(compact ? "roomSourceHint" : "externalMessagesHint")}</p>
+          )}
           <div className={styles.memberList}>
-            {[...externalMembers, ...externalCandidates].map((user) => {
+            {sources.map((user) => {
               const connected = externalMembers.some((member) => member.id === user.id);
               const status = connected ? t("externalMessagesConnected") : t("externalMessagesDisconnected");
               return (
                 <div key={user.id} className={styles.memberRow}>
                   <span className={styles.avatar}>
-                    <BellRing size={17} aria-hidden="true" />
+                    <BellRing size={16} aria-hidden="true" />
                   </span>
                   <span className={styles.memberCopy}>
-                    <strong>{memberDisplayName(user)}</strong>
+                    <strong title={memberDisplayName(user)}>{memberDisplayName(user)}</strong>
                     <small>{status}</small>
                   </span>
                   <Switch
+                    size={compact ? "sm" : "md"}
                     checked={connected}
                     disabled={busy}
                     aria-label={`${memberDisplayName(user)} · ${status}`}
@@ -477,36 +616,19 @@ export function RoomMembersPanel({
                 </div>
               );
             })}
-            {!externalMembers.length && !externalCandidates.length ? (
-              <p className={styles.hint}>{t("externalMessagesEmpty")}</p>
-            ) : null}
+            {!sources.length ? <p className={styles.hint}>{t("externalMessagesEmpty")}</p> : null}
           </div>
-          {onManageExternalMessages ? (
-            <Button variant="linkColor" size="sm" onClick={onManageExternalMessages}>
-              {t("externalMessagesManage")}
-            </Button>
-          ) : null}
         </section>
-        {memberActionError || submitError ? (
-          <p className={styles.error} role="alert">
-            {memberActionError || submitError}
-          </p>
+        {memberActionError || (!compact && submitError) ? (
+          <InlineError role="alert">{memberActionError || submitError}</InlineError>
         ) : null}
       </div>
-      {!showGuide && (
+      {!compact && !showGuide && canInvite && (
         <footer className={styles.footer}>
           <Button variant="secondaryGray" size="md" onClick={onClose}>
             {t("cancel")}
           </Button>
-          <Button
-            variant="primary"
-            size="md"
-            disabled={busy || !inviteUserIDs.length}
-            loading={inviteBusy}
-            onClick={() => void onInvite()}
-          >
-            {t("inviteSelectedMembers")}
-          </Button>
+          {inviteButton}
         </footer>
       )}
       {coordinator?.instructions && (
@@ -599,15 +721,17 @@ function memberSource(user: IMUser, t: TranslateFn) {
 }
 
 function MemberCopy({ user, badge, t }: { user: IMUser; badge?: ReactNode; t: TranslateFn }) {
+  const compact = Boolean(useContext(ScionContext));
   const source = memberSource(user, t);
+  const detail = compact && user.role === "agent" && !user.scion ? t("teamMemberAgent") + " · " + source : source;
   return (
     <span className={styles.memberCopy}>
       <span className={styles.memberName}>
-        <strong>{memberDisplayName(user)}</strong>
+        <strong title={memberDisplayName(user)}>{memberDisplayName(user)}</strong>
         {user.scion && <CloudBadge label={t("agentPlazaCloud")} />}
         {badge}
       </span>
-      <small title={user.scion ? source : undefined}>{source}</small>
+      <small title={detail}>{detail}</small>
     </span>
   );
 }

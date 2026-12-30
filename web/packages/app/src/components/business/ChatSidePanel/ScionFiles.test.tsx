@@ -1,9 +1,14 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { vi } from "vitest";
 import { createTranslator } from "@/shared/i18n";
 import { scionBrowse, type ScionText } from "@/api/scionRooms";
+import csvIcon from "@/assets/file-types/csv.svg?url";
+import pdfIcon from "@/assets/file-types/pdf.svg?url";
+import mdIcon from "@/assets/file-types/md.svg?url";
+import { ScionContext } from "@/components/business/ScionContext";
+import { ScionHeader } from "./ScionHeader";
 import { ScionFiles } from "./ScionFiles";
 
 vi.mock("@/api/scionRooms", () => ({
@@ -128,4 +133,40 @@ it("keeps repository markup inert and leaves plain text, empty and binary files 
   }
   await user.click(await screen.findByRole("button", { name: "a.md" }));
   expect(await screen.findByRole("heading", { name: "Intro" })).toBeVisible();
+});
+
+it("uses the Drive SVG and format label without changing the file button name", async () => {
+  await openDocs({ "budget.CSV": {}, "report.pdf": {}, "README.md": {} });
+  for (const [name, label, icon] of [
+    ["budget.CSV", "CSV", csvIcon],
+    ["report.pdf", "PDF", pdfIcon],
+    ["README.md", "MD", mdIcon],
+  ]) {
+    const file = await screen.findByRole("button", { name });
+    expect(within(file).getByText(label)).toBeInTheDocument();
+    expect(file.querySelector('img[alt=""]')).toHaveAttribute("src", icon);
+  }
+});
+
+it("links the short repository name to the active Scion view and places hints below the actions", async () => {
+  const t = createTranslator("zh");
+  const user = userEvent.setup();
+  const refresh = vi.fn();
+  const href = "https://scion.opencsg.com/acme/team/demo/issues";
+  render(
+    <ScionContext.Provider
+      value={{ cite: vi.fn(), selected: () => false, binary: () => undefined, receipt: () => null }}
+    >
+      <ScionHeader repo="acme/team/demo" href={href} t={t} busy={false} onRefresh={refresh} />
+    </ScionContext.Provider>,
+  );
+  const link = screen.getByRole("link", { name: t("scionOpenMenu") });
+  expect(link).toHaveTextContent("demo");
+  expect(link).toHaveAttribute("href", href);
+  const button = screen.getByRole("button", { name: t("scionRefresh") });
+  await user.hover(button);
+  const hint = await screen.findByRole("tooltip");
+  expect(hint.closest("[data-side]")).toHaveAttribute("data-side", "bottom");
+  await user.click(button);
+  expect(refresh).toHaveBeenCalledTimes(1);
 });

@@ -1,3 +1,5 @@
+import { useContext } from "react";
+import { ScionContext } from "@/components/business/ScionContext";
 import relayStyles from "./RelayIdentity.module.css";
 import { relayIdentity } from "./relayAuthor";
 import { RelayAvatar, RelaySource } from "./RelayIdentity";
@@ -177,6 +179,7 @@ const MessageListContent = memo(function MessageListContent({
   );
   const [memoryEnableState, setMemoryEnableState] = useState<"idle" | "busy" | "error">("idle");
   const collaboration = usesCollaborationTranscript(conversation);
+  const actions = useContext(ScionContext);
   const roundtable = conversation.type === RoomTypes.autonomous && !conversation.scion_repository;
   const reportLayout = collaboration && (isOnDemandConversation(conversation) || roundtable);
   const transcript = useMemo(
@@ -226,6 +229,7 @@ const MessageListContent = memo(function MessageListContent({
       {progressSlot}
       <section
         ref={messageListRef}
+        onClickCapture={actions?.followLink}
         className={`messages ${messageLayoutStyles["messages"]}`}
         data-chat-kind={collaboration ? "group" : "direct"}
         onScroll={(event) => {
@@ -470,6 +474,7 @@ const MessageListContent = memo(function MessageListContent({
                       }
                     />
                   )}
+                  {actions?.receipt(message)}
                   {!conversation.cloud_agent && threadSummary ? (
                     <div className="message-thread-actions has-thread-summary">
                       <ThreadReplyCountButton message={message} onOpenThread={onOpenThread} t={t} />

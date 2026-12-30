@@ -1677,7 +1677,7 @@ export function useConversationController({
     const releaseDraft = subscribeToComposerDraft(roomDraftKey, () => {});
     try {
       if (outgoingSegments.some((segment) => segment.type === "scion-reference")) {
-        const error = await validateScionReferences(outgoingSegments, abortController.signal, t);
+        const error = await validateScionReferences(outgoingSegments, abortController.signal, t, activeConversation);
         if (error || abortController.signal.aborted) {
           setComposerError(abortController.signal.aborted ? t("sendStopped") : error, roomID);
           setComposerSendStatesByConversationId((current) => ({ ...current, [roomID]: idleComposerSendState }));

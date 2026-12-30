@@ -64,3 +64,8 @@
 .chat-panel:has(> [data-chat-side-panel][data-layout="maximized"]:not([hidden])) {
   grid-template-columns: minmax(0, 1fr);
 }
+
+.chat-panel:has(> [data-room-tools]) > :global(.chat-header.chat-header) {
+  grid-column: 1/-1;
+  grid-row: 1;
+}

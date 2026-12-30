@@ -20,7 +20,9 @@ import { PendingMessageQueue } from "./PendingMessageQueue/PendingMessageQueue";
 import { TaskConversationControls } from "../TaskConversationControls/TaskConversationControls";
 import { WorkingTurnControls } from "@/components/business/ConversationPane/WorkingTurnControls";
 import { turnParticipantBinding } from "@/models/turnWorkingParticipant";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRoomCollaboration } from "./useRoomCollaboration";
+import { ScionContext } from "@/components/business/ScionContext";
+import { useContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage } from "@/api/client";
 import { useOptionalWorkspaceControllerContext } from "@/hooks/workspace";
 import { stopRoomTask } from "@/api/tasks";
@@ -346,6 +348,19 @@ function ConversationPaneContent({
   const composerDisabled = Boolean(composerDisabledReason) || compacting;
   const collaboration = usesCollaborationTranscript(conversation);
   const autonomous = collaboration && usesUnreadNotifications(conversation);
+  const inherited = useContext(ScionContext);
+  const collaborationActions = useRoomCollaboration({
+    conversation,
+    currentUserID,
+    usersById,
+    t,
+    tools,
+    draftSegments,
+    disabled: composerDisabled || sendStatus === "sending" || !!conversation.archived,
+    closeSettings: memberPanelProps?.onClose,
+  });
+  const scionActions = inherited ?? collaborationActions;
+  const compactSettings = Boolean(scionActions && conversation.scion_repository);
   const hasRoomSettings = collaboration && (autonomous || isOnDemandConversation(conversation));
   const mainMessages = useMemo(
     () => conversation.messages.filter((message) => !message.relates_to),
@@ -633,8 +648,9 @@ function ConversationPaneContent({
   const agentDetailPanel = agentDetailPanelProps ? <AgentDetailSidePanel {...agentDetailPanelProps} /> : null;
 
   return (
-    <>
+    <ScionContext.Provider value={scionActions}>
       {taskDialog}
+      {scionActions?.detail}
       {conversation.cloud_agent && cloudSendConfirmation ? (
         <CloudPrivacyDialog
           scion={conversation.cloud_agent.provider === "scion"}
@@ -655,11 +671,11 @@ function ConversationPaneContent({
             <Tooltip content={t("collaborationRoomSettings")} contentProps={{ side: "bottom" }}>
               <IconButton
                 icon={<Settings />}
-                iconSize={18}
+                iconSize={compactSettings ? 16 : 18}
                 markClassName="icon-button-mark"
-                className="icon-button"
-                size="lg"
-                variant="secondaryGray"
+                className={compactSettings ? "room-settings-trigger" : "icon-button"}
+                size={compactSettings ? "sm" : "lg"}
+                variant={compactSettings ? "tertiaryGray" : "secondaryGray"}
                 active={Boolean(memberPanelProps)}
                 aria-expanded={Boolean(memberPanelProps)}
                 label={t("collaborationRoomSettings")}
@@ -960,6 +976,6 @@ function ConversationPaneContent({
           }}
         />
       ) : null}
-    </>
+    </ScionContext.Provider>
   );
 }

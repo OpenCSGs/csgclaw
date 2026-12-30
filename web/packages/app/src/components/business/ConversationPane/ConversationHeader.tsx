@@ -1,6 +1,7 @@
 import avatarLayoutStyles from "@/components/business/AgentAvatar/AvatarLayout.module.css";
 import conversationHeaderStyles from "./ConversationHeader.module.css";
-import { memo } from "react";
+import { memo, useContext } from "react";
+import { ScionContext } from "@/components/business/ScionContext";
 import type { ReactNode, RefObject } from "react";
 import { AgentAvatarContent } from "@/components/business/AgentAvatar";
 import { CollaborationModeBadge } from "@/components/business/CollaborationModeBadge";
@@ -91,6 +92,7 @@ export const ConversationHeader = memo(function ConversationHeader({
     peer?.name?.trim() && !localIdentitiesMatch(peer.id, currentUserID)
       ? userDisplayName(peer.id, usersById).trim()
       : "";
+  const compact = Boolean(useContext(ScionContext) && conversation.scion_repository);
   const headerName = isDirect ? peerName : t("iaRoomsTab");
 
   return (
@@ -212,7 +214,7 @@ export const ConversationHeader = memo(function ConversationHeader({
             </div>
           </div>
           <div className={`chat-title-actions ${conversationHeaderStyles["chat-title-actions"]}`}>
-            {roomSettings}
+            {!compact && roomSettings}
             {showInviteAction ? (
               <Tooltip content={inviteActionLabel} contentProps={{ side: "bottom" }}>
                 <IconButton
@@ -234,6 +236,7 @@ export const ConversationHeader = memo(function ConversationHeader({
               </Tooltip>
             ) : null}
             {headerAccessory}
+            {compact && roomSettings}
             {showChannelToolsAction ? (
               <div ref={channelToolsRef} className={`${conversationHeaderStyles["header-menu"]} tools-menu`}>
                 <Tooltip content={t("channelTools")} contentProps={{ side: "bottom" }}>

@@ -314,6 +314,7 @@ func (h *Handler) registerCoreRoutes(router chi.Router) {
 				r.Get("/scion/reviews/{number}/diff", h.handleScionReviewDiff)
 				r.Post("/scion/reviews/{number}/comments", h.handleScionReviewComment)
 				r.Get("/scion/files", h.handleScionFiles)
+				r.Post("/scion/files", h.handleScionAttachmentCommit)
 				r.Get("/flow", h.handleRoomFlow)
 				r.Post("/flow/stages/{stage_id}/approve", h.handleRoomFlowApprove)
 				r.Post("/tasks/{task_id}/scion/review", h.handleScionOpenReview)

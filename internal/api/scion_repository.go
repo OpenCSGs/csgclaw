@@ -124,16 +124,25 @@ type scionText struct {
 	Path      string  `json:"path"`
 }
 
+type scionDirectory struct {
+	Entries []scionEntry `json:"entries"`
+}
+
+func validScionLocation(revision, file string) bool {
+	if !scionRevision.MatchString(revision) || strings.HasPrefix(file, "/") || strings.ContainsAny(file, "\\\x00\r\n") {
+		return false
+	}
+	return file == "" || (path.Clean(file) == file && file != "." && file != ".." && !strings.HasPrefix(file, "../"))
+}
+
 func browseScion(ctx context.Context, c scionClient, op, revision, file string) (any, error) {
-	if !scionRevision.MatchString(revision) || strings.HasPrefix(file, "/") || strings.ContainsAny(file, "\\\x00\r\n") || file != "" && (path.Clean(file) != file || file == "." || file == ".." || strings.HasPrefix(file, "../")) {
+	if !validScionLocation(revision, file) {
 		return nil, errors.New("invalid Scion path or revision")
 	}
 	args := map[string]any{"revision": revision, "path": file}
 	switch op {
 	case "list":
-		var dir struct {
-			Entries []scionEntry `json:"entries"`
-		}
+		var dir scionDirectory
 		if err := c.Call(ctx, "list_dir", args, &dir); err != nil {
 			return nil, err
 		}
@@ -176,6 +185,10 @@ func (h *Handler) handleScionFiles(w http.ResponseWriter, r *http.Request) {
 	defer c.Close()
 	q := r.URL.Query()
 	var result any
+	if q.Get("operation") == "binary" {
+		h.serveScionBinary(w, r, room, c)
+		return
+	}
 	if q.Get("operation") == "refs" {
 		result, err = scionBranches(ctx, c)
 	} else {

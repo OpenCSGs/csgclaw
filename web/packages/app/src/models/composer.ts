@@ -8,7 +8,15 @@ import {
 } from "./fileReferences";
 
 export type ComposerSegment =
-  | { type: "scion-reference"; repository: string; objectType: "issue" | "review" | "pipeline"; objectID: string; revision?: string; label: string; url: string }
+  | {
+      type: "scion-reference";
+      repository: string;
+      objectType: "issue" | "review" | "pipeline" | "file";
+      objectID: string;
+      revision?: string;
+      label: string;
+      url: string;
+    }
   | { type: "resource"; text: string; resource: ResourceSnapshot; agentID?: string }
   | { type: "file"; reference: ComposerFileReference; text: string }
   | {
@@ -100,7 +108,10 @@ export function createScionReferenceTokenElement(
   token.className = "composer-mention-token composer-scion-reference-token";
   token.dataset.composerScionReference = JSON.stringify(reference);
   token.contentEditable = "false";
-  token.textContent = `#${reference.label}`;
+  const name = document.createElement("span");
+  name.className = "resource-tag-label";
+  name.textContent = reference.objectType === "file" ? reference.label : `#${reference.label}`;
+  token.append(name);
   token.title = `${reference.repository} · ${reference.objectType} · ${reference.objectID}${reference.revision ? ` · ${reference.revision}` : ""}`;
   if (removeLabel) {
     const button = document.createElement("button");
@@ -116,10 +127,18 @@ export function createScionReferenceTokenElement(
 function isScionReference(value: unknown): value is Extract<ComposerSegment, { type: "scion-reference" }> {
   if (!value || typeof value !== "object") return false;
   const item = value as Record<string, unknown>;
-  return typeof item.repository === "string" && Boolean(item.repository) &&
-    (item.objectType === "issue" || item.objectType === "review" || item.objectType === "pipeline") &&
-    typeof item.objectID === "string" && Boolean(item.objectID) &&
-    typeof item.label === "string" && typeof item.url === "string";
+  return (
+    typeof item.repository === "string" &&
+    Boolean(item.repository) &&
+    (item.objectType === "issue" ||
+      item.objectType === "review" ||
+      item.objectType === "pipeline" ||
+      (item.objectType === "file" && typeof item.revision === "string" && !!item.revision)) &&
+    typeof item.objectID === "string" &&
+    Boolean(item.objectID) &&
+    typeof item.label === "string" &&
+    typeof item.url === "string"
+  );
 }
 
 export function composerFileReferences(segments: readonly ComposerSegment[]): FileReference[] {
@@ -183,6 +202,18 @@ export function createResourceTokenElement(
 }
 
 export function updateComposerResourceLabels(root: HTMLElement, removeLabel: string): void {
+  for (const token of root.querySelectorAll<HTMLElement>("[data-composer-scion-reference]")) {
+    let remove = token.querySelector<HTMLButtonElement>("[data-composer-scion-reference-remove]");
+    if (!remove) {
+      remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "resource-tag-remove";
+      remove.dataset.composerScionReferenceRemove = "true";
+      token.append(remove);
+    }
+    const label = token.querySelector(".resource-tag-label")?.textContent || "";
+    remove.setAttribute("aria-label", removeLabel + " " + label.replace(/^#/, ""));
+  }
   for (const token of root.querySelectorAll<HTMLElement>("[data-composer-resource]")) {
     const button = token.querySelector("[data-composer-resource-remove]");
     const name = token.querySelector(".resource-tag-label")?.textContent ?? "";
@@ -191,9 +222,10 @@ export function updateComposerResourceLabels(root: HTMLElement, removeLabel: str
 }
 
 export function removeComposerResourceToken(root: HTMLElement | null | undefined, target: EventTarget | null): boolean {
-  const button = target instanceof Element
-    ? target.closest("[data-composer-resource-remove], [data-composer-scion-reference-remove]")
-    : null;
+  const button =
+    target instanceof Element
+      ? target.closest("[data-composer-resource-remove], [data-composer-scion-reference-remove]")
+      : null;
   const token = button?.closest("[data-composer-resource], [data-composer-scion-reference]");
   if (!root || !token || !root.contains(token)) return false;
   const range = document.createRange();
@@ -449,7 +481,8 @@ export function segmentsToPlainText(segments: readonly ComposerSegment[] | null 
       if (segment.type === "mention") {
         return `@${segment.userName || segment.userId}`;
       }
-      if (segment.type === "scion-reference") return `#${segment.label}`;
+      if (segment.type === "scion-reference")
+        return segment.objectType === "file" ? segment.label : `#${segment.label}`;
       return segment.text ?? "";
     })
     .join("");
@@ -554,8 +587,13 @@ export function composerSegmentsFromMessageContent(
       try {
         const payload = JSON.parse(match[3]) as Record<string, unknown>;
         const reference: unknown = {
-          repository: payload.repository, objectType: payload.type, objectID: payload.id, revision: payload.revision,
-          label: payload.label, url: payload.url, type: "scion-reference",
+          repository: payload.repository,
+          objectType: payload.type,
+          objectID: payload.id,
+          revision: payload.revision,
+          label: payload.label,
+          url: payload.url,
+          type: "scion-reference",
         };
         if (isScionReference(reference)) segments.push(reference);
         else segments.push({ type: "text", text: match[0] });
@@ -722,7 +760,9 @@ export function getComposerMentionState(root: HTMLElement | null | undefined): C
   return getComposerTextQueryState(root, "@");
 }
 
-export function getComposerScionReferenceState(root: HTMLElement | null | undefined): ComposerScionReferenceState | null {
+export function getComposerScionReferenceState(
+  root: HTMLElement | null | undefined,
+): ComposerScionReferenceState | null {
   return getComposerTextQueryState(root, "#");
 }
 
@@ -749,7 +789,10 @@ export function replaceScionReferenceQueryWithToken(
   return true;
 }
 
-function getComposerTextQueryState(root: HTMLElement | null | undefined, marker: "@" | "#"): ComposerMentionState | null {
+function getComposerTextQueryState(
+  root: HTMLElement | null | undefined,
+  marker: "@" | "#",
+): ComposerMentionState | null {
   if (!root) {
     return null;
   }
@@ -765,9 +808,10 @@ function getComposerTextQueryState(root: HTMLElement | null | undefined, marker:
   if (!context) {
     return null;
   }
-  const query = marker === "#"
-    ? scionReferenceQueryBeforeCursor(context.textBeforeCursor)
-    : mentionQueryBeforeCursor(context.textBeforeCursor);
+  const query =
+    marker === "#"
+      ? scionReferenceQueryBeforeCursor(context.textBeforeCursor)
+      : mentionQueryBeforeCursor(context.textBeforeCursor);
   if (query === null) return null;
   if (marker === "#") {
     if (context.textNode.parentElement?.closest("a, code, pre")) return null;
@@ -1161,7 +1205,9 @@ export function findAdjacentMentionToken(
 function isComposerShortcutToken(node: Node | null | undefined): node is HTMLElement {
   return (
     node instanceof HTMLElement &&
-    (Boolean(node.dataset.composerSlashToken) || Boolean(node.dataset.composerScionReference) || node.dataset.resourceType === "skill")
+    (Boolean(node.dataset.composerSlashToken) ||
+      Boolean(node.dataset.composerScionReference) ||
+      node.dataset.resourceType === "skill")
   );
 }
 

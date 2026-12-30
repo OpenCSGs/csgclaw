@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, vi } from "vitest";
@@ -21,7 +21,10 @@ import {
   updateScionIssue,
   type ScionIssue,
 } from "@/api/scionRooms";
+import { ScionContext, type ScionActions } from "@/components/business/ScionContext";
 import { ScionTasks } from "./ScionTasks";
+import { ScionIssueList } from "./ScionIssueList";
+import { ScionIssueDetail } from "./ScionIssueDetail";
 import { ScionPlan } from "./ScionPlan";
 
 vi.mock("@/api/scionRegistry", async (importOriginal) => ({
@@ -388,7 +391,7 @@ it.each(["scion", "free"] as const)("opens the repository issue list directly in
 
 afterEach(() => window.localStorage.removeItem(SCION_PAGE_SIZE_STORAGE_KEY));
 
-function showIssueList(nodes: ScionIssue[], pageSize?: number) {
+function showIssueList(nodes: ScionIssue[], pageSize?: number, actions: ScionActions | null = null) {
   if (pageSize) window.localStorage.setItem(SCION_PAGE_SIZE_STORAGE_KEY, String(pageSize));
   const client = new QueryClient();
   const key = ["scion-graph", room.id, true];
@@ -397,15 +400,17 @@ function showIssueList(nodes: ScionIssue[], pageSize?: number) {
   client.setQueryDefaults(key, { staleTime: Infinity });
   render(
     <QueryClientProvider client={client}>
-      <ScionTasks
-        room={{ ...room, type: "scion" }}
-        tasks={[]}
-        t={t}
-        onRefresh={() => {}}
-        refreshing={false}
-        loading={false}
-        error=""
-      />
+      <ScionContext.Provider value={actions}>
+        <ScionTasks
+          room={{ ...room, type: "scion" }}
+          tasks={[]}
+          t={t}
+          onRefresh={() => {}}
+          refreshing={false}
+          loading={false}
+          error=""
+        />
+      </ScionContext.Provider>
     </QueryClientProvider>,
   );
   return update;
@@ -427,6 +432,33 @@ const issueSample = Array.from(
     layer: 0,
   }),
 );
+
+it("groups room issues by state and keeps citation separate from opening a card", async () => {
+  const user = userEvent.setup();
+  const cite = vi.fn();
+  const openIssue = vi.fn();
+  const child = { ...issueSample[0], board_lane: "review", kind: "task", parent_number: 2, assignees: ["QA"] };
+  const epic = { ...issueSample[1], board_lane: "in_progress", kind: "epic" };
+  showIssueList([epic, child], undefined, {
+    cite,
+    openIssue,
+    selected: () => false,
+    binary: () => undefined,
+    receipt: () => null,
+  });
+  expect(screen.getByRole("heading", { name: "待验收 1" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "进行中 1" })).toBeVisible();
+  expect(screen.getByRole("combobox", { name: t("scionIssueGroup") })).toHaveTextContent(t("scionByState"));
+  expect(screen.getByRole("combobox", { name: t("scionIssueSort") })).toBeVisible();
+  expect(issueRows()).toEqual(["#1 Task 1", "#2 Task 2"]);
+  const row = screen.getByRole("button", { name: "#1 Task 1" });
+  for (const text of ["#1", "任务", "QA", "↳ #2"]) expect(within(row).getByText(text)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "引用到对话 #1" }));
+  expect(cite).toHaveBeenCalledWith({ issue: child });
+  expect(openIssue).not.toHaveBeenCalled();
+  await user.click(row);
+  expect(openIssue).toHaveBeenCalledWith(child, row, true);
+});
 
 it("loads missing Epic titles in one request and keeps identically named groups distinct", async () => {
   const user = userEvent.setup();
@@ -1144,4 +1176,139 @@ it("draws repository edges without per-issue relations and separates unconnected
   expect(within(graph).getAllByRole("button")).toHaveLength(2);
   expect(within(graph).getByRole("button", { name: /Task 20/ })).toBeVisible();
   expect(graph.querySelectorAll("path[marker-end]")).toHaveLength(1);
+});
+
+it("restores the issue list offset after opening details even if hidden content reflows", async () => {
+  const user = userEvent.setup();
+  const issue = issueSample[0];
+  const openIssue = vi.fn();
+  const view = (detail: boolean) => (
+    <ScionContext.Provider
+      value={{
+        openIssue,
+        cite: vi.fn(),
+        selected: () => false,
+        receipt: () => null,
+        detail: detail ? <div /> : undefined,
+      }}
+    >
+      <ScionIssueList
+        groups={new Map([["Open", [issue]]])}
+        epicTitles={new Map()}
+        group="state"
+        onSelect={openIssue}
+        t={t}
+      />
+    </ScionContext.Provider>
+  );
+  const { rerender } = render(view(false));
+  const row = screen.getByRole("button", { name: "#1 Task 1" });
+  const list = row.closest("section")!.parentElement!;
+  list.scrollTop = 405;
+  await user.click(row);
+  expect(openIssue).toHaveBeenCalledWith(issue, row);
+  rerender(view(true));
+  list.scrollTop = 0;
+  rerender(view(false));
+  expect(list.scrollTop).toBe(405);
+});
+
+it("moves by issue rather than reference, including across pages and repeated owners", async () => {
+  const user = userEvent.setup();
+  window.localStorage.setItem(SCION_PAGE_SIZE_STORAGE_KEY, "10");
+  const items = issueSample.slice(0, 12).reverse();
+  const publish = vi.fn();
+  const openIssue = vi.fn();
+  const view = (number?: number, nodes = items) => (
+    <ScionContext.Provider
+      value={{
+        openIssue,
+        cite: vi.fn(),
+        selected: () => false,
+        receipt: () => null,
+        detail: number ? <div /> : undefined,
+        listIssueNumber: number,
+        setIssueNavigation: publish,
+      }}
+    >
+      <ScionIssueList
+        groups={
+          new Map([
+            ["A", nodes.slice(0, 10)],
+            ["B", nodes.slice(9)],
+          ])
+        }
+        epicTitles={new Map()}
+        group="agent"
+        onSelect={openIssue}
+        t={t}
+      />
+    </ScionContext.Provider>
+  );
+  const { rerender } = render(view());
+  const row = (n: number) => screen.getAllByRole("button", { name: "#" + n + " Task " + n })[0];
+  row(4).focus();
+  await user.keyboard("{ArrowDown}");
+  expect(row(3)).toHaveFocus();
+  await user.keyboard("{ArrowDown}");
+  expect(row(2)).toHaveFocus();
+  await user.keyboard("{ArrowUp}");
+  expect(row(3)).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(openIssue).toHaveBeenCalledWith(items[9], row(3));
+  rerender(view(3));
+  expect(publish).toHaveBeenLastCalledWith(
+    expect.objectContaining({ index: 9, total: 12, next: expect.objectContaining({ number: 2 }) }),
+  );
+  rerender(view(2));
+  rerender(view());
+  expect(row(2)).toHaveFocus();
+  expect(row(2)).toHaveAttribute("aria-current", "true");
+  await user.keyboard("{Tab}");
+  expect(screen.getByRole("button", { name: t("scionCite") + " #2" })).toHaveFocus();
+  rerender(view(1));
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ index: 11, next: undefined }));
+  rerender(view(1, items.slice(0, 11)));
+  expect(publish).toHaveBeenLastCalledWith(
+    expect.objectContaining({ index: -1, next: undefined, previous: undefined }),
+  );
+});
+
+it("protects the issue dialog comment editor and allows Escape only when empty", async () => {
+  const user = userEvent.setup();
+  const onClose = vi.fn(),
+    onNavigate = vi.fn();
+  const issue = issueSample[0];
+  vi.mocked(scionIssue).mockResolvedValueOnce(issue);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ScionIssueDetail
+        issue={issue}
+        room={room.id}
+        repository="demo/test"
+        trigger={document.createElement("button")}
+        url="https://example.org"
+        t={t}
+        navigation={{ number: issue.number, index: 0, total: 2, next: issueSample[1] }}
+        onNavigate={onNavigate}
+        onClose={onClose}
+      />
+    </QueryClientProvider>,
+  );
+  const input = await screen.findByRole("textbox", { name: t("scionWriteComment") });
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByRole("button", { name: t("close") })).toBeEnabled();
+  const next = dialog.getByRole("button", { name: t("scionNextIssue") });
+  expect(screen.getByRole("button", { name: t("scionPreviousIssue") })).toBeDisabled();
+  await user.click(next);
+  expect(onNavigate).toHaveBeenCalledWith(issueSample[1]);
+  await user.click(input);
+  fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+  await user.type(input, "草稿{Escape}");
+  expect(input).toHaveValue("草稿");
+  expect(next).toBeDisabled();
+  expect(onClose).not.toHaveBeenCalled();
+  await user.clear(input);
+  await user.keyboard("{Escape}");
+  expect(onClose).toHaveBeenCalledTimes(1);
 });

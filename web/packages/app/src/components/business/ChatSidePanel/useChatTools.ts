@@ -44,6 +44,7 @@ export function useChatTools({
   const controller = useChatSidePanel(currentUserID, conversation.id);
   const direct = isDirectConversation(conversation);
   const triggerRef = useRef<HTMLElement | null>(null);
+  const mainSelection = useRef<Range | null>(null);
   const selectionRef = useRef<{ editor: HTMLElement; range: Range } | null>(null);
   const fileAgents = useMemo(
     () =>
@@ -103,6 +104,7 @@ export function useChatTools({
   const { openTab, patch } = controller;
   useEffect(() => {
     selectionRef.current = null;
+    mainSelection.current = null;
     const remember = () => {
       const selection = window.getSelection();
       if (!selection?.rangeCount) return;
@@ -110,6 +112,7 @@ export function useChatTools({
       const element =
         range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
       const editor = element?.closest<HTMLElement>('[contenteditable="true"]');
+      if (editor && editor === editorRef.current) mainSelection.current = range.cloneRange();
       const chat = editorRef.current?.closest(".chat-panel");
       if (editor && chat?.contains(editor) && !editor.closest("[data-chat-side-panel]")?.hasAttribute("hidden"))
         selectionRef.current = { editor, range: range.cloneRange() };
@@ -119,8 +122,12 @@ export function useChatTools({
   }, [editorRef, conversation.id]);
 
   const insertReference = useCallback(
-    (segments: ComposerSegment[]) => {
-      const saved = selectionRef.current;
+    (segments: ComposerSegment[], mainOnly = false) => {
+      const saved = mainOnly
+        ? editorRef.current && mainSelection.current
+          ? { editor: editorRef.current, range: mainSelection.current }
+          : null
+        : selectionRef.current;
       const editor = saved?.editor.isConnected ? saved.editor : editorRef.current;
       if (!editor || editor.getAttribute("contenteditable") === "false") return;
       const sideTab = editor.closest<HTMLElement>("[data-side-tab-id]");
@@ -133,6 +140,12 @@ export function useChatTools({
       )
         patch({ open: false });
       requestAnimationFrame(() => {
+        if (
+          !editor.isConnected ||
+          editor.getAttribute("contenteditable") === "false" ||
+          (mainOnly && editor !== editorRef.current)
+        )
+          return;
         editor.focus({ preventScroll: true });
         if (saved && editor.contains(saved.range.startContainer)) {
           const selection = window.getSelection();
@@ -214,6 +227,7 @@ export function useChatTools({
 
   return {
     controller,
+    insertReference,
     fileScope,
     onReference,
     onScionFileReference,

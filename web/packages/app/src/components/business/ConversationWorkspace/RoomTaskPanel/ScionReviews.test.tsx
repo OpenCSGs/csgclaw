@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { scionReview, scionReviews, scionReviewDiff, postScionReviewComment } from "@/api/scionRooms";
 import { createTranslator } from "@/shared/i18n";
+import { ScionContext } from "@/components/business/ScionContext";
 import { ScionReviews } from "./ScionReviews";
 import { SCION_PAGE_SIZE_STORAGE_KEY } from "@/shared/storage/keys";
 
@@ -30,6 +31,39 @@ const users = new Map([
 ]);
 
 afterEach(() => window.localStorage.removeItem(SCION_PAGE_SIZE_STORAGE_KEY));
+
+it("keeps review filters and view settings accessible in the room sidebar", async () => {
+  const user = userEvent.setup();
+  vi.mocked(scionReviews).mockResolvedValue({
+    reviews: [review, { ...review, number: 9, state: "landed", title: "Merged change", source_branch: "fix/receipt" }],
+    truncated: false,
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ScionContext.Provider
+        value={{ cite: vi.fn(), selected: () => false, binary: () => undefined, receipt: () => null }}
+      >
+        <ScionReviews
+          room={{ id: "r", type: "scion", members: ["me", "qa"], messages: [], scion_repository: "acme/demo" }}
+          usersById={users}
+          currentUserID="me"
+          t={createTranslator("zh")}
+        />
+      </ScionContext.Provider>
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByRole("heading", { name: /代码评审/ })).toHaveTextContent("代码评审1");
+  expect(screen.getByRole("button", { name: "待处理 1" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("combobox", { name: "评审排序" })).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "评审分组" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "已合入 1" }));
+  const row = within(screen.getByRole("button", { name: "#9 Merged change" }));
+  expect(row.getByText("#9")).toBeVisible();
+  expect(row.getByText("已合入")).toBeVisible();
+  expect(row.getByText("fix/receipt → main")).toBeVisible();
+  expect(row.getByText("dev")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "#8 Preview" })).toBeNull();
+});
 
 it("counts all statuses before paging and resets the page after filtering, sorting or grouping", async () => {
   const user = userEvent.setup();
@@ -128,7 +162,7 @@ it.each(["free", "scion"] as const)("opens changes and replies to a review with 
   expect(dialog.getAllByRole("option")).toHaveLength(1);
   await user.keyboard("{Enter}");
   await user.type(editor, "verify");
-  await user.click(dialog.getByRole("radio", { name: t("scionReviewFiles") }));
+  await user.click(dialog.getByRole("radio", { name: type === "free" ? "文件变更" : "Files changed" }));
   await user.click(await dialog.findByRole("button", { name: /src\/main.go/ }));
   expect(await dialog.findByText("+done")).toBeVisible();
   expect(scionReviewDiff).toHaveBeenLastCalledWith("r", 8, 2, "src/main.go", expect.any(AbortSignal));

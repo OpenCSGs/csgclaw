@@ -277,12 +277,18 @@ func scionReferencesForTurn(content string) []map[string]string {
 		if err := json.Unmarshal([]byte(match[1]), &payload); err != nil || payload.Repository == "" || payload.ID == "" || payload.Label == "" {
 			continue
 		}
-		if payload.Type != "issue" && payload.Type != "review" && payload.Type != "pipeline" {
+		if payload.Type != "issue" && payload.Type != "review" && payload.Type != "pipeline" && payload.Type != "file" {
 			continue
 		}
 		parsedURL, err := url.Parse(payload.URL)
 		if err != nil || parsedURL.Scheme != "https" || parsedURL.Host != "scion.opencsg.com" {
 			continue
+		}
+		if payload.Type == "file" {
+			expected := "/" + scionIdentityRepoKey(payload.Repository) + "/blob/" + payload.Revision + "/" + payload.ID
+			if !validScionLocation(payload.Revision, payload.ID) || parsedURL.User != nil || parsedURL.RawQuery != "" || parsedURL.Fragment != "" || (parsedURL.Path != expected && parsedURL.Path != "/src"+expected) {
+				continue
+			}
 		}
 		reference := map[string]string{
 			"repository": payload.Repository,

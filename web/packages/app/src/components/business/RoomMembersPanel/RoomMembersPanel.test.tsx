@@ -1,3 +1,4 @@
+import { ScionContext } from "@/components/business/ScionContext";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
@@ -242,4 +243,72 @@ it("edits the current leader's room instructions and restores the server default
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(trigger).toHaveFocus();
+});
+
+it("keeps room settings useful without invite candidates or edit permission", async () => {
+  const user = userEvent.setup();
+  const options = props({
+    candidates: [],
+    collaborationGuide: { value: "" },
+    coordinator: { id: "worker" },
+    members: [
+      { id: "admin", name: "Admin" },
+      { ...worker, role: "agent" },
+    ],
+  });
+  render(
+    <ScionContext.Provider
+      value={{ cite: vi.fn(), selected: () => false, receipt: () => null, binary: () => undefined }}
+    >
+      <RoomMembersPanel {...options} />
+    </ScionContext.Provider>,
+  );
+  expect(screen.getByText("scionLeader")).toBeVisible();
+  expect(screen.getByText("externalMessagesEmpty")).toBeVisible();
+  expect(screen.queryByText("inviteSelectedMembers")).toBeNull();
+  expect(screen.queryByText("addMembers")).toBeNull();
+  await user.click(screen.getByRole("radio", { name: "teamGuideTab" }));
+  expect(screen.getByText("scionGuideReadOnly")).toBeVisible();
+  expect(screen.getByText("scionGuideEmpty")).toBeVisible();
+  expect(screen.queryByRole("textbox")).toBeNull();
+});
+
+it("keeps selections after an invite failure and clears them when the dialog closes", async () => {
+  const user = userEvent.setup();
+  function Harness() {
+    const [selected, setSelected] = useState<string[]>([]);
+    const [error, setError] = useState("");
+    const options = props({
+      candidates: [worker, { id: "qa", name: "QA" }],
+      inviteUserIDs: selected,
+      onInviteUserIDsChange: setSelected,
+      onInvite: () => setError("Please retry"),
+      submitError: error,
+      collaborationGuide: { value: "" },
+    });
+    return (
+      <ScionContext.Provider
+        value={{ cite: vi.fn(), selected: () => false, receipt: () => null, binary: () => undefined }}
+      >
+        <RoomMembersPanel {...options} />
+      </ScionContext.Provider>
+    );
+  }
+  render(<Harness />);
+  const trigger = screen.getByRole("button", { name: "addMembers" });
+  await user.click(trigger);
+  const dialog = within(screen.getByRole("dialog"));
+  await user.type(dialog.getByRole("searchbox"), "Worker");
+  const workerOption = dialog.getByRole("checkbox", { name: "Worker" });
+  await user.click(workerOption);
+  await user.click(dialog.getByRole("button", { name: "roomInviteAction" }));
+  expect(dialog.getByRole("alert")).toHaveTextContent("Please retry");
+  expect(workerOption).toBeChecked();
+  await user.keyboard("{Escape}");
+  expect(dialog.getByRole("searchbox")).toHaveValue("");
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await user.click(trigger);
+  expect(screen.getByRole("checkbox", { name: "Worker" })).not.toBeChecked();
+  expect(screen.queryByRole("alert")).toBeNull();
 });

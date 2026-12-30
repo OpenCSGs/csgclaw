@@ -22,6 +22,8 @@ type scionReference struct {
 	Label      string `json:"label"`
 	State      string `json:"state,omitempty"`
 	URL        string `json:"url"`
+	Kind       string `json:"kind,omitempty"`
+	Title      string `json:"title,omitempty"`
 }
 
 type scionToolDiscoverer interface {
@@ -63,6 +65,7 @@ func (h *Handler) searchScionReferences(ctx context.Context, c scionClient, room
 		Issues []struct {
 			Number       int    `json:"number"`
 			Title        string `json:"title"`
+			Kind         string `json:"kind"`
 			State        string `json:"state"`
 			Branch       string `json:"branch"`
 			SourceBranch string `json:"source_branch"`
@@ -93,7 +96,7 @@ func (h *Handler) searchScionReferences(ctx context.Context, c scionClient, room
 				return nil, ctx.Err()
 			}
 			if err == nil {
-				items = append(items, scionReference{room.ScionRepository, "issue", query, "", fmt.Sprintf("议题 · #%s · %s", query, issue.Title), issue.State, fmt.Sprintf("%s/%s/issues/%s", scionOrigin, strings.TrimPrefix(room.ScionRepository, "user/"), query)})
+				items = append(items, scionReference{room.ScionRepository, "issue", query, "", fmt.Sprintf("议题 · #%s · %s", query, issue.Title), issue.State, fmt.Sprintf("%s/%s/issues/%s", scionOrigin, strings.TrimPrefix(room.ScionRepository, "user/"), query), issue.Kind, issue.Title})
 			}
 		}
 	}
@@ -107,7 +110,7 @@ func (h *Handler) searchScionReferences(ctx context.Context, c scionClient, room
 		}, branch) {
 			continue
 		}
-		items = append(items, scionReference{room.ScionRepository, "issue", id, "", fmt.Sprintf("%s · #%s · %s", "议题", id, issue.Title), issue.State, fmt.Sprintf("%s/%s/issues/%s", scionOrigin, strings.TrimPrefix(room.ScionRepository, "user/"), id)})
+		items = append(items, scionReference{room.ScionRepository, "issue", id, "", fmt.Sprintf("%s · #%s · %s", "议题", id, issue.Title), issue.State, fmt.Sprintf("%s/%s/issues/%s", scionOrigin, strings.TrimPrefix(room.ScionRepository, "user/"), id), issue.Kind, issue.Title})
 	}
 	tools, ok := c.(scionToolDiscoverer)
 	if !ok {
@@ -192,7 +195,7 @@ func (h *Handler) searchScionReferences(ctx context.Context, c scionClient, room
 						if state != "" {
 							label += " · " + state
 						}
-						items = append(items, scionReference{room.ScionRepository, kind.object, id, selected, label, state, fmt.Sprintf("%s/%s/%s/%s?revision=%s", scionOrigin, strings.TrimPrefix(room.ScionRepository, "user/"), kind.path, id, selected)})
+						items = append(items, scionReference{room.ScionRepository, kind.object, id, selected, label, state, fmt.Sprintf("%s/%s/%s/%s?revision=%s", scionOrigin, strings.TrimPrefix(room.ScionRepository, "user/"), kind.path, id, selected), "", ""})
 					}
 					continue
 				}
@@ -207,7 +210,7 @@ func (h *Handler) searchScionReferences(ctx context.Context, c scionClient, room
 			if state != "" {
 				label += " · " + state
 			}
-			items = append(items, scionReference{room.ScionRepository, kind.object, id, revision, label, state, fmt.Sprintf("%s/%s/%s/%s", scionOrigin, strings.TrimPrefix(room.ScionRepository, "user/"), kind.path, id)})
+			items = append(items, scionReference{room.ScionRepository, kind.object, id, revision, label, state, fmt.Sprintf("%s/%s/%s/%s", scionOrigin, strings.TrimPrefix(room.ScionRepository, "user/"), kind.path, id), "", ""})
 		}
 	}
 	prioritizeExactScionReferences(items, query, numericQuery)

@@ -73,9 +73,12 @@ func (h *Handler) createScionWorkspaceChangeset(ctx context.Context, c scionClie
 			return "", errors.New("could not generate a Scion changeset ID")
 		}
 	}
-	changeID := held.workspaceChangeID
+	return createScionBlobCommit(ctx, conn, repo, strings.TrimPrefix(id.Subject, "agent:"), message, parent, held.workspaceChangeID, files)
+}
+
+func createScionBlobCommit(ctx context.Context, conn grpc.ClientConnInterface, repo, author, message string, parent []byte, changeID uuid.UUID, files []scionWorkspaceBlob) (string, error) {
 	created := time.Unix(changeID.Time().UnixTime())
-	author := strings.TrimPrefix(id.Subject, "agent:")
+
 	signature := scionProtoString(nil, 1, author)
 	signature = scionProtoString(signature, 2, author+"@scion.local")
 	signature = scionProtoUint(signature, 3, uint64(created.UnixMilli()))

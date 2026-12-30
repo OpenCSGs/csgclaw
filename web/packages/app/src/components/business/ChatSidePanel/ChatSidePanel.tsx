@@ -4,10 +4,23 @@ import { requestSidebarAutoCollapse } from "@/shared/layout/sidebarAutoCollapse"
 import chatSidePanelStyles from "./ChatSidePanel.module.css";
 import { createUUID } from "@/shared/lib/uuid";
 import { WorkspacePathActions } from "./WorkspacePathActions";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { ScionContext, RoomHeaderHost } from "@/components/business/ScionContext";
+import {
+  useLayoutEffect,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
+  CircleDot,
+  CopyX,
+  ChevronRight,
   BookOpen,
   FileText,
   Folder,
@@ -22,7 +35,8 @@ import {
   Plus,
   X,
 } from "lucide-react";
-import { Button, Tooltip } from "@/components/ui";
+import { Button } from "@/components/ui";
+import { PanelTooltip } from "./PanelTooltip";
 import { FolderIcon } from "@/components/business/FileTypeIcon";
 import { documentPreviewKind } from "@/components/business/DocumentPreviewPanel";
 import { FilePreview } from "./FilePreview";
@@ -47,6 +61,7 @@ import type { AgentLike } from "@/models/agents";
 import type { IMConversation, LocaleCode, ThreadSelection, TranslateFn, UsersById } from "@/models/conversations";
 import type { CitationSelection } from "@/components/business/MessageContent";
 import { CHAT_SIDE_PANEL_WIDTH_STORAGE_KEY } from "@/shared/storage/keys";
+import { isScionPanel, scionPanelLabels } from "./scionPanels";
 import { ScionFiles } from "./ScionFiles";
 import { ScionReviews } from "@/components/business/ConversationWorkspace/RoomTaskPanel";
 import { FilesTab } from "./FilesTab";
@@ -126,6 +141,9 @@ export function ChatSidePanel({
     ...(conversation?.scion_repository ? ["reviews" as const] : []),
   ];
   const panelRef = useRef<HTMLElement>(null);
+  const roomActions = useContext(ScionContext);
+  const compact = Boolean(roomActions && fileScope.scionRepository);
+  const [headerHost, setHeaderHost] = useState<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(readWidth);
   const [containerWidth, setContainerWidth] = useState(0);
   const [maximized, setMaximized] = useState(false);
@@ -251,6 +269,14 @@ export function ChatSidePanel({
     if (!controller.state.open) setMaximized(false);
   }, [controller.state.open]);
   const actualWidth = clampChatSideWidth(width, containerWidth);
+  useLayoutEffect(() => {
+    const parent = panelRef.current?.parentElement;
+    if (!compact || !parent) return;
+    parent.style.setProperty("--room-panel-width", actualWidth + "px");
+    return () => {
+      parent.style.removeProperty("--room-panel-width");
+    };
+  }, [actualWidth, compact]);
   const autoCollapseArmed = useRef(true);
   const requestRoom = (nextWidth: number) => {
     if (autoCollapseArmed.current && containerWidth > 0 && containerWidth - nextWidth <= CHAT_CONVERSATION_MIN_WIDTH) {
@@ -270,6 +296,12 @@ export function ChatSidePanel({
     }
   }, [visible, containerWidth, actualWidth]);
   const active = state.tabs.find((tab) => tab.id === state.activeID);
+  const core = compact && !!active && isScionPanel(active);
+  const visibleTabs = compact ? state.tabs.filter((tab) => !isScionPanel(tab)) : state.tabs;
+  const lastPanel = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (core) lastPanel.current = active.id;
+  }, [core, active?.id]);
   useEffect(() => {
     if (visible)
       panelRef.current
@@ -314,16 +346,33 @@ export function ChatSidePanel({
     if (!visible) return;
     const parent = panelRef.current?.parentElement;
     const siblings = Array.from(parent?.children ?? []).filter(
-      (node): node is HTMLElement => node instanceof HTMLElement && node !== panelRef.current,
+      (node): node is HTMLElement =>
+        node instanceof HTMLElement && node !== panelRef.current && !(compact && node.matches(".chat-header")),
     );
     if (maximized || overlay) {
       siblings.forEach((node) => (node.inert = true));
-      if (!panelRef.current?.contains(document.activeElement))
-        panelRef.current
-          ?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"], [data-chat-side-actions] button')
-          ?.focus({ preventScroll: true });
+      const panel = panelRef.current;
+      if (panel && !panel.contains(document.activeElement)) {
+        // Focusing the maximize action opens its tooltip over the first row.
+        const target = core
+          ? panel
+          : panel.querySelector<HTMLButtonElement>(
+              '[role="tab"][aria-selected="true"], [data-chat-side-actions] button',
+            );
+        target?.focus({ preventScroll: true });
+      }
     }
+    // A popover can unmount before Escape reaches the window in the bubble phase.
+    let escapeInPopup: KeyboardEvent | undefined;
+    const capture = (event: KeyboardEvent) => {
+      if (
+        event.key === "Escape" &&
+        document.querySelector('[role="dialog"],[role="listbox"],[role="menu"],[data-state="open"][aria-haspopup]')
+      )
+        escapeInPopup = event;
+    };
     const handle = (event: KeyboardEvent) => {
+      if (event === escapeInPopup || event.isComposing) return;
       if (
         event.defaultPrevented ||
         event.key !== "Escape" ||
@@ -331,17 +380,28 @@ export function ChatSidePanel({
       )
         return;
       const focused = document.activeElement;
-      if (focused instanceof Element && !parent?.contains(focused)) return;
+      if (focused instanceof Element && focused !== document.body && !parent?.contains(focused)) return;
+      if (
+        compact &&
+        focused instanceof Element &&
+        focused.closest("input,textarea,[contenteditable=true],[aria-expanded=true][role=combobox]")
+      )
+        return;
       event.preventDefault();
-      if (maximized) setMaximized(false);
+      const up =
+        compact && active?.kind === "files" && panelRef.current?.querySelector<HTMLButtonElement>("[data-room-back]");
+      if (up) up.click();
+      else if (maximized) setMaximized(false);
       else onCollapse();
     };
+    if (compact) window.addEventListener("keydown", capture, true);
     window.addEventListener("keydown", handle);
     return () => {
+      window.removeEventListener("keydown", capture, true);
       window.removeEventListener("keydown", handle);
       siblings.forEach((node) => (node.inert = false));
     };
-  }, [visible, maximized, overlay, onCollapse]);
+  }, [visible, maximized, overlay, onCollapse, compact, core, active?.kind]);
   async function close(tab: ChatSideTab) {
     if (tab.kind === "browser" && tab.browserID) {
       setClosingBrowser(true);
@@ -354,7 +414,22 @@ export function ChatSidePanel({
         setClosingBrowser(false);
       }
     }
-    closeTab(tab.id);
+    if (compact) {
+      patch((current) => {
+        const next = closeChatSideTab(current, tab.id);
+        if (current.activeID !== tab.id || (tab.kind === "file" && tab.originTabID)) return next;
+        const remaining = next.tabs.filter((item) => !isScionPanel(item));
+        const previous = next.tabs.find((item) => item.id === lastPanel.current);
+        return {
+          ...next,
+          activeID:
+            remaining.find((item) => item.id === next.activeID)?.id ??
+            remaining.at(-1)?.id ??
+            previous?.id ??
+            next.activeID,
+        };
+      });
+    } else closeTab(tab.id);
     if (tab.kind === "thread") onThreadClose?.();
     requestAnimationFrame(() =>
       panelRef.current
@@ -377,7 +452,8 @@ export function ChatSidePanel({
       setClosingBrowser(false);
     }
     const hasThread = state.tabs.some((tab) => tab.kind === "thread");
-    patch({ tabs: [], activeID: "" });
+    const kept = compact ? state.tabs.filter(isScionPanel) : [];
+    patch({ tabs: kept, activeID: kept.find((tab) => tab.id === lastPanel.current)?.id ?? kept[0]?.id ?? "" });
     if (hasThread) onThreadClose?.();
   }
   function persistWidth(next: number) {
@@ -400,7 +476,7 @@ export function ChatSidePanel({
       : tab.kind === "new"
         ? LayoutGrid
         : tab.kind === "files"
-          ? fileScope.scionRepository
+          ? fileScope.scionRepository && !compact
             ? FolderGit2
             : Folder
           : tab.kind === "browser"
@@ -408,7 +484,9 @@ export function ChatSidePanel({
             : tab.kind === "activity"
               ? Activity
               : tab.kind === "tasks"
-                ? ListTodo
+                ? compact
+                  ? CircleDot
+                  : ListTodo
                 : tab.kind === "thread"
                   ? MessageSquare
                   : tab.kind === "sources"
@@ -438,12 +516,43 @@ export function ChatSidePanel({
                       : tab.url
                         ? new URL(tab.url).hostname
                         : t("chatBrowser");
+  const tabActions = (
+    <div className={chatSidePanelStyles["chat-side-leading-actions"]}>
+      <PanelTooltip content={t("chatSideNew")}>
+        <Button
+          iconOnly
+          size="sm"
+          variant="tertiaryGray"
+          aria-label={t("chatSideNew")}
+          onClick={() => openTab({ id: createUUID(), kind: "new" })}
+        >
+          <Plus size={compact ? 16 : 18} />
+        </Button>
+      </PanelTooltip>
+      {(!compact || visibleTabs.length > 0) && (
+        <PanelTooltip content={t("chatSideCloseAll")}>
+          <Button
+            iconOnly
+            size="sm"
+            variant="tertiaryGray"
+            aria-label={t("chatSideCloseAll")}
+            disabled={!state.tabs.length || closingBrowser}
+            onClick={closeAll}
+          >
+            {compact ? <CopyX size={16} /> : <X size={17} />}
+          </Button>
+        </PanelTooltip>
+      )}
+    </div>
+  );
   return (
     <aside
       ref={panelRef}
+      tabIndex={core ? -1 : undefined}
       hidden={!visible}
       className={chatSidePanelStyles["chat-side-panel"]}
       data-chat-side-panel
+      data-room-tools={compact || undefined}
       data-layout={maximized ? "maximized" : overlay ? "overlay" : "split"}
       data-resizing={resizing}
       style={{ "--chat-side-width": `${actualWidth}px` } as CSSProperties}
@@ -495,111 +604,96 @@ export function ChatSidePanel({
           }}
         />
       ) : null}
-      <header className={chatSidePanelStyles["chat-side-header"]}>
-        <div className={chatSidePanelStyles["chat-side-leading-actions"]}>
-          <Tooltip content={t("chatSideNew")} contentProps={{ side: "bottom" }}>
-            <Button
-              iconOnly
-              size="sm"
-              variant="tertiaryGray"
-              aria-label={t("chatSideNew")}
-              onClick={() => openTab({ id: createUUID(), kind: "new" })}
-            >
-              <Plus size={18} />
-            </Button>
-          </Tooltip>
-          <Tooltip content={t("chatSideCloseAll")} contentProps={{ side: "bottom" }}>
-            <Button
-              iconOnly
-              size="sm"
-              variant="tertiaryGray"
-              aria-label={t("chatSideCloseAll")}
-              disabled={!state.tabs.length || closingBrowser}
-              onClick={closeAll}
-            >
-              <X size={17} />
-            </Button>
-          </Tooltip>
-        </div>
-        <div
-          className={chatSidePanelStyles["chat-side-tabs"]}
-          onKeyDown={(event) => {
-            if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-            if (!state.tabs.length) return;
-            event.preventDefault();
-            const index = Math.max(
-              0,
-              state.tabs.findIndex((tab) => tab.id === state.activeID),
-            );
-            const next =
-              event.key === "Home"
-                ? 0
-                : event.key === "End"
-                  ? state.tabs.length - 1
-                  : (index + (event.key === "ArrowRight" ? 1 : -1) + state.tabs.length) % state.tabs.length;
-            const tab = state.tabs[next];
-            if (tab) {
-              patch({ activeID: tab.id });
-              panelRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
-            }
-          }}
-        >
-          {/* The close buttons sit beside the tabs visually, outside the tablist for assistive technology. */}
-          {state.tabs.length > 0 && (
-            <div
-              className="absolute"
-              role="tablist"
-              aria-label={t("chatSideTabs")}
-              aria-owns={state.tabs.map((tab) => `chat-tab-label-${encodeURIComponent(tab.id)}`).join(" ")}
-            />
-          )}
-          {state.tabs.map((tab) => {
-            const Icon = iconFor(tab);
-            return (
+      <header
+        className={chatSidePanelStyles["chat-side-header"]}
+        data-with-documents={(core && visibleTabs.length > 0) || undefined}
+      >
+        {!compact && tabActions}
+        {core && <h2 className={chatSidePanelStyles.roomTitle}>{t(scionPanelLabels[active.kind])}</h2>}
+        {core && <div className={chatSidePanelStyles.roomHeaderHost} ref={setHeaderHost} />}
+        {(!compact || visibleTabs.length > 0) && (
+          <div
+            className={chatSidePanelStyles["chat-side-tabs"]}
+            onKeyDown={(event) => {
+              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+              if (!visibleTabs.length) return;
+              event.preventDefault();
+              const index = Math.max(
+                0,
+                visibleTabs.findIndex((tab) => tab.id === state.activeID),
+              );
+              const next =
+                event.key === "Home"
+                  ? 0
+                  : event.key === "End"
+                    ? visibleTabs.length - 1
+                    : (index + (event.key === "ArrowRight" ? 1 : -1) + visibleTabs.length) % visibleTabs.length;
+              const tab = visibleTabs[next];
+              if (tab) {
+                patch({ activeID: tab.id });
+                panelRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+              }
+            }}
+          >
+            {/* Keep close buttons outside the accessible tab list. */}
+            {visibleTabs.length > 0 && (
               <div
-                className={chatSidePanelStyles["chat-side-tab"]}
-                data-active={tab.id === state.activeID}
-                key={tab.id}
-              >
-                <Tooltip content={labelFor(tab)} contentProps={{ side: "bottom" }}>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={tab.id === state.activeID}
-                    tabIndex={tab.id === state.activeID ? 0 : -1}
-                    id={`chat-tab-label-${encodeURIComponent(tab.id)}`}
-                    aria-controls={`chat-tab-${encodeURIComponent(tab.id)}`}
-                    onClick={() => patch({ activeID: tab.id })}
-                  >
-                    {tab.kind === "files" ? (
-                      <span className={chatSidePanelStyles["chat-side-folder-icon"]} aria-hidden="true" />
-                    ) : tab.kind === "file" ? (
-                      <span className={chatSidePanelStyles["chat-side-file-icon"]} aria-hidden="true" />
-                    ) : (
-                      <Icon size={15} aria-hidden="true" />
-                    )}
-                    <span>{labelFor(tab)}</span>
-                  </button>
-                </Tooltip>
-                <Tooltip content={t("chatCloseTab", { name: labelFor(tab) })} contentProps={{ side: "bottom" }}>
-                  <Button
-                    iconOnly
-                    size="sm"
-                    variant="tertiaryGray"
-                    className={chatSidePanelStyles["chat-side-tab-close"]}
-                    aria-label={t("chatCloseTab", { name: labelFor(tab) })}
-                    disabled={closingBrowser}
-                    onClick={() => close(tab)}
-                  >
-                    <X size={13} />
-                  </Button>
-                </Tooltip>
-              </div>
-            );
-          })}
-        </div>
+                className="absolute"
+                role="tablist"
+                aria-label={t("chatSideTabs")}
+                aria-owns={visibleTabs.map((tab) => `chat-tab-label-${encodeURIComponent(tab.id)}`).join(" ")}
+              />
+            )}
+            {visibleTabs.map((tab) => {
+              const Icon = iconFor(tab);
+              return (
+                <div
+                  className={chatSidePanelStyles["chat-side-tab"]}
+                  data-active={tab.id === state.activeID}
+                  key={tab.id}
+                >
+                  <PanelTooltip content={labelFor(tab)}>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-label={labelFor(tab)}
+                      aria-selected={tab.id === state.activeID}
+                      tabIndex={tab.id === state.activeID || (core && tab === visibleTabs[0]) ? 0 : -1}
+                      id={`chat-tab-label-${encodeURIComponent(tab.id)}`}
+                      aria-controls={`chat-tab-${encodeURIComponent(tab.id)}`}
+                      onClick={() => patch({ activeID: tab.id })}
+                    >
+                      {tab.kind === "files" && !compact ? (
+                        <span className={chatSidePanelStyles["chat-side-folder-icon"]} aria-hidden="true" />
+                      ) : tab.kind === "file" ? (
+                        <span className={chatSidePanelStyles["chat-side-file-icon"]} aria-hidden="true" />
+                      ) : (
+                        <Icon size={15} aria-hidden="true" />
+                      )}
+                      <span>{labelFor(tab)}</span>
+                    </button>
+                  </PanelTooltip>
+                  <PanelTooltip content={t("chatCloseTab", { name: labelFor(tab) })}>
+                    <Button
+                      iconOnly
+                      size="sm"
+                      variant="tertiaryGray"
+                      className={chatSidePanelStyles["chat-side-tab-close"]}
+                      aria-label={t("chatCloseTab", { name: labelFor(tab) })}
+                      disabled={closingBrowser}
+                      onClick={() => close(tab)}
+                    >
+                      <X size={13} />
+                    </Button>
+                  </PanelTooltip>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {compact && tabActions}
         <div className={chatSidePanelStyles["chat-side-layout-actions"]} data-chat-side-actions>
-          <Tooltip content={t(maximized ? "chatSideRestore" : "chatSideMaximize")} contentProps={{ side: "bottom" }}>
+          <PanelTooltip content={t(maximized ? "chatSideRestore" : "chatSideMaximize")}>
             <Button
               iconOnly
               size="sm"
@@ -609,8 +703,8 @@ export function ChatSidePanel({
             >
               {maximized ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
             </Button>
-          </Tooltip>
-          <Tooltip content={t("chatSideCollapse")} contentProps={{ side: "bottom" }}>
+          </PanelTooltip>
+          <PanelTooltip content={t("chatSideCollapse")}>
             <Button
               iconOnly
               size="sm"
@@ -623,7 +717,7 @@ export function ChatSidePanel({
             >
               <SidebarChevronIcon direction="right" />
             </Button>
-          </Tooltip>
+          </PanelTooltip>
         </div>
       </header>
       <div className={chatSidePanelStyles["chat-side-content"]}>
@@ -652,6 +746,7 @@ export function ChatSidePanel({
                 ? JSON.stringify([tab.id, fileScope.workspaceAccess?.accountKey])
                 : tab.id
             }
+            host={compact && tab.id === state.activeID ? headerHost : null}
             tab={tab}
             active={tab.id === state.activeID && visible}
           >
@@ -839,24 +934,27 @@ function WelcomeTab({
   kinds: readonly ChatToolKind[];
   scion: boolean;
 }) {
+  const compact = Boolean(useContext(ScionContext) && scion);
   const tools = {
     files: {
-      Icon: scion ? FolderGit2 : FolderIcon,
+      Icon: compact ? Folder : scion ? FolderGit2 : FolderIcon,
       label: scion ? "scionFiles" : "chatWorkspaceFiles",
       hint: scion ? "scionFilesHint" : "chatFilesHint",
     },
     browser: { Icon: Globe, label: "chatBrowser", hint: "chatBrowserEmpty" },
     activity: { Icon: Activity, label: "conversationActivityOpen", hint: "chatActivityHint" },
     tasks: {
-      Icon: ListTodo,
+      Icon: compact ? CircleDot : ListTodo,
       label: scion ? "scionTasks" : "roomTasksOpen",
       hint: scion ? "scionIssuesHint" : "roomTasksPanelHint",
     },
     reviews: { Icon: GitPullRequest, label: "scionReviews", hint: "scionReviewsHint" },
   };
+  const priority: ChatToolKind[] = ["activity", "browser"];
+  const ordered = compact ? priority.filter((kind) => kinds.includes(kind)) : kinds;
   return (
     <div className={chatSidePanelStyles["chat-side-welcome"]} data-chat-tool-picker>
-      {kinds.map((kind) => {
+      {ordered.map((kind) => {
         const { Icon, label, hint } = tools[kind];
         return (
           <button key={kind} data-tool-kind={kind} type="button" onClick={() => onSelect(kind)}>
@@ -867,6 +965,7 @@ function WelcomeTab({
               <strong>{t(label)}</strong>
               <small>{t(hint)}</small>
             </span>
+            {compact && <ChevronRight size={16} aria-hidden="true" />}
           </button>
         );
       })}
@@ -874,7 +973,19 @@ function WelcomeTab({
   );
 }
 
-function TabBody({ tab, active, children }: { tab: ChatSideTab; active: boolean; children: ReactNode }) {
+function TabBody({
+  tab,
+  active,
+  children,
+  host,
+}: {
+  host: HTMLElement | null;
+  tab: ChatSideTab;
+  active: boolean;
+  children: ReactNode;
+}) {
+  const room = useContext(ScionContext);
+  const core = room && isScionPanel(tab);
   const [visited, setVisited] = useState(active);
   useEffect(() => {
     if (active) setVisited(true);
@@ -882,13 +993,13 @@ function TabBody({ tab, active, children }: { tab: ChatSideTab; active: boolean;
   return (
     <div
       className={chatSidePanelStyles["chat-side-tab-body"]}
-      role="tabpanel"
+      role={core ? "region" : "tabpanel"}
       id={`chat-tab-${encodeURIComponent(tab.id)}`}
       aria-labelledby={`chat-tab-label-${encodeURIComponent(tab.id)}`}
       data-side-tab-id={tab.id}
       hidden={!active}
     >
-      {visited ? children : null}
+      <RoomHeaderHost.Provider value={host}>{visited ? children : null}</RoomHeaderHost.Provider>
     </div>
   );
 }

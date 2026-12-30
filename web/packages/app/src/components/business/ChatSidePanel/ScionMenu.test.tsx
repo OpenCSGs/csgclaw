@@ -1,3 +1,4 @@
+import { ScionContext } from "@/components/business/ScionContext";
 import { useRef } from "react";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -29,6 +30,10 @@ function Toolbar({ repo }: { repo?: string }) {
         onActivity={() => {}}
         t={t}
       />
+      <button onClick={() => controller.patch({ open: false })}>Collapse</button>
+      <button onClick={() => controller.closeTab("tasks")}>Close issues</button>
+      <button onClick={() => controller.openTab({ id: "new", kind: "new" })}>New tab</button>
+      <output data-testid="tab-count">{controller.state.tabs.length}</output>
       <output data-testid="active-tab">{active ? JSON.stringify(active) : ""}</output>
     </>
   );
@@ -96,4 +101,43 @@ it("keeps normal room shortcuts", () => {
   expect(screen.queryByRole("button", { name: t("scionWorkspaceMenu") })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: t("scionReviews") })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: t("chatFiles") })).toBeVisible();
+});
+
+it("distinguishes workspace shortcuts from the Scion repository links", async () => {
+  const user = userEvent.setup();
+  render(
+    <ScionContext.Provider
+      value={{ cite: vi.fn(), selected: () => false, binary: () => undefined, receipt: () => null }}
+    >
+      <Toolbar repo="jialu/demo-1208" />
+    </ScionContext.Provider>,
+  );
+  const issues = screen.getByRole("button", { name: t("scionTasks") });
+  const files = screen.getByRole("button", { name: t("scionFiles") });
+  expect(issues).toHaveTextContent("议题");
+  expect(files).toHaveTextContent("文件");
+  await user.click(issues);
+  expect(issues).toBeVisible();
+  expect(issues).toHaveAttribute("aria-pressed", "true");
+  await user.click(files);
+  expect(issues).toHaveAttribute("aria-pressed", "false");
+  expect(files).toHaveAttribute("aria-pressed", "true");
+  await user.click(files);
+  expect(files).toHaveAttribute("aria-pressed", "false");
+  await user.click(issues);
+  expect(screen.getByTestId("tab-count")).toHaveTextContent("2");
+  expect(JSON.parse(screen.getByTestId("active-tab").textContent!)).toEqual({ id: "tasks", kind: "tasks" });
+  await user.click(screen.getByText("New tab"));
+  expect(issues).toBeVisible();
+  expect(files).toBeVisible();
+  await user.click(screen.getByRole("button", { name: t("scionWorkspaceMenu") }));
+  expect(screen.queryByRole("menuitem", { name: t("scionReviews") })).toBeNull();
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: t("scionMoreTools") }));
+  expect(screen.queryByRole("menuitem", { name: t("scionReviews") })).toBeNull();
+  await user.keyboard("{Escape}");
+  const reviews = screen.getByRole("button", { name: t("scionReviews") });
+  await user.click(reviews);
+  expect(reviews).toHaveAttribute("aria-pressed", "true");
+  expect(JSON.parse(screen.getByTestId("active-tab").textContent!)).toEqual({ id: "reviews", kind: "reviews" });
 });

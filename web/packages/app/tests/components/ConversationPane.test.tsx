@@ -12,6 +12,7 @@ import { ConversationPane } from "@/components/business/ConversationWorkspace/Co
 import { AgentActivityMsgTypes, CSGCLAW_AGENT_ACTIVITY_TYPE } from "@/shared/constants/messages";
 import { CHAT_SIDE_PANEL_WIDTH_STORAGE_KEY } from "@/shared/storage/keys";
 import type { ConversationPaneProps } from "@/components/business/ConversationPane";
+import { scionGraph, scionIssue } from "@/api/scionRooms";
 import { fetchMessagePageRequest } from "@/api/im";
 import { agentToDraft } from "@/models/agents";
 import type { IMConversation, IMMessage, IMUser, ThreadView, TranslateFn } from "@/models/conversations";
@@ -39,6 +40,7 @@ vi.mock("@/shared/realtime/imEvents", async (importOriginal) => ({
 vi.mock("@/api/scionRooms", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/scionRooms")>()),
   scionGraph: vi.fn(async () => ({ nodes: [], edges: [], truncated: false })),
+  scionIssue: vi.fn(),
   scionRefs: vi.fn(async () => ({ branches: [] })),
 }));
 
@@ -443,6 +445,38 @@ function renderThreadPane({
 }
 
 describe("ConversationPane", () => {
+  it("keeps the issue list mounted under a dialog and returns to the last issue read", async () => {
+    const user = userEvent.setup();
+    const nodes = [2, 1].map((number) => ({
+      number,
+      title: "Task " + number,
+      state: "open" as const,
+      board_lane: "ready" as const,
+      critical: false,
+      layer: 0,
+    }));
+    const graph = { nodes, edges: [], truncated: false };
+    // The progress summary and the repository list each load the graph.
+    vi.mocked(scionGraph).mockResolvedValueOnce(graph).mockResolvedValueOnce(graph);
+    vi.mocked(scionIssue).mockResolvedValueOnce(nodes[0]).mockResolvedValueOnce(nodes[1]);
+    renderThreadPane({ isDirect: false, conversationType: "scion" });
+    await user.click(screen.getByRole("button", { name: "scionTasks" }));
+    const first = await screen.findByRole("button", { name: "#2 Task 2" });
+    const second = screen.getByRole("button", { name: "#1 Task 1" });
+    await user.click(first);
+    const dialog = await screen.findByRole("dialog", { name: /Task 2/ });
+    expect(first).toBeVisible();
+    await user.click(within(dialog).getByRole("button", { name: "scionNextIssue" }));
+    await screen.findByRole("dialog", { name: /Task 1/ });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(second).toHaveFocus();
+    vi.mocked(scionIssue).mockResolvedValueOnce(nodes[0]);
+    await user.click(first);
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(first).toHaveFocus());
+  });
+
   it.each([false, true])("folds only human messages in the transcript and thread (direct=%s)", (isDirect) => {
     const colleague = { id: "u-colleague", name: "Colleague", role: "human" };
     const root = { id: "msg-root", content: "User request", sender_id: "u-admin" };
@@ -848,22 +882,24 @@ describe("ConversationPane", () => {
     };
     const props = { isDirect: false, conversationType: "scion" as const, statefulThreads: true, messages: [root] };
     const view = renderThreadPane(props);
+    const shortcut = () => screen.getByRole("button", { name: tool });
     const selectedTab = () => screen.getByRole("tab", { selected: true });
     const clickReply = () => user.click(screen.getByRole("button", { name: button }));
     expect(selectedTab()).toHaveTextContent("Thread");
-    await user.click(screen.getByRole("button", { name: tool }));
+    await user.click(shortcut());
+    expect(screen.queryByRole("tab", { name: tool })).not.toBeInTheDocument();
     view.rerenderMessages([
       { ...root, thread: { ...root.thread, latest_reply: { ...root.thread.latest_reply, content: "Updated" } } },
     ]);
-    expect(selectedTab()).toHaveTextContent(tool);
+    expect(shortcut()).toHaveAttribute("aria-pressed", "true");
     await clickReply();
     expect(selectedTab()).toHaveTextContent("Thread");
     expect(screen.getByRole("complementary", { name: "Thread" })).toHaveTextContent(root.content);
 
-    await user.click(screen.getByRole("tab", { name: tool }));
+    await user.click(shortcut());
     view.unmount();
     renderThreadPane({ ...props, initialThreadRootID: "" });
-    expect(selectedTab()).toHaveTextContent(tool);
+    expect(shortcut()).toHaveAttribute("aria-pressed", "true");
     await clickReply();
     expect(selectedTab()).toHaveTextContent("Thread");
 

@@ -1,3 +1,4 @@
+import { scionBrowse } from "@/api/scionRooms";
 import { useEffect, useState, type KeyboardEvent, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { scionRepositories, searchScionReferences, type ScionReference } from "@/api/scionRooms";
@@ -131,10 +132,27 @@ export async function validateScionReferences(
   segments: readonly ComposerSegment[],
   signal: AbortSignal,
   t: TranslateFn,
+  room?: { id: string; scion_repository?: string } | null,
 ) {
   const checks = new Map<string, Promise<{ references: ScionReference[] }>>();
   for (const reference of segments) {
     if (reference.type !== "scion-reference") continue;
+    if (reference.objectType === "file") {
+      if (
+        !room ||
+        room.scion_repository !== reference.repository ||
+        !reference.revision ||
+        !/^[a-f0-9]{40,128}$/.test(reference.revision)
+      )
+        return t("scionReferenceNoLongerAvailable");
+      try {
+        const file = await scionBrowse(room.id, reference.revision, reference.objectID, "read", signal);
+        if (file.path !== reference.objectID) return t("scionReferenceNoLongerAvailable");
+      } catch (error) {
+        return localizeAPIError(error, t, t("scionReferenceValidationFailed"));
+      }
+      continue;
+    }
     const key = JSON.stringify([reference.repository, reference.objectID]);
     let request = checks.get(key);
     if (!request) {
