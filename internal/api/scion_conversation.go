@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -26,39 +25,13 @@ func (h *Handler) bindScionMessage(args map[string]any, roomID, thread, source s
 		if requested := platformText(args, "room_id"); requested != "" && requested != roomID {
 			return true, errors.New("handoff must stay in the current collaboration room")
 		}
-		args["room_id"] = roomID
-		if room, ok := h.im.Room(roomID); ok && usesRepositoryScionIssues(room) {
-			topic := thread
-			if topic == "" && source != "" {
-				topic = h.im.ScionReplyTopic(roomID, source)
-				// A new question in main chat can refer to a previously linked
-				// issue. Route that follow-up to its original topic.
-				if topic == "" {
-					number, _ := strconv.Atoi(fmt.Sprint(args["handoff_issue"]))
-					topic = h.im.ScionIssueTopic(roomID, number)
-					if topic == "" {
-						topic, _ = h.im.ScionWorkTopic(roomID, source)
-					}
-				}
-			}
-			if topic != "" {
-				if dest, _, err := h.im.ScionMessageDestination(roomID, "", "", topic, "", ""); err == nil {
-					topic = dest.ThreadRootID
-				} else {
-					// An inbox-only issue notice does not select a visible topic.
-					topic = ""
-				}
-			}
-			if topic != "" {
-				if requested := platformText(args, "thread_root_id"); requested != "" && requested != topic {
-					return true, errors.New("handoff must stay in the current task topic")
-				}
-				args["thread_root_id"] = topic
-			}
+		if chosen := platformText(args, "thread_root_id"); chosen != "" && thread != "" && thread != chosen {
+			return true, errors.New("handoff cannot select a different conversation")
 		}
+		args["room_id"] = roomID
 		return true, nil
 	}
-	dest, scion, err := h.im.ScionMessageDestination(roomID, source, thread, platformText(args, "thread_root_id"), platformText(args, "mention_id"), platformText(args, "content"))
+	dest, scion, err := h.im.ScionMessageDestination(roomID, source, platformText(args, "thread_root_id"), platformText(args, "mention_id"), platformText(args, "content"))
 	if !scion || err != nil {
 		return scion, err
 	}
@@ -66,21 +39,9 @@ func (h *Handler) bindScionMessage(args map[string]any, roomID, thread, source s
 		return true, errors.New("message operation must stay in the current collaboration room")
 	}
 	args["room_id"], args["thread_root_id"] = roomID, dest.ThreadRootID
-	if dest.Review > 0 {
+	// This is the bound input for sendScionIssueReply, never a chat thread.
+	if dest.Review > 0 || dest.Issue > 0 {
 		args["thread_root_id"] = source
-	}
-	if dest.Issue > 0 {
-		// Agent-to-Agent coordination belongs in the visible task discussion.
-		// An explicit comment or a direct answer can still use the issue.
-		if room, ok := h.im.Room(roomID); ok && usesRepositoryScionIssues(room) && dest.MentionID != "" {
-			topic := h.im.ScionIssueTopic(roomID, dest.Issue)
-			if topic == "" {
-				return true, errors.New("choose a visible task topic or use room_scion_work comment with the intended issue number")
-			}
-			args["thread_root_id"] = topic
-		} else {
-			args["thread_root_id"] = source
-		}
 	}
 	if dest.MentionID != "" {
 		args["mention_id"] = dest.MentionID
@@ -96,7 +57,7 @@ func (h *Handler) sendScionIssueReply(ctx context.Context, actor string, args ma
 		return nil, false, nil
 	}
 	room, body := platformText(args, "room_id"), platformText(args, "content")
-	dest, _, _ := h.im.ScionMessageDestination(room, source, "", "", platformText(args, "mention_id"), body)
+	dest, _, _ := h.im.ScionMessageDestination(room, source, "", platformText(args, "mention_id"), body)
 	if dest.Issue == 0 && dest.Review == 0 {
 		return nil, false, nil
 	}
@@ -197,7 +158,7 @@ func (h *Handler) registerScionWorkspaceTools(agentID string) {
 			fields["workspace_subdir"] = map[string]any{"type": "string", "description": "Optional relative folder under workspace_dir containing the repository root for workspace_files. Omit when working at workspace_dir."}
 			fields["close_reason"] = map[string]any{"type": "string", "enum": []string{"completed", "not_planned"}, "description": "For close only. completed (default) requires accepted work. Use not_planned only for a direct human request to close issues as abandoned. Use cancel to stop work and release claims."}
 			fields["all"] = map[string]any{"type": "boolean", "description": "For cancel, use the number in the current human request, typed or selected. Pass number alone for one issue, number and all=true for an epic's open issues linked to this room, or all=true alone for the requested set in this topic or room. For explicit close with not_planned, all=true closes the requested set without number."}
-			fields["outcome"] = map[string]any{"type": "string", "enum": []string{"merged", "needs_attention", "branch_only"}, "description": "Repository deliver opens a review by default. Only set branch_only for a requested unreviewed branch. For report, merged verifies all deliveries and needs_attention requests human action."}
+			fields["outcome"] = map[string]any{"type": "string", "enum": []string{"merged", "needs_attention", "branch_only", "summary"}, "description": "Repository deliver opens a review by default. Only set branch_only for a requested unreviewed branch. For report, use summary without a number for a room update or needs_attention for a decision. Numbered merged reports verify deliveries."}
 			fields["comment_kind"] = map[string]any{"type": "string", "enum": []string{"delivery", "accepted", "changes_requested"}, "description": "Use the exact delivery revision. Record delivery once without mentions. For accepted or changes_requested, add mention_ids to notify the next member. If notice_failed is true, retry the same comment with the same recipients. Omit comment_kind for discussion and new questions."}
 			fields["paths"] = map[string]any{"type": "array", "minItems": 1, "uniqueItems": true, "items": map[string]any{"type": "string"}}
 
@@ -210,7 +171,7 @@ func (h *Handler) registerScionWorkspaceTools(agentID string) {
 			fields["source_message_id"] = map[string]any{"type": "string", "description": "Set by the active turn. For cancel after a correction, use the latest acknowledged human message ID in this discussion."}
 			fields["kind"] = map[string]any{"type": "string", "enum": scionIssueKinds}
 			fields["owner_id"] = map[string]any{"type": "string", "description": "Active room Agent to assign, never a human Scion username. Required for assign, optional when creating a repository task without a flow. For human assignees use room_scion_people and native issue_update via room_scion_call. Omit for epics."}
-			fields["restart"] = map[string]any{"type": "boolean", "description": "For assign only. Set true to restart with the same Agent. Changing the active worker automatically stops the old turn, releases its claim and sends both topic notices. Use content for the next action."}
+			fields["restart"] = map[string]any{"type": "boolean", "description": "For assign only. Set true to restart with the same Agent. Changing the active worker automatically stops the old turn, releases its claim and notifies the participants. Use content for the next action."}
 			fields["parent"] = map[string]any{"type": "integer", "minimum": 1}
 			fields["mention_ids"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "uniqueItems": true}
 			fields["reply_to_comment_id"] = map[string]any{"type": "integer", "minimum": 1, "description": "Quote an issue comment or reply to the root comment of a review thread."}
@@ -256,7 +217,7 @@ func (h *Handler) registerScionWorkspaceTools(agentID string) {
 				if h.participantBridgeTargetForRoomMember(h.resolveCSGClawParticipantUserID(input.OwnerID)).matches(room.CoordinatorID) {
 					hint = "Explicit coordinator assignment saved. Claim when ready and request independent review where required."
 				} else if input.Restart || input.SourceID != "" && link.RestartSourceID == input.SourceID {
-					hint = "Handoff posted in the task topic. The previous worker received a stop notice if applicable. The next worker must claim before editing. Do not send duplicate notices."
+					hint = "Handoff event sent. The previous worker received a stop notice if applicable. The next worker must claim before editing. Do not send duplicate notices."
 				} else if issue.Claim != nil {
 					hint = "The current worker is still active. Only use restart=true for an explicit same-worker restart."
 				}
@@ -397,8 +358,18 @@ func (h *Handler) scionConversation(ctx context.Context, id, actor string, in sc
 	if read && in.Operation == "flow" {
 		return map[string]any{"flow": h.flowView(room)}, nil
 	}
-	if !read && in.Operation == "report" && !usesRepositoryScionIssues(room) {
-		return h.reportScionDelivery(ctx, room, actor, in)
+	if !read && in.Operation == "report" {
+		if !usesRepositoryScionIssues(room) {
+			return h.reportScionDelivery(ctx, room, actor, in)
+		}
+		if in.Number == 0 {
+			if in.ReviewNumber != 0 || (in.Outcome != "summary" && in.Outcome != "needs_attention") {
+				return nil, errors.New("use summary or needs_attention for a room report, or supply the tracked issue number to verify a delivery")
+			}
+			return h.im.ReportScionResult(id, actor, "", in.SourceID, in.Outcome == "needs_attention", in.Body)
+		}
+	} else if in.Outcome == "summary" {
+		return nil, errors.New("summary is only valid for a room report")
 	}
 	if !read && in.Operation == "assign" && !usesRepositoryScionIssues(room) {
 		return nil, errors.New("room_scion_work assign requires a Scion room without a configured flow and only assigns room Agents. For human issue assignees in direct chats or Scion rooms, resolve the account with room_scion_people, then use native issue_update through room_scion_call. Do not retry assign in this conversation")
@@ -431,15 +402,17 @@ func (h *Handler) scionConversation(ctx context.Context, id, actor string, in sc
 				"default_branch": refs.Default,
 			}, nil
 		case "issues":
-			var graph struct {
-				Nodes     []scionIssue `json:"nodes"`
-				Truncated bool         `json:"truncated"`
-			}
-			if err = c.Call(ctx, "issue_graph", map[string]any{"all": true}, &graph); err != nil {
+			graph, err := readScionGraph(ctx, c)
+			if err != nil {
 				return nil, err
 			}
+			graph.resolveRoomVersions(ctx, c, room)
 			if in.Scope == "repository" || usesRepositoryScionIssues(room) {
-				return graph, nil
+				// Preserve the compact Agent tool result. The board also needs the edges.
+				return struct {
+					Nodes     []scionIssue `json:"nodes"`
+					Truncated bool         `json:"truncated"`
+				}{graph.Nodes, graph.Truncated}, nil
 			}
 			linked := map[int]bool{}
 			for _, message := range room.Messages {

@@ -83,6 +83,9 @@ func (h *Handler) handoffScionVersion(ctx context.Context, c scionClient, room a
 			return nil, errors.New("provide a published branch or a review number")
 		}
 	}
+	if in.Number > 0 && head == "" && in.Revision != "" {
+		return nil, errors.New("this issue has no confirmed delivery. For initial dispatch, provide number, mention_ids and body only. Describe the starting branch and base in body")
+	}
 	if head != in.Revision || (head != "" && !scionRevision.MatchString(head)) {
 		return nil, errors.New("hand off the verified current revision")
 	}
@@ -90,6 +93,10 @@ func (h *Handler) handoffScionVersion(ctx context.Context, c scionClient, room a
 	if in.NextIssue > 0 {
 		number = in.NextIssue
 		label = fmt.Sprintf("#%d", number)
+	}
+	var origin string
+	if number == 0 || h.im.ScionIssueTopic(room.ID, number) == "" {
+		origin, _ = h.im.ScionRequester(room.ID, in.SourceID)
 	}
 	results := make([]scionHandoffResult, 0, len(in.MentionIDs))
 	seen := map[string]bool{}
@@ -118,16 +125,23 @@ func (h *Handler) handoffScionVersion(ctx context.Context, c scionClient, room a
 				continue
 			}
 		}
-		id := scionKey(room.ID, fmt.Sprintf("handoff/%s/%s/%s/%d/%d/%s/%s/%s", actor, target, in.Branch, in.ReviewNumber, in.NextIssue, head, room.ScionIssueLinks[number].RestartSourceID, body), in.Number)
+		key := fmt.Sprintf("handoff/%s/%s/%s/%d/%d/%s/%s/%s", actor, target, in.Branch, in.ReviewNumber, in.NextIssue, head, room.ScionIssueLinks[number].RestartSourceID, body)
+		if origin != "" {
+			key = origin + "/" + key
+		}
+		id := scionKey(room.ID, key, in.Number)
 		sender := h.im.ResolveUserID(actor)
 		metadata := map[string]any{"revision": head, "branch": in.Branch, "review_number": in.ReviewNumber}
+		if origin != "" {
+			metadata[im.ScionRequestKey] = origin
+		}
 		if number > 0 {
 			metadata["handoff_issue"] = fmt.Sprint(number)
 		}
 		if in.NextIssue > 0 {
 			metadata["prerequisite"] = in.Number
 		}
-		message, created, err := h.im.DeliverEventOnce(im.DeliverEventRequest{
+		_, created, err := h.deliverScionHandoff(im.DeliverEventRequest{
 			RoomID: room.ID, MessageID: id, SenderID: sender, Content: body,
 			Event: &im.EventPayload{Key: im.ScionHandoffEventKey, ActorID: sender, TargetIDs: []string{target}, Title: label}, Metadata: metadata,
 		})
@@ -136,11 +150,19 @@ func (h *Handler) handoffScionVersion(ctx context.Context, c scionClient, room a
 			result.Status, result.Error = "failed", err.Error()
 		case created:
 			result.Status = "sent"
-			h.publishScionInboxNotice(room.ID, message)
 		default:
 			result.Status = "already_sent"
 		}
 		results = append(results, result)
 	}
 	return results, nil
+}
+
+// Only newly persisted events wake a participant, including on tool retries.
+func (h *Handler) deliverScionHandoff(req im.DeliverEventRequest) (im.Message, bool, error) {
+	message, created, err := h.im.DeliverEventOnce(req)
+	if created {
+		h.publishScionInboxNotice(req.RoomID, message)
+	}
+	return message, created, err
 }

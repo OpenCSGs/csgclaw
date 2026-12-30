@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"strings"
 
 	"csgclaw/internal/apitypes"
 )
@@ -343,33 +342,4 @@ func (s *Service) updateScionLink(roomID string, number int, source string, revi
 		return err
 	}
 	return nil
-}
-
-// Only the current coordinator sends the wrap-up to main chat. Resolve the
-// human from the stored task topic; older room work falls back to its creator.
-func (s *Service) ReportScionResult(roomID, actor, topic, source string, pending bool, body string) (Message, error) {
-	s.mu.RLock()
-	room := s.rooms[roomID]
-	if room == nil || !room.IsScion() || strings.TrimSpace(body) == "" || room.Archived ||
-		s.defaultScionCoordinatorLocked(*room, ScionRoomCoordinator(*room)) != s.resolveRoomUserIDLocked(actor) {
-		s.mu.RUnlock()
-		return Message{}, fmt.Errorf("a Scion coordinator and report body are required")
-	}
-	if topic == "" {
-		topic = scionWorkTopic(room, source)
-	}
-	user := room.CreatedBy
-	for _, message := range room.Messages {
-		if humanRole(s.users[message.SenderID].Role) && (message.ID == topic || scionTopicID(message.ID) == topic) {
-			user = message.SenderID
-			break
-		}
-	}
-	valid := containsUserIDInRoom(*room, user) && humanRole(s.users[user].Role)
-	s.mu.RUnlock()
-	if !valid || topic == "" {
-		return Message{}, fmt.Errorf("no active human requester or task topic for this report")
-	}
-	reportID := fmt.Sprintf("scion-report-%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%t", topic, actor, pending))))
-	return s.DeliverMessage(DeliverMessageRequest{RoomID: roomID, SenderID: actor, MentionID: user, MessageID: reportID, Content: body})
 }

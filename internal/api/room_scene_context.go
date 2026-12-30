@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -82,6 +83,7 @@ func (h *Handler) roomSceneContext(room im.Room, request roomtask.TurnContextReq
 			if im.IsScionHandoff(message) {
 				handoffs = append(handoffs, map[string]any{
 					"issue_number": im.ScionHandoffIssue(message), "review_number": message.Metadata["review_number"],
+					"follow_up": message.Metadata["follow_up"], "issue_title": message.Metadata["issue_title"],
 					"branch": message.Metadata["branch"], "revision": message.Metadata["revision"], "prerequisite": message.Metadata["prerequisite"],
 					"sender_id": message.SenderID, "source_message_id": message.ID, "action_excerpt": scionCommentExcerpt(message.Content, 400),
 				})
@@ -202,9 +204,7 @@ func (h *Handler) sceneEvent(room im.Room, request roomtask.TurnContextRequest) 
 			}
 			turn["event_key"] = message.Event.Key
 		}
-		if topic := h.im.ScionReplyTopic(room.ID, request.SourceID); topic != "" {
-			target["thread_root_id"] = topic
-		}
+
 		turn["sender"], turn["created_at"] = sender, message.CreatedAt
 		if references := scionReferencesForTurn(message.Content); len(references) > 0 {
 			turn["scion_references"] = references
@@ -225,8 +225,23 @@ func (h *Handler) sceneEvent(room im.Room, request roomtask.TurnContextRequest) 
 		turn["mentioned_participant_ids"], turn["addressed_to_you"] = mentions, addressed
 		if message.RelatesTo != nil {
 			turn["reply_relation"] = message.RelatesTo
-			if message.RelatesTo.RelType == im.RelationTypeThread {
+			if !room.IsScion() && message.RelatesTo.RelType == im.RelationTypeThread {
 				target["thread_root_id"] = message.RelatesTo.EventID
+			}
+		}
+		if usesRepositoryScionIssues(room) {
+			if im.IsScionHandoff(message) {
+				turn["addressed_to_you"] = slices.ContainsFunc(message.Event.TargetIDs, actor.matches)
+				if n := im.ScionHandoffIssue(message); n > 0 {
+					turn["reply_target"] = map[string]any{"room_id": room.ID, "tool": "room_scion_work", "operation": "comment", "number": n}
+				} else if n := message.Metadata["review_number"]; n != nil && fmt.Sprint(n) != "0" {
+					turn["reply_target"] = map[string]any{"room_id": room.ID, "tool": "room_scion_work", "operation": "review_comment", "review_number": n}
+				}
+			}
+			if actor.matches(im.ScionRoomCoordinator(room)) {
+				if id, member := h.im.ScionRequester(room.ID, request.SourceID); member != "" {
+					turn["requester"] = map[string]any{"message_id": id, "mention_id": member, "room_id": room.ID}
+				}
 			}
 		}
 		if room.IsScion() {

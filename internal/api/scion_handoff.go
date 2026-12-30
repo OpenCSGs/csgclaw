@@ -11,13 +11,10 @@ import (
 	"csgclaw/internal/im"
 )
 
-// Publish as the coordinator, in the same topic as the original assignment.
+// Publish one assignment event with the new owner's instructions.
 // The old worker receives context only. The new worker gets the usual handoff.
 func (h *Handler) notifyScionReassignment(ctx context.Context, room apitypes.Room, actor, member string, issue scionIssue, in scionWorkInput) error {
 	topic := h.im.ScionIssueTopic(room.ID, issue.Number)
-	if topic == "" {
-		return errors.New("assignment saved but the original task topic is unavailable")
-	}
 	current, _ := h.im.Room(room.ID)
 	link := current.ScionIssueLinks[issue.Number]
 	source, _ := h.im.MessageBody(room.ID, in.SourceID)
@@ -33,45 +30,72 @@ func (h *Handler) notifyScionReassignment(ctx context.Context, room apitypes.Roo
 	if link.RestartSourceID == in.SourceID && link.RetiredOwner != "" {
 		// A same-worker restart must route only the new handoff event.
 		sameWorker := h.participantBridgeTargetForRoomMember(link.RetiredOwner).matches(member)
-		if err := h.sendScionTaskNotice(room, actor, link.RetiredOwner, topic, in.SourceID, issue.Number, stop, true, sameWorker); err != nil {
+		if err := h.sendScionStopNotice(room, actor, link.RetiredOwner, topic, in.SourceID, issue.Number, stop, sameWorker); err != nil {
 			return fmt.Errorf("assignment saved but the previous worker's notice failed: %w", err)
 		}
 	}
-	h.scionIssueEvent(room, actor, issue.Number, "assigned", in.SourceID, issue.Title, member)
 	if h.participantBridgeTargetForRoomMember(actor).matches(member) {
+		h.scionIssueEvent(room, actor, issue.Number, "assigned", in.SourceID, issue.Title, member)
 		return nil
 	}
 	args := map[string]any{"room_id": room.ID, "handoff_issue": issue.Number, "mention_id": member, "content": start}
-	if err := h.prepareScionHandoff(ctx, args, actor); err != nil {
+	if err := h.checkScionHandoff(ctx, args, actor, false); err != nil {
 		return fmt.Errorf("assignment saved but the issue is not ready for handoff: %w", err)
 	}
-	if err := h.sendScionTaskNotice(room, actor, member, topic, in.SourceID, issue.Number, platformText(args, "content"), false, false); err != nil {
-		return fmt.Errorf("assignment saved but the new worker's notice failed: %w", err)
+	sender := h.im.ResolveUserID(actor)
+	req := im.DeliverEventRequest{
+		MessageID: scionKey(room.ID, "event/assigned/"+in.SourceID, issue.Number),
+		SenderID:  sender, Content: start,
+		Event:    &im.EventPayload{Key: "scion_issue_changed", ActorID: sender, Title: fmt.Sprintf("#%d", issue.Number)},
+		Metadata: map[string]any{"scion_action": "assigned", "issue_title": issue.Title, "issue_assignee": member},
+	}
+	result := h.sendScionFollowUp(room, req, scionFollowUp{Issue: issue.Number, Member: h.im.ResolveUserID(member), Action: "claim"})
+	if result.Status == "failed" {
+		return errors.New("assignment saved but the new worker's notice failed")
 	}
 	return nil
 }
 
-func (h *Handler) sendScionTaskNotice(room apitypes.Room, actor, target, topic, source string, number int, body string, stop, skipRouting bool) error {
-	kind := "handoff"
-	request := im.CreateMessageRequest{RoomID: room.ID, SenderID: actor, MentionID: target, Content: body}
+// Preserve the old execution's unread scope for stopping it. This control
+// message is inbox-only and cannot start a new turn.
+func (h *Handler) sendScionStopNotice(room apitypes.Room, actor, target, topic, source string, number int, body string, skipRouting bool) error {
+	request := im.CreateMessageRequest{RoomID: room.ID, SenderID: actor, MentionID: target, Content: body,
+		Metadata:        map[string]any{im.ScionStopNoticeKey: true, "csgclaw": map[string]any{"delivery_kind": "autonomous_task_update"}},
+		ClientMessageID: scionKey(room.ID, "stop/"+source+"/"+target, number)}
 	if topic != "" {
 		request.RelatesTo = &im.MessageRelation{RelType: im.RelationTypeThread, EventID: topic}
 	}
-	if stop {
-		kind = "stop"
-		request.Metadata = map[string]any{im.ScionStopNoticeKey: true}
-	}
-	request.ClientMessageID = scionKey(room.ID, kind+"/"+source+"/"+target, number)
 	message, created, err := h.im.CreateMessageOnce(request)
 	if created {
 		h.publishMessageCreatedEvent(room.ID, message.SenderID, message, skipRouting)
-		h.publishThreadUpdated(room.ID, message)
 	}
 	return err
 }
 
-// A handoff is a normal, Agent-authored thread message. An issue notice that
-// triggered this turn must not redirect this explicit send back to Scion.
+// Keep the legacy message_send handoff parameters and version checks. In a
+// repository room the validated request becomes the same targeted event as
+// a room_scion_work handoff, without posting another chat message.
+func (h *Handler) sendScionIssueHandoff(room apitypes.Room, actor string, args map[string]any) (im.Message, error) {
+	n, _ := strconv.Atoi(fmt.Sprint(args["handoff_issue"]))
+	sender, target := h.im.ResolveUserID(actor), platformText(args, "mention_id")
+	metadata := map[string]any{"revision": platformText(args, "handoff_revision")}
+	if next, _ := strconv.Atoi(fmt.Sprint(args["next_issue"])); next > 0 {
+		metadata["prerequisite"] = n
+		n = next
+	}
+	metadata["handoff_issue"] = strconv.Itoa(n)
+	id := scionKey(room.ID, "issue-handoff/"+sender+"/"+target+"/"+platformText(args, "client_message_id"), n)
+	// A retry of a versioned request may use different wording.
+	if prev, ok := h.im.MessageBody(room.ID, id); ok && im.ScionHandoffIssue(prev) == n && prev.SenderID == sender && prev.Metadata["revision"] == metadata["revision"] {
+		return prev, nil
+	}
+	m, _, err := h.deliverScionHandoff(im.DeliverEventRequest{
+		RoomID: room.ID, SenderID: sender, MessageID: id, Content: platformText(args, "content"), Metadata: metadata,
+		Event: &im.EventPayload{Key: im.ScionHandoffEventKey, ActorID: sender, TargetIDs: []string{target}, Title: fmt.Sprintf("#%d", n)},
+	})
+	return m, err
+}
+
 func (h *Handler) prepareScionHandoff(ctx context.Context, args map[string]any, actor string) error {
 	return h.checkScionHandoff(ctx, args, actor, true)
 }
@@ -150,7 +174,7 @@ func (h *Handler) checkScionHandoff(ctx context.Context, args map[string]any, ac
 		// A review or a revision request on this delivery can happen while the
 		// issue is open. Only starting a different issue requires closure.
 		if revision == "" || next > 0 {
-			if issue.Kind == "epic" || issue.Lane != "ready" || issue.State != "open" || issue.Claim != nil || issue.Submission != nil || issue.BlockedTriage || issue.EffectiveLane == "blocked" || linkedScionCheckpoint(issue, room.ScionIssueLinks[issue.Number]).Commit != "" {
+			if !readyForScionAssignment(issue, room.ScionIssueLinks[issue.Number]) {
 				return fmt.Errorf("issue #%d is not ready for assignment", issue.Number)
 			}
 			if _, err := repositoryInputVersions(ctx, c, room, issue); err != nil {
@@ -176,18 +200,21 @@ func (h *Handler) checkScionHandoff(ctx context.Context, args map[string]any, ac
 	if !post {
 		return nil
 	}
-	if topic == "" {
-		return errors.New("choose the task's conversation topic with thread_root_id")
-	}
-	dest, _, err := h.im.ScionMessageDestination(room.ID, "", "", topic, target, body)
-	if err != nil {
-		return err
-	}
-	if dest.ThreadRootID == "" || dest.Issue != 0 {
-		return errors.New("the original task topic is unavailable")
-	}
-	if chosen := platformText(args, "thread_root_id"); chosen != "" && chosen != dest.ThreadRootID {
-		return errors.New("send this handoff in the issue's original task topic")
+	if usesRepositoryScionIssues(room) {
+		args["handoff_revision"] = revision
+		delete(args, "thread_root_id")
+	} else {
+		dest, _, err := h.im.ScionMessageDestination(room.ID, "", topic, target, body)
+		if err != nil {
+			return err
+		}
+		if dest.ThreadRootID == "" || dest.Issue != 0 {
+			return errors.New("the original task topic is unavailable")
+		}
+		if chosen := platformText(args, "thread_root_id"); chosen != "" && chosen != dest.ThreadRootID {
+			return errors.New("send this handoff in the issue's original task topic")
+		}
+		args["thread_root_id"] = dest.ThreadRootID
 	}
 	parts := strings.Split(room.ScionRepository, "/")
 	if len(parts) >= 3 && parts[0] == "user" {
@@ -199,7 +226,7 @@ func (h *Handler) checkScionHandoff(ctx context.Context, args map[string]any, ac
 		prefix = "/src/"
 	}
 	link := fmt.Sprintf("%s%s%s/issues/%d", scionOrigin, prefix, strings.Join(parts, "/"), number)
-	args["mention_id"], args["thread_root_id"] = target, dest.ThreadRootID
+	args["mention_id"] = target
 	if !strings.Contains(body, fmt.Sprintf("[#%d](%s)", number, link)) {
 		args["content"] = fmt.Sprintf("%s\n\n[#%d](%s)", body, number, link)
 	}
@@ -220,7 +247,7 @@ func (h *Handler) checkScionHandoff(ctx context.Context, args map[string]any, ac
 	} else if platformText(args, "client_message_id") == "" {
 		key := "handoff\x00" + actor + "\x00" + target + "\x00" + body
 		if usesRepositoryScionIssues(room) {
-			key += "\x00" + dest.ThreadRootID
+			key += "\x00" + topic
 			// Identical instructions after a restart need a fresh message.
 			if source := room.ScionIssueLinks[number].RestartSourceID; source != "" {
 				key += "\x00" + source

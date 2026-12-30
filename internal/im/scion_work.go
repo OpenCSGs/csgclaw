@@ -238,7 +238,25 @@ func IsScionCommentNotice(message Message) bool {
 // A handoff has no separate discussion post. The same visible event is
 // the unread source for its validated recipients.
 func IsScionHandoff(message Message) bool {
-	return message.Event != nil && message.Event.Key == ScionHandoffEventKey
+	if message.Event == nil {
+		return false
+	}
+	if message.Event.Key == ScionHandoffEventKey {
+		return true
+	}
+	if message.Event.Key != "scion_issue_changed" || len(message.Event.TargetIDs) != 1 {
+		return false
+	}
+	return (message.Metadata["scion_action"] == "delivered" && message.Metadata["follow_up"] == "verify") ||
+		(message.Metadata["scion_action"] == "assigned" && message.Metadata["follow_up"] == "claim")
+}
+
+// A dependency transition can wake the closer (e.g. the coordinator must
+// assign a newly ready task). A normal message or manual handoff cannot.
+func IsScionSuccessor(message Message) bool {
+	return message.Event != nil && message.Event.Key == ScionHandoffEventKey &&
+		message.Metadata["prerequisite"] != nil && ScionHandoffIssue(message) > 0 &&
+		(message.Metadata["follow_up"] == "start" || message.Metadata["follow_up"] == "assign")
 }
 
 func ScionHandoffIssue(message Message) int {

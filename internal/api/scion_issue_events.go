@@ -11,8 +11,8 @@ import (
 	"csgclaw/internal/taskcore"
 )
 
-// Use the room's passive event stream. No mention, thread root or inbox target
-// is attached; an actual handoff is a separate message from the Agent.
+// Passive activity. A verified repository delivery uses notifyScionDelivery
+// instead so the same visible event can address the member who checks it.
 func (h *Handler) scionIssueEvent(room apitypes.Room, actor string, issue int, action, version, title, assignee string) string {
 	return h.recordScionIssueEvent(room, actor, issue, action, version, title, assignee, false)
 }

@@ -284,24 +284,40 @@ func resolveScionClaimTarget(ctx context.Context, c scionClient, room apitypes.R
 // A review or downstream deliverable is valid only for the prerequisite
 // revisions seen at claim time. Non-file prerequisites can have no commit.
 func repositoryInputVersions(ctx context.Context, c scionClient, room apitypes.Room, issue scionIssue) (map[int]string, error) {
-	inputs := make(map[int]string)
+	inputs, err := readRepositoryInputs(ctx, c, room, issue)
+	return inputs.versions, err
+}
+
+type scionInputs struct {
+	versions     map[int]string
+	lastNumber   int
+	lastClosedAt int64
+}
+
+// All paths use the same verification. A retry on any prerequisite must
+// identify the same transition to ready, regardless of relation order.
+func readRepositoryInputs(ctx context.Context, c scionClient, room apitypes.Room, issue scionIssue) (scionInputs, error) {
+	inputs := scionInputs{versions: make(map[int]string)}
 	for _, r := range issue.Relations {
 		if r.Kind != "blocked_by" {
 			continue
 		}
 		source, err := scionGet(ctx, c, r.Number)
 		if err != nil {
-			return nil, err
+			return scionInputs{}, err
 		}
-		if source.Number != r.Number || source.State != "closed" || source.Reason != "completed" || source.Claim != nil {
-			return nil, fmt.Errorf("prerequisite #%d is not completed", r.Number)
+		if !inScionRoomRepository(room, source.Repository) || source.State != "closed" || source.Reason != "completed" || source.Claim != nil {
+			return scionInputs{}, fmt.Errorf("prerequisite #%d is not completed", r.Number)
 		}
 		link := room.ScionIssueLinks[r.Number]
 		revision := linkedScionCheckpoint(source, link).Commit
 		if revision == "" && (link.Receipt != "" || link.Review > 0 || len(source.Paths) > 0) {
-			return nil, fmt.Errorf("prerequisite #%d has no confirmed file revision", r.Number)
+			return scionInputs{}, fmt.Errorf("prerequisite #%d has no confirmed file revision", r.Number)
 		}
-		inputs[r.Number] = revision
+		inputs.versions[r.Number] = revision
+		if source.ClosedAt > inputs.lastClosedAt || (source.ClosedAt == inputs.lastClosedAt && r.Number > inputs.lastNumber) {
+			inputs.lastNumber, inputs.lastClosedAt = r.Number, source.ClosedAt
+		}
 	}
 	return inputs, nil
 }

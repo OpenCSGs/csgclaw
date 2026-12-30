@@ -98,11 +98,8 @@ func scionIssueNumbers(numbers []int) string {
 }
 
 func scionCancellationGraph(ctx context.Context, c scionClient, repository string) ([]scionIssue, error) {
-	var graph struct {
-		Nodes     []scionIssue `json:"nodes"`
-		Truncated bool         `json:"truncated"`
-	}
-	if err := c.Call(ctx, "issue_graph", map[string]any{"all": true}, &graph); err != nil {
+	graph, err := readScionGraph(ctx, c)
+	if err != nil {
 		return nil, err
 	}
 	if graph.Truncated {

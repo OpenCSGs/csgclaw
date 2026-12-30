@@ -541,6 +541,6 @@ func (h *Handler) confirmRepositoryDelivery(ctx context.Context, c scionClient, 
 		return issue, err
 	}
 	issue.WorkspaceCommit = p.Commit
-	h.scionIssueEvent(room, actor, issue.Number, "delivered", p.Commit, issue.Title, "")
+	h.notifyScionDelivery(room, actor, &issue, p)
 	return issue, nil
 }

@@ -148,10 +148,14 @@ func (h *Handler) repositoryScionWork(ctx context.Context, c scionClient, room a
 			}
 		}
 		if issue.State == "closed" && issue.Reason == "completed" {
+			issue.FollowUps = h.notifyScionSuccessors(ctx, c, room, actor, issue)
 			return issue, nil
 		}
 		if checkpoint.Commit == "" {
 			return nil, fmt.Errorf("Scion has not confirmed delivery of issue #%d", issue.Number)
+		}
+		if in.Revision != "" && in.Revision != checkpoint.Commit {
+			return nil, fmt.Errorf("Scion delivery for issue #%d changed. Verify the current revision before closing", issue.Number)
 		}
 		if h.im.ScionFlowApprovalPending(room.ScionRepository, issue.Number, checkpoint.Commit) {
 			return nil, errors.New("the flow stage is awaiting human approval")
@@ -160,7 +164,10 @@ func (h *Handler) repositoryScionWork(ctx context.Context, c scionClient, room a
 			return nil, err
 		}
 		closed, err := scionGet(ctx, c, issue.Number)
-		decorateRepositoryProgress(room, &closed)
+		if err == nil {
+			decorateRepositoryProgress(room, &closed)
+			closed.FollowUps = h.notifyScionSuccessors(ctx, c, room, actor, closed)
+		}
 		return closed, err
 	}
 
@@ -264,6 +271,9 @@ func (h *Handler) repositoryScionWork(ctx context.Context, c scionClient, room a
 				}
 				if issue.WorkspaceReview == 0 && in.Outcome != "branch_only" && issue.State == "open" && issue.Lane == "ready" {
 					return nil, errors.New("this version was delivered as a branch only. Use open_review to request its review")
+				}
+				if issue.State == "open" && link.Receipt == scionReceipt(checkpoint) && checkpoint.Agent == h.scionRoomAgentID(actor) {
+					h.notifyScionDelivery(room, actor, &issue, checkpoint)
 				}
 				return issue, nil
 			}

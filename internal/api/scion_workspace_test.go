@@ -1129,8 +1129,8 @@ func TestScionAgentCanReplyUnderAnotherMessageInTheSameRoom(t *testing.T) {
 		t.Fatal("allowed an outgoing message in a different room")
 	}
 	args = map[string]any{}
-	if err := h.bindAutonomousRoomMessage(args, "message_send", room.ID, source.ID, source.ID); err != nil || args["thread_root_id"] != source.ID {
-		t.Fatalf("reply did not default to the current topic: %v %v", args, err)
+	if err := h.bindAutonomousRoomMessage(args, "message_send", room.ID, source.ID, source.ID); err != nil || args["thread_root_id"] != "" {
+		t.Fatalf("an inherited unread scope created a thread reply: %v %v", args, err)
 	}
 }
 

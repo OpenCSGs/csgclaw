@@ -23,7 +23,7 @@ func (h *Handler) createScionWork(ctx context.Context, c scionClient, room apity
 		return nil, errors.New("invalid issue kind for this room")
 	}
 	if room.IsScion() && (epic || room.Flow == nil) && !h.participantBridgeTargetForRoomMember(actor).matches(room.CoordinatorID) {
-		return nil, errors.New("ask the Scion coordinator to create new issues in the task topic")
+		return nil, errors.New("ask the Scion coordinator to create new issues")
 	}
 	in.Title = strings.TrimSpace(in.Title)
 	in.Path = strings.TrimSpace(in.Path)

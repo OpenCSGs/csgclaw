@@ -204,8 +204,8 @@ func TestScionRemoteReviewWakesOnlyCoordinator(t *testing.T) {
 			if _, err := h.bindScionMessage(args, room.ID, event.ThreadRootID, msg.ID); err != nil {
 				t.Fatal(err)
 			}
-			if err := h.prepareScionHandoff(ctx, args, lead); err != nil || args["thread_root_id"] != h.im.ScionIssueTopic(room.ID, 2) {
-				t.Fatalf("unable to hand off review in its topic: %+v %v", args, err)
+			if err := h.prepareScionHandoff(ctx, args, lead); err != nil || platformText(args, "thread_root_id") != "" {
+				t.Fatalf("unable to hand off review without a chat thread: %+v %v", args, err)
 			}
 		})
 	}

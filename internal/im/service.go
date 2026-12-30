@@ -96,6 +96,7 @@ type DeliverMessageRequest struct {
 	Transient bool `json:"-"`
 	// ReplySourceID is supplied by the local transcript renderer for a public reply.
 	ReplySourceID string `json:"-"`
+	report        *scionReport
 	// RefreshCreatedAt moves a replacement message to the current point in the
 	// transcript. It is used when a transient progress message becomes the
 	// turn's final response after user interaction.
@@ -2940,6 +2941,21 @@ func (s *Service) DeliverMessageContext(ctx context.Context, req DeliverMessageR
 		message.ScionRecipientID = s.scionAddresseeLocked(room, mentionID, content)
 	}
 	message.Metadata = utils.CloneAnyMap(req.Metadata)
+	if req.report != nil {
+		if !containsUserIDInRoom(*room, mentionID) || !humanRole(s.users[mentionID].Role) || room.Archived ||
+			s.defaultScionCoordinatorLocked(*room, ScionRoomCoordinator(*room)) != senderID {
+			return Message{}, fmt.Errorf("Scion report recipient or coordinator changed")
+		}
+		if prev, exists := s.recordScionReportLocked(room, &message, req.report); exists {
+			if req.report.explicit || message.ID == prev.ID {
+				return s.presentMessageLocked(*room, prev, ""), nil
+			}
+			// Finish the turn's progress row without a second public answer.
+			privateScionActivity(&req, "")
+			message = s.newMessage(req.MessageID, senderID, MessageKindMessage, req.Content)
+			message.Metadata = req.Metadata
+		}
+	}
 	if req.Transient && (!IsAgentActivityMessage(message) || len(req.Attachments) > 0 || len(req.AttachmentSources) > 0) {
 		return Message{}, fmt.Errorf("transient delivery requires activity without attachments")
 	}
@@ -3115,9 +3131,9 @@ func (s *Service) deliverEvent(req DeliverEventRequest, created *bool) (Message,
 		}
 		mentions = nil
 	}
-	handoff := IsScionHandoff(Message{Event: req.Event})
+	notice := Message{Event: req.Event, Metadata: req.Metadata}
+	handoff := IsScionHandoff(notice)
 	if isScionMentionEvent(req.Event) || handoff {
-		notice := Message{Event: req.Event, Metadata: req.Metadata}
 		valid := req.Event.Key == ScionIssueMentionEventKey && ScionIssueNoticeNumber(notice) > 0
 		if handoff {
 			valid = room.IsScion() && req.MessageID != "" && content != "" && len(req.Event.TargetIDs) == 1
@@ -3130,11 +3146,17 @@ func (s *Service) deliverEvent(req DeliverEventRequest, created *bool) (Message,
 			return Message{}, fmt.Errorf("invalid Scion mention event")
 		}
 		for _, id := range req.Event.TargetIDs {
-			if id == senderID || !s.isScionAgentMemberLocked(room.Members, id) {
+			if (id == senderID && !IsScionSuccessor(notice)) || !s.isScionAgentMemberLocked(room.Members, id) {
 				return Message{}, fmt.Errorf("mention an active Agent in this room")
 			}
 		}
-		mentions = s.mentionsForUserIDs(req.Event.TargetIDs)
+		// A delivery stays a single state event. Its target receives unread work
+		// without adding a chat mention or a second copy to the topic.
+		if req.Event.Key == "scion_issue_changed" {
+			mentions = nil
+		} else {
+			mentions = s.mentionsForUserIDs(req.Event.TargetIDs)
+		}
 	} else if mentionID != "" {
 		mentionUserID := s.resolveUserIDLocked(mentionID)
 		if _, ok := s.users[mentionUserID]; !ok {

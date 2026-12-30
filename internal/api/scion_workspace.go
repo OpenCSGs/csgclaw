@@ -214,6 +214,7 @@ type scionSubmission struct {
 }
 
 type scionIssue struct {
+	FollowUps         []scionFollowUp           `json:"workspace_follow_ups,omitempty"`
 	RemoteTask        *apitypes.ScionRemoteTask `json:"remote_task,omitempty"`
 	Repository        string                    `json:"repo,omitempty"`
 	TargetBranch      string                    `json:"target_branch,omitempty"`
@@ -556,8 +557,7 @@ func decorateRepositoryProgress(room apitypes.Room, issue *scionIssue) {
 	issue.WorkspaceCommit = linkedScionCheckpoint(*issue, link).Commit
 }
 
-// Single-issue views can check the live review. Keep the board's bulk path
-// local, and leave issue details readable if a review lookup fails.
+// A failed review lookup leaves the issue readable but the version unverified.
 func refreshRepositoryRevision(ctx context.Context, c scionClient, room apitypes.Room, issue *scionIssue) {
 	revision, err := repositoryDeliveryRevision(ctx, c, room, *issue)
 	issue.WorkspaceCommit = revision
@@ -652,7 +652,6 @@ func (h *Handler) handleScionBoard(w http.ResponseWriter, r *http.Request) {
 		item, tracked := workByNumber[issue.Number]
 		issue.Linked = tracked || linkedByDiscussion[issue.Number]
 		if repositoryWork {
-			decorateRepositoryProgress(room, issue)
 			issue.addActorNames(names)
 			return
 		}
@@ -677,6 +676,7 @@ func (h *Handler) handleScionBoard(w http.ResponseWriter, r *http.Request) {
 		}
 		decorate(&issue)
 		if repositoryWork {
+			decorateRepositoryProgress(room, &issue)
 			refreshRepositoryRevision(r.Context(), c, room, &issue)
 		}
 		issue.Permissions = h.scionPermissionsForIssue(r.Context(), room, issue)
@@ -686,26 +686,15 @@ func (h *Handler) handleScionBoard(w http.ResponseWriter, r *http.Request) {
 		}{issue, h.im.ScionIssueAttachments(room.ID, n)})
 		return
 	}
-	var graph struct {
-		Nodes []scionIssue `json:"nodes"`
-		// issue_graph returns dependency edges separately from issue_get relations.
-		Edges []struct {
-			From     int    `json:"from"`
-			FromRepo string `json:"from_repo,omitempty"`
-			To       int    `json:"to"`
-			ToRepo   string `json:"to_repo,omitempty"`
-			Kind     string `json:"kind"`
-			Critical bool   `json:"critical"`
-		} `json:"edges,omitempty"`
-		Truncated bool `json:"truncated"`
-	}
-	if err := c.Call(r.Context(), "issue_graph", map[string]any{"all": true}, &graph); err != nil {
+	graph, err := readScionGraph(r.Context(), c)
+	if err != nil {
 		roomTaskError(w, err)
 		return
 	}
 	for i := range graph.Nodes {
 		decorate(&graph.Nodes[i])
 	}
+	graph.resolveRoomVersions(r.Context(), c, room)
 	if r.URL.Query().Get("scope") == "repository" {
 		writeJSON(w, 200, graph)
 		return

@@ -47,7 +47,7 @@ func TestScionDirectMentionCanClaimExistingUnassignedIssue(t *testing.T) {
 	}
 }
 
-func TestScionHandoffFromIssueCommentPostsOnceInOriginalTaskTopic(t *testing.T) {
+func TestScionHandoffFromIssueCommentSendsOneEvent(t *testing.T) {
 	h := newAppTaskTestHandler(t)
 	h.registerAppRoomTools("agent-dev")
 	client := taskMCPClient(t, h, "agent-dev")
@@ -126,7 +126,7 @@ func TestScionHandoffFromIssueCommentPostsOnceInOriginalTaskTopic(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Even a turn woken by an issue comment sends this explicitly chosen handoff to the topic.
+	// An explicit handoff from a comment produces one event, not a comment or thread reply.
 	args := map[string]any{"room_id": room.ID, "handoff_issue": item.Number, "mention_id": "qa", "content": "Sources verified. Please start #3."}
 	if err := h.bindAutonomousRoomMessage(args, "message_send", room.ID, original.ID, event.ID); err != nil {
 		t.Fatal(err)
@@ -138,21 +138,18 @@ func TestScionHandoffFromIssueCommentPostsOnceInOriginalTaskTopic(t *testing.T) 
 	if !strings.Contains(sent.Content, "/commit/") {
 		t.Fatal("missing version permalink")
 	}
-	if sent.ID == "" || sent.ID != retry.ID || sent.RelatesTo == nil || sent.RelatesTo.EventID != original.ID || !h.participantBridgeTargetForRoomMember("dev").matches(sent.SenderID) || !strings.Contains(sent.Content, "[#2](https://scion.opencsg.com/acme/demo/issues/2)") {
+	if sent.ID == "" || sent.ID != retry.ID || sent.RelatesTo != nil || im.ScionHandoffIssue(sent) != item.Number || !h.participantBridgeTargetForRoomMember("dev").matches(sent.SenderID) || !strings.Contains(sent.Content, "[#2](https://scion.opencsg.com/acme/demo/issues/2)") {
 		t.Fatalf("bad visible handoff: %+v %+v", sent, retry)
 	}
-	thread, err := h.im.GetThread(room.ID, original.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	active, _ := h.im.Room(room.ID)
 	copies := 0
-	for _, msg := range thread.Replies {
+	for _, msg := range active.Messages {
 		if msg.ID == sent.ID {
 			copies++
 		}
 	}
 	if copies != 1 || len(remote.issues[item.Number].Comments) != 1 {
-		t.Fatalf("duplicated handoff: topic copies %d, comments %+v", copies, remote.issues[item.Number].Comments)
+		t.Fatalf("duplicated handoff: event copies %d, comments %+v", copies, remote.issues[item.Number].Comments)
 	}
 	for _, id := range []string{"qa", "manager", "admin"} {
 		_, admitted, err := h.im.AdmitAutonomousNotification(room.ID, sent.ID, id)
@@ -280,7 +277,7 @@ func TestScionOpenReviewHandoffsFromMainChat(t *testing.T) {
 		var sent, retry im.Message
 		callTaskTool(t, client, "message_send", args, &sent)
 		callTaskTool(t, client, "message_send", args, &retry)
-		if sent.ID == "" || sent.ID != retry.ID || sent.RelatesTo == nil || sent.RelatesTo.EventID != original || !strings.Contains(sent.Content, "/commit/"+remote.review.Head) {
+		if sent.ID == "" || sent.ID != retry.ID || sent.RelatesTo != nil || im.ScionHandoffIssue(sent) != 32 || !strings.Contains(sent.Content, "/commit/"+remote.review.Head) {
 			t.Fatalf("wrong handoff for %s: %+v", target, sent)
 		}
 		if _, admitted, err := h.im.AdmitAutonomousNotification(room.ID, sent.ID, target); err != nil || !admitted {
@@ -332,8 +329,13 @@ func TestScionIssue32ReviewAndRework(t *testing.T) {
 	}
 	admit := func(id, target string, want bool) {
 		t.Helper()
+		message, _ := h.im.MessageBody(room.ID, id)
+		expected := original.ID
+		if im.IsScionHandoff(message) {
+			expected = ""
+		}
 		got, admitted, err := h.im.AdmitAutonomousNotification(room.ID, id, target)
-		if err != nil || admitted != want || admitted && got.ThreadRootID != original.ID {
+		if err != nil || admitted != want || admitted && got.ThreadRootID != expected {
 			t.Fatalf("notification for %s: admitted=%v thread=%q err=%v", target, admitted, got.ThreadRootID, err)
 		}
 	}
@@ -345,8 +347,8 @@ func TestScionIssue32ReviewAndRework(t *testing.T) {
 		}
 		var msg im.Message
 		callTaskTool(t, manager, "message_send", args, &msg)
-		if msg.RelatesTo == nil || msg.RelatesTo.EventID != original.ID || head != "" && !strings.Contains(msg.Content, "/commit/"+head) {
-			t.Fatalf("wrong version or topic for %s: %+v", target, msg)
+		if msg.RelatesTo != nil || im.ScionHandoffIssue(msg) != 32 || head != "" && !strings.Contains(msg.Content, "/commit/"+head) {
+			t.Fatalf("wrong version or event for %s: %+v", target, msg)
 		}
 		admit(msg.ID, target, true)
 		return msg.ID
@@ -560,17 +562,23 @@ func TestScionCreateAndHandoffWithoutExplicitSource(t *testing.T) {
 			if root == "" {
 				root = scionKey(room.ID, "event/created/", 2)
 			}
-			thread, err := h.im.GetThread(room.ID, root)
-			if err != nil || len(thread.Replies) != 1 || len(remote.issues) != 2 || h.im.ScionIssueTopic(room.ID, 2) != root {
-				t.Fatalf("expected one child and one handoff under the public event: %+v %v", thread, err)
+			live, _ := h.im.Room(room.ID)
+			var deliveries []im.Message
+			for _, m := range live.Messages {
+				if im.ScionHandoffIssue(m) == 2 {
+					deliveries = append(deliveries, m)
+				}
 			}
-			if _, admitted, err := h.im.AdmitAutonomousNotification(room.ID, thread.Replies[0].ID, "qa"); err != nil || !admitted {
+			if len(deliveries) != 1 || deliveries[0].RelatesTo != nil || len(remote.issues) != 2 || h.im.ScionIssueTopic(room.ID, 2) != root {
+				t.Fatalf("expected one linked child and one top-level handoff, got %d events", len(deliveries))
+			}
+			if _, admitted, err := h.im.AdmitAutonomousNotification(room.ID, deliveries[0].ID, "qa"); err != nil || !admitted {
 				t.Fatalf("handoff not delivered to QA: %v", err)
 			}
-			if !strings.Contains(thread.Replies[0].Content, "[#2](https://scion.opencsg.com/acme/demo/issues/2)") {
+			if !strings.Contains(deliveries[0].Content, "[#2](https://scion.opencsg.com/acme/demo/issues/2)") {
 				t.Fatal("handoff lost the child issue link")
 			}
-			_, err = h.scionConversation(t.Context(), room.ID, "qa", scionWorkInput{
+			_, err := h.scionConversation(t.Context(), room.ID, "qa", scionWorkInput{
 				Operation: "comment", Number: 2, Body: "Plan ready",
 			}, false)
 			if err != nil || len(remote.issues[2].Comments) != 1 {
@@ -617,11 +625,14 @@ func TestScionCreateFromNoticeUsesOriginalRequest(t *testing.T) {
 			if err = h.prepareScionHandoff(t.Context(), args, "manager"); err != nil {
 				t.Fatal(err)
 			}
-		} else if _, handled, err := h.sendScionIssueReply(t.Context(), "manager", args); err != nil || handled {
-			t.Fatal("cross-task message was sent to issue", err)
-		}
-		if args["thread_root_id"] != request.ID || len(remote.issues[18].Comments) > 0 {
-			t.Fatal("frontend discussion polluted #18")
+			if platformText(args, "thread_root_id") != "" || len(remote.issues[18].Comments) > 0 {
+				t.Fatal("explicit handoff should not touch the source issue or a topic")
+			}
+		} else {
+			args["content"] = "Please review this specification"
+			if _, handled, err := h.sendScionIssueReply(t.Context(), "manager", args); err != nil || !handled || len(remote.issues[18].Comments) != 1 {
+				t.Fatal("reply to an issue mention must stay on the issue", err)
+			}
 		}
 	}
 }

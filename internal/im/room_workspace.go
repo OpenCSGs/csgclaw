@@ -181,6 +181,8 @@ func defaultScionCoordinatorInstructions(locale string) string {
 }
 
 const (
+	deliveryGuideZH  = "通过 room_scion_tools 查询 Scion 当前能力。原生只读操作用 room_scion_inspect 的 native，批量修改、提交和评审写入用 room_scion_call。需要本地运行或较大改动时，复用已有副本或用 room_scion_work 按需准备，在目录中用运行时工具搜索、批量读写和测试。按已发布版本交接，返工更新同一评审。合入前核对测试和审批。\n\n需要跟踪 Scion 议题时查看现有议题和前置交付。无预设流程时，可直接认领已就绪且未指派或已指派给自己的议题。已有认领由持有人继续。测试与审核无需重新认领。评论时用 mention_ids 通知需要行动的成员。独立交接用 handoff。事件会投递定向未读，不在话题重复 @。收到通知后核对对应议题或评审及当前版本。已有流程按阶段负责人和审批要求执行。"
+	deliveryGuideEN  = "Discover native Scion tools with room_scion_tools. For native reads use room_scion_inspect with operation=native. Use room_scion_call for multi-file writes, commits and review changes. For execution or substantial edits reuse your copy or prepare one with room_scion_work. Use runtime tools there for search, batch reads, patches and tests. Hand off a published revision, update the same review and verify tests and approvals before merging.\n\nWhen tracking issues, inspect prerequisite deliveries. Without a configured flow, claim ready work that is unassigned or assigned to you. Continue active work under its existing holder. Verification does not require another claim. Notify members with mention_ids on comments or use handoff for a separate next action. Check addressed unread events against the current issue or review. Never repeat an event in the topic. Follow configured stage ownership and approvals."
 	topicGuideZH     = "通过 room_scion_tools 查询 Scion 当前能力。原生只读操作用 room_scion_inspect 的 native，批量修改、提交和评审写入用 room_scion_call。需要本地运行或较大改动时，复用已有副本或用 room_scion_work 按需准备，在目录中用运行时工具搜索、批量读写和测试。按已发布版本交接，返工更新同一评审。合入前核对测试和审批。\n\n需要跟踪 Scion 议题时查看现有议题和前置交付。无预设流程时，可直接认领已就绪且未指派或已指派给自己的议题。已有认领由持有人继续。测试与审核无需重新认领。交接可用 handoff 和 mention_ids 通知多位同事，或用 message_send 在原话题通知下一位。已有流程按阶段负责人和审批要求执行。"
 	topicGuideEN     = "Discover native Scion tools with room_scion_tools. For native reads use room_scion_inspect with operation=native. Use room_scion_call for multi-file writes, commits and review changes. For execution or substantial edits reuse your copy or prepare one with room_scion_work. Use runtime tools there for search, batch reads, patches and tests. Hand off a published revision, update the same review and verify tests and approvals before merging.\n\nWhen tracking issues, inspect prerequisite deliveries. Without a configured flow, claim ready work that is unassigned or assigned to you. Continue active work under its existing holder. Verification does not require another claim. Use handoff with mention_ids for multiple recipients or message_send in the original topic. Follow configured stage ownership and approvals."
 	copyFirstGuideZH = "按任务需要选择协作方式。使用 room_scion_work 在独立工作副本开发，发布任务分支，按确切版本交接、测试和评审。返工更新同一评审。按需邀请同事，合入前核对当前版本、测试和审批。\n\n需要跟踪 Scion 议题时用 room_scion_inspect 查看现有议题和前置交付。无预设流程时，可直接认领已就绪且未指派或已指派给自己的议题。已有认领由持有人继续。测试与审核无需重新认领。交接可用 handoff 和 mention_ids 通知多位同事，或用 message_send 在原话题通知下一位。已有流程按阶段负责人和审批要求执行。"
@@ -245,6 +247,8 @@ func scionCollaborationGuide(room Room) string {
 		return defaultCollaborationGuide(room)
 	default:
 		for _, entry := range []struct{ locale, guide string }{
+			{"zh", followUpGuideZH}, {"en", followUpGuideEN},
+			{"zh", deliveryGuideZH}, {"en", deliveryGuideEN},
 			{"zh", topicGuideZH}, {"en", topicGuideEN},
 			{"zh", copyFirstGuideZH},
 			{"en", copyFirstGuideEN},
@@ -289,12 +293,17 @@ func newScionCollaborationGuide(room Room) string {
 	return defaultGuide + "\n\n" + guide
 }
 
+const (
+	followUpGuideZH = deliveryGuideZH + "无预设流程时，交付会通知派工人或队长核验。验收后关闭议题会通知就绪的后续负责人，负责人不明确时由队长协调。检查 workspace_follow_ups，避免重复通知。"
+	followUpGuideEN = deliveryGuideEN + " Without a configured flow, delivery requests verification from the dispatcher or coordinator. Closing accepted work notifies newly ready owners or the coordinator when ownership is unclear. Check workspace_follow_ups to avoid duplicate notifications."
+)
+
 func defaultCollaborationGuide(room Room) string {
 	if room.IsScion() {
 		if strings.HasPrefix(room.Locale, "zh") {
-			return "通过 room_scion_tools 查询 Scion 当前能力。原生只读操作用 room_scion_inspect 的 native，批量修改、提交和评审写入用 room_scion_call。需要本地运行或较大改动时，复用已有副本或用 room_scion_work 按需准备，在目录中用运行时工具搜索、批量读写和测试。按已发布版本交接，返工更新同一评审。合入前核对测试和审批。\n\n需要跟踪 Scion 议题时查看现有议题和前置交付。无预设流程时，可直接认领已就绪且未指派或已指派给自己的议题。已有认领由持有人继续。测试与审核无需重新认领。评论时用 mention_ids 通知需要行动的成员。独立交接用 handoff。事件会投递定向未读，不在话题重复 @。收到通知后核对对应议题或评审及当前版本。已有流程按阶段负责人和审批要求执行。"
+			return followUpGuideZH + "议题讨论留在议题，评审意见留在评审。用事件交接，默认不回复群话题。需要用户决定、处理阻塞或确认最终交付时，队长在主聊天 @ 原始发起人，告知结果、访问方式、验证情况和未完成事项。"
 		}
-		return "Discover native Scion tools with room_scion_tools. For native reads use room_scion_inspect with operation=native. Use room_scion_call for multi-file writes, commits and review changes. For execution or substantial edits reuse your copy or prepare one with room_scion_work. Use runtime tools there for search, batch reads, patches and tests. Hand off a published revision, update the same review and verify tests and approvals before merging.\n\nWhen tracking issues, inspect prerequisite deliveries. Without a configured flow, claim ready work that is unassigned or assigned to you. Continue active work under its existing holder. Verification does not require another claim. Notify members with mention_ids on comments or use handoff for a separate next action. Check addressed unread events against the current issue or review. Never repeat an event in the topic. Follow configured stage ownership and approvals."
+		return followUpGuideEN + " Discuss issues and reviews on their respective pages. Use events for handoffs. Avoid room threads by default. For decisions, blockers or the overall result, the coordinator mentions the original requester in main chat with access instructions, verification and remaining work."
 	}
 	if strings.HasPrefix(room.Locale, "zh") {
 		if room.ScionRepository != "" {

@@ -60,60 +60,53 @@ func (s *Service) scionAddresseeLocked(room *Room, member, body string) string {
 	return ""
 }
 
-func (s *Service) ScionMessageDestination(roomID, source, thread, chosen, member, body string) (ScionMessageRoute, bool, error) {
+// Only an explicitly selected room message may create a thread. The scope
+// used to read and acknowledge the input is independent of the destination.
+func (s *Service) ScionMessageDestination(roomID, source, chosen, member, body string) (ScionMessageRoute, bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	room := s.rooms[roomID]
 	if room == nil || !room.IsScion() {
 		return ScionMessageRoute{}, false, nil
 	}
-	dest, err := s.scionMessageRouteLocked(room, source, thread, chosen, member, body)
+	dest, err := s.scionMessageRouteLocked(room, source, chosen, member, body)
 	return dest, true, err
 }
 
-func (s *Service) scionMessageRouteLocked(room *Room, source, thread, chosen, member, body string) (ScionMessageRoute, error) {
+func (s *Service) scionMessageRouteLocked(room *Room, source, chosen, member, body string) (ScionMessageRoute, error) {
 	dest := ScionMessageRoute{MentionID: s.scionAddresseeLocked(room, member, body)}
+	human := containsUserIDInRoom(*room, dest.MentionID) && humanRole(s.users[dest.MentionID].Role)
 	if chosen != "" {
 		i := messageIndexByID(room.Messages, chosen)
 		if i < 0 {
 			return dest, errors.New("thread target not found in this room")
 		}
-		thread = threadRootID(room.Messages[i])
-		if thread == "" {
-			thread = chosen
+		root := chosen
+		if parent := threadRootID(room.Messages[i]); parent != "" {
+			root = parent
 		}
-	}
-	if containsUserIDInRoom(*room, dest.MentionID) && humanRole(s.users[dest.MentionID].Role) {
+		j := messageIndexByID(room.Messages, root)
+		if j < 0 || isScionInboxNotice(room.Messages[j]) || IsAgentActivityMessage(room.Messages[j]) {
+			return dest, errors.New("choose a visible message in this room for discussion")
+		}
+		if !human {
+			dest.ThreadRootID = root
+		}
 		return dest, nil
 	}
-	i := messageIndexByID(room.Messages, source)
-	if chosen == "" && i >= 0 {
-		if msg := room.Messages[i]; msg.Event != nil && msg.Event.Key == ScionIssueMentionEventKey {
+	if human {
+		return dest, nil
+	}
+	if i := messageIndexByID(room.Messages, source); i >= 0 {
+		msg := room.Messages[i]
+		if msg.Event != nil && msg.Event.Key == ScionIssueMentionEventKey {
 			dest.Issue = ScionIssueNoticeNumber(msg)
 		}
-		if msg := room.Messages[i]; ScionReviewNoticeNumber(msg) > 0 {
-			dest.Review = ScionReviewNoticeNumber(msg)
+		if n := ScionReviewNoticeNumber(msg); n > 0 {
+			dest.Review = n
 			dest.ReviewReplyTo = ScionReviewThreadID(msg)
 		}
-		if dest.Issue > 0 || dest.Review > 0 {
-			return dest, nil
-		}
 	}
-	if thread == "" && i >= 0 {
-		thread = scionTopicForSource(room, source)
-		if thread == "" {
-			thread = source
-		}
-	}
-	rootIndex := messageIndexByID(room.Messages, thread)
-	if thread == "" || rootIndex < 0 {
-		return dest, errors.New("comment on the task issue, select a related message for cross-issue discussion, or mention a human member for a main-chat reply")
-	}
-	// An inbox-only notification cannot be a user-visible discussion root.
-	if isScionInboxNotice(room.Messages[rootIndex]) || IsAgentActivityMessage(room.Messages[rootIndex]) {
-		return dest, errors.New("choose a visible message in this room for cross-issue discussion")
-	}
-	dest.ThreadRootID = thread
 	return dest, nil
 }
 
@@ -141,7 +134,20 @@ func (s *Service) routeScionFinal(ctx context.Context, req *DeliverMessageReques
 	if member == "" {
 		member = s.scionReplyMentionLocked(*room, sender, req.ReplySourceID)
 	}
-	dest, err := s.scionMessageRouteLocked(room, req.ReplySourceID, req.ThreadRootID, "", member, req.Content)
+	if room.IsScion() && room.Flow == nil {
+		text := strings.TrimSpace(req.Content)
+		if len(req.Attachments)+len(req.AttachmentSources) == 0 &&
+			(text == "<csgclaw-silent/>" || text == "\u200b" || text == "" ||
+				s.scionTurnAnsweredLocked(room, sender, req.ReplySourceID, member)) {
+			s.mu.RUnlock()
+			privateScionActivity(req, "")
+			return nil
+		}
+		if report, requester := s.scionHandoffReportLocked(room, sender, req.ReplySourceID); report != nil && (member == "" || member == requester) {
+			req.report, member = report, requester
+		}
+	}
+	dest, err := s.scionMessageRouteLocked(room, req.ReplySourceID, "", member, req.Content)
 	write := s.scionIssueReply
 	writeReview := s.scionReviewReply
 	repository := room.ScionRepository
@@ -174,9 +180,20 @@ func (s *Service) routeScionFinal(ctx context.Context, req *DeliverMessageReques
 			return err
 		}
 	}
+	meta := privateScionActivity(req, thread)
+	if dest.Review > 0 {
+		meta["scion_review_reply"] = strconv.Itoa(dest.Review)
+	} else {
+		meta["scion_issue_reply"] = strconv.Itoa(dest.Issue)
+	}
+	meta["scion_repository"] = repository
+	return nil
+}
+
+// Keep the execution trace and local attachments without a visible chat copy.
+func privateScionActivity(req *DeliverMessageRequest, thread string) map[string]any {
 	req.MentionID, req.Content, req.ThreadRootID = "", "\u200b", thread
-	// Keep runtime activity and local files accessible under this issue in the
-	// collaboration space. Only the comment body is sent to the remote repository.
+	req.report = nil
 	req.Metadata = utils.CloneAnyMapShallowNestedStringMaps(req.Metadata)
 	if req.Metadata == nil {
 		req.Metadata = map[string]any{}
@@ -187,16 +204,10 @@ func (s *Service) routeScionFinal(ctx context.Context, req *DeliverMessageReques
 		req.Metadata["csgclaw"] = meta
 	}
 	meta["delivery_kind"] = "activity"
-	if dest.Review > 0 {
-		meta["scion_review_reply"] = strconv.Itoa(dest.Review)
-	} else {
-		meta["scion_issue_reply"] = strconv.Itoa(dest.Issue)
-	}
-	meta["scion_repository"] = repository
 	if progress, ok := meta["turn_progress"].(map[string]any); ok {
 		meta["turn_progress"] = utils.OverlayAnyMap(utils.CloneAnyMap(progress), map[string]any{"private_output": true})
 	}
-	return nil
+	return meta
 }
 
 const scionInboxKind = "scion_issue_notification"
@@ -237,8 +248,8 @@ func (s *Service) scionPostedRelationLocked(room *Room, sender, member, body str
 	if containsUserIDInRoom(*room, target) && humanRole(s.users[target].Role) {
 		return nil, nil
 	}
-	if relation == nil || relation.RelType != RelationTypeThread {
-		return nil, errors.New("use a Scion issue comment for task work or reply in a topic for cross-issue coordination; a main-chat reply must address a human member")
+	if relation == nil {
+		return nil, nil
 	}
 	if i := messageIndexByID(room.Messages, relation.EventID); i >= 0 && (isScionInboxNotice(room.Messages[i]) || IsAgentActivityMessage(room.Messages[i])) {
 		return nil, errors.New("choose a visible topic for cross-issue discussion")

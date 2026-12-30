@@ -130,10 +130,10 @@ func TestScionRestartActiveAssignment(t *testing.T) {
 				t.Fatal("expected a single handoff event")
 			}
 			next := <-newEvents
-			if !next.NotificationOnly || next.ThreadRootID != root {
+			if !next.NotificationOnly || next.ThreadRootID != "" {
 				t.Fatal("unexpected handoff event", next)
 			}
-			page, err := h.im.PrepareUnread(room.ID, "pt-"+owner, root, 10, true)
+			page, err := h.im.PrepareUnread(room.ID, "pt-"+owner, "", 10, true)
 			if err != nil || !slices.ContainsFunc(page.Messages, func(m apitypes.UnreadMessage) bool {
 				return m.ID == next.MessageID && strings.Contains(m.Content, restart.Content)
 			}) {
@@ -154,8 +154,14 @@ func TestScionRestartActiveAssignment(t *testing.T) {
 				t.Fatal("old message admitted", err)
 			}
 			turn, err = h.roomExecutionContext(roomtask.TurnContextRequest{RoomID: room.ID, ParticipantID: "pt-dev", SourceID: other})
-			if err != nil || turn.Skip {
-				t.Fatal("unrelated work blocked", err)
+			// Same-owner restart and an independent message now share the main
+			// inbox. Both must be readable, with one wake-up for that batch.
+			if err != nil || turn.Skip != (owner == "dev") {
+				t.Fatal("unrelated work blocked or duplicated", err)
+			}
+			page, err = h.im.PrepareUnread(room.ID, "pt-dev", "", 10, true)
+			if err != nil || !slices.ContainsFunc(page.Messages, func(m apitypes.UnreadMessage) bool { return m.ID == other }) {
+				t.Fatal("independent main-chat work lost after reassignment", err)
 			}
 			claim.SourceID = next.MessageID
 			if err := work(owner, claim); err != nil || remote.claims != 2 {

@@ -453,7 +453,7 @@ func (h *Handler) enqueueParticipantMessageEventForBridgeTargetWithLifecycle(roo
 			}
 		}
 	}
-	if target.matches(message.SenderID) && !feedback && !im.IsScionRemoteReviewNotice(message) {
+	if target.matches(message.SenderID) && !feedback && !im.IsScionRemoteReviewNotice(message) && !im.IsScionSuccessor(message) {
 		return true
 	}
 	deliveryRoom := roomForParticipantBridgeTarget(room, target)

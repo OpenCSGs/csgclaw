@@ -210,11 +210,13 @@ func (h *Handler) handleScionIssueUpdate(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
-	if len(args) > 1 && room.IsScion() && (slices.ContainsFunc(room.ScionWork, func(w apitypes.ScionWorkItem) bool { return w.Number == number }) || slices.ContainsFunc(room.Messages, func(m apitypes.Message) bool { return im.ScionIssueNoticeNumber(m) == number })) {
+	_, linked := room.ScionIssueLinks[number]
+	if len(args) > 1 && room.IsScion() && (linked || slices.ContainsFunc(room.ScionWork, func(w apitypes.ScionWorkItem) bool { return w.Number == number }) || slices.ContainsFunc(room.Messages, func(m apitypes.Message) bool { return im.ScionIssueNoticeNumber(m) == number })) {
 		version := strconv.FormatInt(updated.Updated, 10)
 		if transitioned {
 			if updated.State == "closed" {
 				h.scionClosedEvent(room, h.im.CurrentUserID(), updated)
+				updated.FollowUps = h.notifyScionSuccessors(ctx, c, room, h.im.CurrentUserID(), updated)
 			} else {
 				h.scionIssueEvent(room, h.im.CurrentUserID(), number, "reopened", version, updated.Title, "")
 			}

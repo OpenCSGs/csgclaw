@@ -200,7 +200,7 @@ func (h *Handler) notifyScionStop(room apitypes.Room, actor string, source im.Me
 		if !h.im.IsScionAgent(member) || h.participantBridgeTargetForRoomMember(actor).matches(member) {
 			continue
 		}
-		if err := h.sendScionTaskNotice(room, actor, member, topic, source.ID, issues[0], body, true, false); err != nil {
+		if err := h.sendScionStopNotice(room, actor, member, topic, source.ID, issues[0], body, false); err != nil {
 			if result.NoticeFailed == nil {
 				result.NoticeFailed = map[string]string{}
 			}

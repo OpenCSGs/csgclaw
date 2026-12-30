@@ -218,6 +218,16 @@ func (s *Service) AdmitAutonomousNotification(roomID, sourceID, participantID st
 		// A new member starts at the first notification it actually receives. The
 		// ingress buffer retains that earliest source while coalescing a burst.
 		cursor.ReadThrough = source.RoomSequence - 1
+		// A directed handoff can arrive before an earlier queued human turn
+		// is admitted. Include already addressed work in the first batch.
+		if room.IsScion() && IsScionHandoff(*source) {
+			for _, m := range room.Messages {
+				if m.RoomSequence > 0 && m.RoomSequence <= cursor.ReadThrough && threadRootID(m) == thread &&
+					autonomousInboxEntry(m) && !isScionStopNotice(m) && s.eligibleUnreadSource(room, participantID, m) {
+					cursor.ReadThrough = m.RoomSequence - 1
+				}
+			}
+		}
 		// Old releases persisted per-message receipts. Preserve their replay guard.
 		for _, receipt := range state.Receipts {
 			for _, message := range room.Messages {

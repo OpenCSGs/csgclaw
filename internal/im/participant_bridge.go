@@ -928,7 +928,7 @@ func shouldNotifyParticipant(room Room, sender User, message Message, participan
 			userID == canonicalIMUserID(room.CoordinatorID) && messageMentionsParticipant(message, participantID) &&
 			task.State == "review" && message.ID == scionRemoteReviewID(task) && message.Event.ActorID == task.MemberID
 	}
-	if canonicalIMUserID(message.SenderID) == userID && !(room.IsOnDemand() && message.Event != nil && message.Event.Key == "task_feedback") {
+	if canonicalIMUserID(message.SenderID) == userID && !(room.IsScion() && IsScionSuccessor(message)) && !(room.IsOnDemand() && message.Event != nil && message.Event.Key == "task_feedback") {
 		return false
 	}
 	if !containsUserIDInRoom(room, participantID) {

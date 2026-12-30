@@ -127,11 +127,7 @@ func TestScionCoordinatorReplyMentionsHumanSender(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		wantTopic := ""
-		if tc.want == "" && tc.source != "" {
-			wantTopic = source.ID
-		}
-		if threadRootID(message) != wantTopic {
+		if threadRootID(message) != "" {
 			t.Fatalf("unexpected reply scope: %+v", message.RelatesTo)
 		}
 		if tc.want != "" && (len(message.Mentions) != 1 || message.Mentions[0].ID != tc.want) ||
@@ -206,10 +202,10 @@ func TestScionTaskTopicRoutesIssueNoticesAndFinalReport(t *testing.T) {
 	if err != nil || !IsAgentActivityMessage(m) || m.Content == "Checked" || !reflect.DeepEqual(comments, []string{"Checked"}) {
 		t.Fatal("expected a single issue reply and a private activity record", err)
 	}
-	if root, _, err := s.ScionMessageDestination(room.ID, event.ID, topic, second.ID, "dev", "Coordinate two issues"); err != nil || root.ThreadRootID != second.ID {
+	if root, _, err := s.ScionMessageDestination(room.ID, event.ID, second.ID, "dev", "Coordinate two issues"); err != nil || root.ThreadRootID != second.ID {
 		t.Fatalf("could not choose a different existing message: %+v %v", root, err)
 	}
-	if root, _, err := s.ScionMessageDestination(room.ID, event.ID, topic, m.ID, "dev", "Coordinate two issues"); err != nil || root.ThreadRootID != topic {
+	if root, _, err := s.ScionMessageDestination(room.ID, event.ID, m.ID, "dev", "Coordinate two issues"); err != nil || root.ThreadRootID != topic {
 		t.Fatalf("selecting a thread reply did not keep its existing topic: %+v %v", root, err)
 	}
 	for _, req := range []DeliverMessageRequest{
@@ -303,7 +299,7 @@ func TestScionRoutingLeavesOtherRoomModesAlone(t *testing.T) {
 		{ID: "old"},
 	} {
 		s.rooms[room.ID] = &room
-		if _, handled, err := s.ScionMessageDestination(room.ID, "", "", "missing", "", ""); handled || err != nil {
+		if _, handled, err := s.ScionMessageDestination(room.ID, "", "missing", "", ""); handled || err != nil {
 			t.Fatalf("%s unexpectedly uses Scion routing: %v", room.ID, err)
 		}
 	}
