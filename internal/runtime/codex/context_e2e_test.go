@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,14 +17,17 @@ import (
 	"testing"
 	"time"
 
+	"csgclaw/internal/agentengine/agents"
 	"csgclaw/internal/agentengine/contract"
+	"csgclaw/internal/config"
+	"csgclaw/internal/llm"
 	"csgclaw/internal/modelcap"
 	agentruntime "csgclaw/internal/runtime"
 )
 
 // Exercises the bundled process, real Responses transport and event subscription.
 func TestContextUsageBundledCodexE2E(t *testing.T) {
-	for _, mode := range []string{"diagnostics", "usage", "unsent_cold_resume", "missing_used_rollout", "manual_compact", "auto_compact", "overflow", "persistent_overflow", "cold_resume", "default_cold_resume", "luna_history", "sol61_history", "sol61_auto_compact", "auto_compact_failure", "output_budget"} {
+	for _, mode := range []string{"diagnostics", "usage", "unsent_cold_resume", "missing_used_rollout", "manual_compact", "auto_compact", "overflow", "persistent_overflow", "stream_overflow", "cold_resume", "default_cold_resume", "luna_history", "sol61_history", "sol61_auto_compact", "auto_compact_failure", "output_budget"} {
 		t.Run(mode, func(t *testing.T) { testContextBundledCodex(t, mode) })
 	}
 }
@@ -91,6 +95,13 @@ func testContextBundledCodex(t *testing.T, mode string) {
 		if strings.Count(string(input), "CSG_CONTEXT_SENTINEL") > 1 {
 			t.Errorf("user input duplicated in request: %s", input)
 		}
+		if mode == "stream_overflow" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, `data: {"error":{"code":400,"message":"This model's maximum context length is 8192 tokens. However, your request has 9100 input tokens."}}
+
+`)
+			return
+		}
 		if (mode == "overflow" && n == 1) || mode == "persistent_overflow" {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(400)
@@ -138,6 +149,31 @@ func testContextBundledCodex(t *testing.T, mode string) {
 		profile.ModelMetadata = modelcap.Resolve("codex", "", profile.ModelID, modelcap.Metadata{}, modelcap.Metadata{})
 	}
 	profile.BaseURL = server.URL + "/v1"
+	if mode == "stream_overflow" {
+		// Run the real bridge so this test also detects changes to its SSE framing.
+		bridge := llm.NewService(config.ModelConfig{}, nil)
+		upstream := agents.AgentProfile{Provider: agents.ProviderAPI, ModelID: profile.ModelID, BaseURL: profile.BaseURL, APIKey: "fixture"}
+		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			resp, err := bridge.Responses(llm.WithTaskProfile(r.Context(), upstream), "alice", body)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer resp.Body.Close()
+			w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+			w.WriteHeader(resp.StatusCode)
+			if _, err := io.Copy(w, resp.Body); err != nil {
+				t.Error(err)
+			}
+		}))
+		defer proxy.Close()
+		profile.BaseURL = proxy.URL + "/v1"
+	}
 	delete(profile.Env, "CSGCLAW_BASE_URL")
 	rt := New(Dependencies{
 		SharedHome: filepath.Join(home, "codex-shared"), DisableNativeMemory: true,
@@ -199,7 +235,7 @@ func testContextBundledCodex(t *testing.T, mode string) {
 		diagnostic.Running()
 		ctx = diagnostics.WithRecord(ctx, diagnostic)
 	}
-	if mode == "persistent_overflow" {
+	if mode == "persistent_overflow" || mode == "stream_overflow" {
 		err := rt.Prompt(ctx, h.RuntimeID, thread, "Hello")
 		if !isContextWindowError(err) || requests.Load() < 2 {
 			t.Fatalf("expected overflow after recovery, requests=%d, error=%v", requests.Load(), err)

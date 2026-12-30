@@ -1682,30 +1682,52 @@ func TestRewriteResponsesEventStreamMapsFailedEventToSafeError(t *testing.T) {
 	}
 }
 
-func TestRewriteResponsesEventStreamContextLimit(t *testing.T) {
-	input := `event: response.failed
-data: {"type":"response.failed","response":{"error":{"code":400,"message":"This model's maximum context length is 8192 tokens. However, your request has 9100 input tokens. Private diagnostic."}}}
-
-`
-	var output strings.Builder
-	if err := rewriteResponsesEventStream(&output, strings.NewReader(input)); err != nil {
-		t.Fatal(err)
-	}
-	if got := output.String(); !strings.Contains(got, `"code":"context_length_exceeded"`) || strings.Contains(got, "Private diagnostic") {
-		t.Fatalf("unexpected error event: %s", got)
-	}
-}
-
-func TestDataOnlyContextLimit(t *testing.T) {
-	const content = `data: {"delta":"Hello","error":null}`
-	const failure = `data: {"error":{"code":400,"message":"This model's maximum context length is 8192 tokens. However, your request has 9100 input tokens. Private diagnostic."}}`
-	var output strings.Builder
-	if err := rewriteResponsesEventStream(&output, strings.NewReader(content+"\n\n"+failure+"\n\n")); err != nil {
-		t.Fatal(err)
-	}
-	got := output.String()
-	if !strings.Contains(got, content) || !strings.Contains(got, `"code":"context_length_exceeded"`) || strings.Contains(got, "Private diagnostic") {
-		t.Fatalf("unexpected data-only response: %s", got)
+func TestResponsesContextLimitTerminatesStream(t *testing.T) {
+	const explicit = `{"error":{"code":"context_length_exceeded","message":"Private diagnostic."}}`
+	const validation = `{"error":{"code":400,"message":"This model's maximum context length is 8192 tokens. However, your request has 9100 input tokens. Private diagnostic."}}`
+	const prefix = "data: " + `{"type":"response.created","response":{"id":"r1"}}` + "\n\n"
+	const content = "data: " + `{"delta":"Hello","error":null}` + "\n\n"
+	for _, tc := range []struct {
+		name, before, failure string
+		chat                  bool
+	}{
+		{"failed response", prefix, "event: response.failed\ndata: " + `{"type":"response.failed","response":` + validation + `}`, false},
+		{"named error", "", "event: error\ndata: " + explicit, false},
+		{"data only after output", content, "data: " + validation, false},
+		{"chat fallback", "", "data: " + explicit, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := strings.NewReader(tc.before + tc.failure + "\n\n")
+			var output strings.Builder
+			var err error
+			if tc.chat {
+				err = writeChatCompletionStreamAsResponse(&output, input, "test-model")
+			} else {
+				err = rewriteResponsesEventStream(&output, input)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			// A standalone error followed by EOF causes Codex to reconnect.
+			data, ok := strings.CutPrefix(output.String(), tc.before+"event: response.failed\ndata: ")
+			if !ok || !strings.HasSuffix(data, "\n\n") || strings.Contains(data, "Private diagnostic") {
+				t.Fatalf("expected a safe terminal event after the original prefix, got %q", output.String())
+			}
+			var event struct {
+				Type     string
+				Response struct {
+					Status string
+					Error  struct{ Code, Message string }
+				}
+			}
+			if err := json.Unmarshal([]byte(data), &event); err != nil {
+				t.Fatal(err)
+			}
+			if event.Type != "response.failed" || event.Response.Status != "failed" ||
+				event.Response.Error.Code != "context_length_exceeded" || event.Response.Error.Message == "" {
+				t.Fatalf("unexpected terminal event: %+v", event)
+			}
+		})
 	}
 }
 

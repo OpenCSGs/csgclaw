@@ -758,13 +758,28 @@ func classifyResponsesSSEBlock(block []string) (code string, preamble bool) {
 	}
 }
 
+func writeResponsesStreamError(w io.Writer, code string) error {
+	message := modelprovider.FriendlyUpstreamErrorMessage(modelprovider.UpstreamStatusForErrorCode(code), code)
+	// Codex needs a failed response to finish the turn and recognize context overflow.
+	// A standalone error event followed by EOF triggers a transport retry.
+	if code == modelprovider.ContextLengthExceeded {
+		return writeSSE(w, "response.failed", map[string]any{
+			"type": "response.failed",
+			"response": map[string]any{
+				"status": "failed",
+				"error":  map[string]any{"code": code, "message": message},
+			},
+		})
+	}
+	return writeSSE(w, "error", map[string]any{"type": "error", "code": code, "message": message, "param": nil})
+}
+
 func writeResponsesSSEBlock(w io.Writer, block []string) error {
 	if len(block) == 0 {
 		return nil
 	}
 	if code, _ := classifyResponsesSSEBlock(block); code != "" {
-		message := modelprovider.FriendlyUpstreamErrorMessage(modelprovider.UpstreamStatusForErrorCode(code), code)
-		return writeSSE(w, "error", map[string]any{"type": "error", "code": code, "message": message, "param": nil})
+		return writeResponsesStreamError(w, code)
 	}
 	for _, line := range block {
 		if _, err := fmt.Fprintln(w, line); err != nil {
@@ -1515,8 +1530,7 @@ func writeChatCompletionStreamAsResponse(w io.Writer, r io.Reader, fallbackModel
 			if code == "" {
 				code = "upstream_unavailable"
 			}
-			message := modelprovider.FriendlyUpstreamErrorMessage(modelprovider.UpstreamStatusForErrorCode(code), code)
-			return writeSSE(w, "error", map[string]any{"type": "error", "code": code, "message": message, "param": nil})
+			return writeResponsesStreamError(w, code)
 		}
 		var chunk struct {
 			ID      string         `json:"id"`
