@@ -33,18 +33,19 @@ type Service struct {
 type Option func(*Service)
 
 type CreateRootInput struct {
-	Status           string
-	SourceMessageID  string
-	ID               string
-	AssignmentType   string
-	AssignmentID     string
-	Title            string
-	Body             string
-	CreatedBy        string
-	AssignedTo       string
-	ExecutionChannel string
-	RoomID           string
-	DependsOn        []string
+	ScheduledTurnState string
+	Status             string
+	SourceMessageID    string
+	ID                 string
+	AssignmentType     string
+	AssignmentID       string
+	Title              string
+	Body               string
+	CreatedBy          string
+	AssignedTo         string
+	ExecutionChannel   string
+	RoomID             string
+	DependsOn          []string
 }
 
 type CreateChildInput struct {
@@ -179,20 +180,21 @@ func (s *Service) CreateRoot(input CreateRootInput) (Task, error) {
 		status = input.Status
 	}
 	task := &Task{
-		SourceMessageID:  strings.TrimSpace(input.SourceMessageID),
-		ID:               id,
-		AssignmentType:   strings.TrimSpace(input.AssignmentType),
-		AssignmentID:     strings.TrimSpace(input.AssignmentID),
-		Title:            strings.TrimSpace(input.Title),
-		Body:             strings.TrimSpace(input.Body),
-		Status:           status,
-		CreatedBy:        strings.TrimSpace(input.CreatedBy),
-		AssignedTo:       strings.TrimSpace(input.AssignedTo),
-		ExecutionChannel: strings.TrimSpace(input.ExecutionChannel),
-		RoomID:           strings.TrimSpace(input.RoomID),
-		DependsOn:        cloneStrings(input.DependsOn),
-		CreatedAt:        now,
-		UpdatedAt:        now,
+		ScheduledTurnState: input.ScheduledTurnState,
+		SourceMessageID:    strings.TrimSpace(input.SourceMessageID),
+		ID:                 id,
+		AssignmentType:     strings.TrimSpace(input.AssignmentType),
+		AssignmentID:       strings.TrimSpace(input.AssignmentID),
+		Title:              strings.TrimSpace(input.Title),
+		Body:               strings.TrimSpace(input.Body),
+		Status:             status,
+		CreatedBy:          strings.TrimSpace(input.CreatedBy),
+		AssignedTo:         strings.TrimSpace(input.AssignedTo),
+		ExecutionChannel:   strings.TrimSpace(input.ExecutionChannel),
+		RoomID:             strings.TrimSpace(input.RoomID),
+		DependsOn:          cloneStrings(input.DependsOn),
+		CreatedAt:          now,
+		UpdatedAt:          now,
 	}
 	s.roots[id] = task
 	s.appendEventLocked(id, TaskEvent{
@@ -784,6 +786,7 @@ func validateAssignment(assignmentType, assignmentID string) error {
 }
 
 func cloneTask(task Task) Task {
+	task.ScheduledContinuationIDs = cloneStrings(task.ScheduledContinuationIDs)
 	task.DependsOn = cloneStrings(task.DependsOn)
 	task.WaitingOnMessageIDs = cloneStrings(task.WaitingOnMessageIDs)
 	task.DispatchedAt = cloneTimePtr(task.DispatchedAt)

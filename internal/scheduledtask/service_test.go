@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -385,6 +386,561 @@ func TestRestartRecoversStaleAssignedRunAndDoesNotDuplicate(t *testing.T) {
 	}
 }
 
+func TestRealServiceRecoversAllStaleAssignmentsAfterRestart(t *testing.T) {
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	coreStore, err := taskcore.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := taskcore.NewService(taskcore.WithStore(coreStore))
+	agentTasks := agenttask.NewService(core, im.NewService(), nil, nil)
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := state{
+		NextTaskID: 2, NextRunID: 4,
+		Tasks: []Task{{ID: "scheduled-task-1", Title: "Check", AgentID: "agent-worker", Prompt: "Check", Recurrence: RecurrenceInterval, ScheduleDetail: &ScheduleDetail{IntervalMinutes: 1}, Enabled: true, NextRunAt: now.Add(-time.Minute)}},
+	}
+	for i := 1; i <= 3; i++ {
+		id := fmt.Sprintf("task-scheduled-run-%d", i)
+		if _, err := agentTasks.CreateAgentTask(t.Context(), agenttask.CreateInput{ID: id, AgentID: "agent-worker", Title: "Check", CreatedBy: "scheduler", NewTaskSession: true}); err != nil {
+			t.Fatal(err)
+		}
+		initial.Runs = append(initial.Runs, Run{ID: fmt.Sprintf("scheduled-run-%d", i), ScheduledTaskID: "scheduled-task-1", TaskID: id, Status: StatusTriggered, TriggeredAt: now.Add(-time.Duration(34-i) * time.Minute)})
+	}
+	if err := store.Save(initial); err != nil {
+		t.Fatal(err)
+	}
+	core = taskcore.NewService(taskcore.WithStore(coreStore))
+	agentTasks = agenttask.NewService(core, im.NewService(), nil, nil)
+	svc, err := NewService(store, agentTasks, WithNowFunc(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs := svc.TriggerDue(t.Context())
+	if len(runs) != 1 || runs[0].TaskID != "task-scheduled-run-4" {
+		t.Fatalf("recovered schedule should trigger once: %+v", runs)
+	}
+	for i := 1; i <= 3; i++ {
+		id := fmt.Sprintf("task-scheduled-run-%d", i)
+		task, ok := core.Get(id)
+		if !ok || task.Status != taskcore.StatusFailed || task.Error != "scheduled task timed out before execution started" {
+			t.Fatalf("legacy task %s = %+v", id, task)
+		}
+		events := core.Events(id)
+		if len(events) == 0 || events[len(events)-1].Type != taskcore.EventTaskFailed {
+			t.Fatalf("missing failed event for %s: %+v", id, events)
+		}
+	}
+	for _, run := range svc.Runs("scheduled-task-1") {
+		if run.ID != runs[0].ID && (run.Status != StatusFailed || run.Error == "") {
+			t.Fatalf("legacy run not reconciled: %+v", run)
+		}
+	}
+	core = taskcore.NewService(taskcore.WithStore(coreStore))
+	agentTasks = agenttask.NewService(core, im.NewService(), nil, nil)
+	restarted, err := NewService(store, agentTasks, WithNowFunc(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if duplicate := restarted.TriggerDue(t.Context()); len(duplicate) != 0 {
+		t.Fatalf("restart created duplicate: %+v", duplicate)
+	}
+	for i := 1; i <= 3; i++ {
+		got, ok := core.Get(fmt.Sprintf("task-scheduled-run-%d", i))
+		if !ok || got.Status != taskcore.StatusFailed {
+			t.Fatalf("reloaded legacy task = %+v", got)
+		}
+	}
+}
+
+func TestRealServiceOlderRunningTaskBlocksNewRun(t *testing.T) {
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	core := taskcore.NewService()
+	agentTasks := agenttask.NewService(core, im.NewService(), nil, nil)
+	first, err := agentTasks.CreateAgentTask(t.Context(), agenttask.CreateInput{ID: "task-scheduled-run-1", AgentID: "agent-worker", Title: "Check", CreatedBy: "scheduler", NewTaskSession: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agentTasks.Claim(agenttask.ClaimInput{TaskID: first.ID, ParticipantID: first.AssignedTo}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agentTasks.CreateAgentTask(t.Context(), agenttask.CreateInput{ID: "task-scheduled-run-2", AgentID: "agent-worker", Title: "Check", CreatedBy: "scheduler", NewTaskSession: true}); err != nil {
+		t.Fatal(err)
+	}
+	store := &flakyStore{state: state{NextTaskID: 2, NextRunID: 3,
+		Tasks: []Task{{ID: "scheduled-task-1", Title: "Check", AgentID: "agent-worker", Prompt: "Check", Recurrence: RecurrenceInterval, ScheduleDetail: &ScheduleDetail{IntervalMinutes: 1}, Enabled: true, NextRunAt: now.Add(-time.Minute)}},
+		Runs:  []Run{{ID: "scheduled-run-1", ScheduledTaskID: "scheduled-task-1", TaskID: first.ID, Status: StatusTriggered, TriggeredAt: now.Add(-time.Hour)}, {ID: "scheduled-run-2", ScheduledTaskID: "scheduled-task-1", TaskID: "task-scheduled-run-2", Status: StatusTriggered, TriggeredAt: now.Add(-40 * time.Minute)}},
+	}}
+	svc, err := NewService(store, agentTasks, WithNowFunc(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runs := svc.TriggerDue(t.Context()); len(runs) != 0 {
+		t.Fatalf("running historical task must block dispatch: %+v", runs)
+	}
+	got, _ := core.Get(first.ID)
+	if got.Status != taskcore.StatusInProgress {
+		t.Fatalf("running task changed: %+v", got)
+	}
+	other, _ := core.Get("task-scheduled-run-2")
+	if other.Status != taskcore.StatusFailed {
+		t.Fatalf("stale task not retired: %+v", other)
+	}
+}
+
+func TestFailedRunWithPendingAssignmentRecovers(t *testing.T) {
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	core := taskcore.NewService()
+	tasks := agenttask.NewService(core, im.NewService(), nil, nil)
+	if _, err := tasks.CreateAgentTask(t.Context(), agenttask.CreateInput{ID: "task-scheduled-run-1", AgentID: "agent-worker", Title: "Check", CreatedBy: "scheduler", NewTaskSession: true}); err != nil {
+		t.Fatal(err)
+	}
+	store := &flakyStore{state: state{NextTaskID: 2, NextRunID: 2,
+		Tasks: []Task{{ID: "scheduled-task-1", Title: "Check", AgentID: "agent-worker", Prompt: "Check", Recurrence: RecurrenceInterval, ScheduleDetail: &ScheduleDetail{IntervalMinutes: 1}, Enabled: true, NextRunAt: now.Add(-time.Minute)}},
+		Runs:  []Run{{ID: "scheduled-run-1", ScheduledTaskID: "scheduled-task-1", TaskID: "task-scheduled-run-1", Status: StatusFailed, Error: "delivery failed", TriggeredAt: now.Add(-time.Hour)}},
+	}}
+	svc, err := NewService(store, tasks, WithNowFunc(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runs := svc.TriggerDue(t.Context()); len(runs) != 1 {
+		t.Fatalf("failed run blocked schedule: %+v", runs)
+	}
+	got, _ := core.Get("task-scheduled-run-1")
+	if got.Status != taskcore.StatusFailed {
+		t.Fatalf("task = %+v", got)
+	}
+	if history := svc.Runs("scheduled-task-1"); history[1].Error != "delivery failed" {
+		t.Fatalf("original run error lost: %+v", history)
+	}
+}
+
+func TestLegacyAssignmentWithUnknownExecutionIsNotRetired(t *testing.T) {
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	core := taskcore.NewService()
+	tasks := agenttask.NewService(core, im.NewService(), nil, nil)
+	task, err := tasks.CreateAgentTask(t.Context(), agenttask.CreateInput{ID: "task-scheduled-run-1", AgentID: "agent-worker", Title: "Check", CreatedBy: "scheduler", NewTaskSession: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Mutate(task.ID, func(s *taskcore.Snapshot, _ func() (string, error)) error { s.Root.ScheduledTurnState = ""; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	store := &flakyStore{state: state{NextTaskID: 2, NextRunID: 2,
+		Tasks: []Task{{ID: "scheduled-task-1", Title: "Check", AgentID: "agent-worker", Prompt: "Check", Recurrence: RecurrenceInterval, ScheduleDetail: &ScheduleDetail{IntervalMinutes: 1}, Enabled: true, NextRunAt: now.Add(-time.Minute)}},
+		Runs:  []Run{{ID: "scheduled-run-1", ScheduledTaskID: "scheduled-task-1", TaskID: task.ID, Status: StatusTriggered, TriggeredAt: now.Add(-time.Hour)}},
+	}}
+	svc, err := NewService(store, tasks, WithNowFunc(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runs := svc.TriggerDue(t.Context()); len(runs) != 0 {
+		t.Fatalf("unknown legacy task dispatched duplicate: %+v", runs)
+	}
+	got, _ := core.Get(task.ID)
+	if got.Status != taskcore.StatusAssigned {
+		t.Fatalf("unknown legacy task changed: %+v", got)
+	}
+}
+
+func TestScheduledOutcomeSurvivesTaskStoreFailureAndRestart(t *testing.T) {
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	root := t.TempDir()
+	coreStore, err := taskcore.NewStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := taskcore.NewService(taskcore.WithStore(coreStore))
+	tasks := agenttask.NewService(core, im.NewService(), nil, nil)
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewService(store, tasks, WithNowFunc(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.Create(CreateInput{Title: "Check", AgentID: "agent-worker", Prompt: "Check", Recurrence: RecurrenceInterval, ScheduleDetail: &ScheduleDetail{IntervalMinutes: 1}, FirstRunAt: now, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs := svc.TriggerDue(t.Context())
+	if len(runs) != 1 {
+		t.Fatalf("initial runs: %+v", runs)
+	}
+	task, _ := core.Get(runs[0].TaskID)
+	source := "agent-task-" + task.ID + "-created"
+	if ok, err := svc.BeginScheduledTurn(task.RoomID, source, "agent-worker"); err != nil || !ok {
+		t.Fatalf("begin: %t %v", ok, err)
+	}
+	events := filepath.Join(root, task.ID, "events.jsonl")
+	backup := events + ".backup"
+	if err := os.Rename(events, backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(events, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.EndScheduledTurn(task.RoomID, source, "agent-worker", "completed", "done"); err == nil {
+		t.Fatal("task store failure was not returned")
+	}
+	if got := svc.Runs(runs[0].ScheduledTaskID); len(got) != 1 || got[0].PendingOutcome == nil {
+		t.Fatalf("outcome not journaled: %+v", got)
+	}
+	if err := os.Remove(events); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(backup, events); err != nil {
+		t.Fatal(err)
+	}
+	core = taskcore.NewService(taskcore.WithStore(coreStore))
+	tasks = agenttask.NewService(core, im.NewService(), nil, nil)
+	svc, err = NewService(store, tasks, WithNowFunc(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	if next := svc.TriggerDue(t.Context()); len(next) != 1 {
+		t.Fatalf("retry did not resume schedule: %+v", next)
+	}
+	got, _ := core.Get(task.ID)
+	if got.Status != taskcore.StatusCompleted || got.Result != "done" {
+		t.Fatalf("replayed task: %+v", got)
+	}
+	for _, run := range svc.Runs(runs[0].ScheduledTaskID) {
+		if run.PendingOutcome != nil {
+			t.Fatalf("outcome not cleared: %+v", run)
+		}
+	}
+}
+
+func TestScheduledOutcomeRetriesScheduleStoreFailure(t *testing.T) {
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	core := taskcore.NewService()
+	tasks := agenttask.NewService(core, im.NewService(), nil, nil)
+	store := &flakyStore{}
+	svc, err := NewService(store, tasks, WithNowFunc(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.Create(CreateInput{Title: "Check", AgentID: "agent-worker", Prompt: "Check", Recurrence: RecurrenceInterval, ScheduleDetail: &ScheduleDetail{IntervalMinutes: 1}, FirstRunAt: now, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs := svc.TriggerDue(t.Context())
+	task, _ := core.Get(runs[0].TaskID)
+	source := "agent-task-" + task.ID + "-created"
+	if ok, err := svc.BeginScheduledTurn(task.RoomID, source, "agent-worker"); err != nil || !ok {
+		t.Fatalf("begin: %t %v", ok, err)
+	}
+	store.failOnSave = store.saveCount + 1
+	if err := svc.EndScheduledTurn(task.RoomID, source, "agent-worker", "completed", "done"); err != nil {
+		t.Fatalf("task store fallback failed: %v", err)
+	}
+	now = now.Add(time.Minute)
+	if next := svc.TriggerDue(t.Context()); len(next) != 1 {
+		t.Fatalf("retry did not resume schedule: %+v", next)
+	}
+	got, _ := core.Get(task.ID)
+	if got.Status != taskcore.StatusCompleted {
+		t.Fatalf("task: %+v", got)
+	}
+}
+
+type failingOutcomeRunner struct {
+	*agenttask.Service
+	fail   bool
+	failID string
+}
+
+type blockingCreateRunner struct {
+	*failingOutcomeRunner
+	created chan taskcore.Task
+	release chan struct{}
+}
+
+func (r *blockingCreateRunner) CreateAgentTask(ctx context.Context, input agenttask.CreateInput) (taskcore.Task, error) {
+	task, err := r.Service.CreateAgentTask(ctx, input)
+	if err == nil {
+		r.created <- task
+		<-r.release
+	}
+	return task, err
+}
+
+func (r *failingOutcomeRunner) EndScheduledTurn(room, source, agent, outcome, summary string) error {
+	if r.fail && (r.failID == "" || strings.Contains(source, r.failID)) {
+		return fmt.Errorf("task store unavailable")
+	}
+	return r.Service.EndScheduledTurn(room, source, agent, outcome, summary)
+}
+
+func TestFailedOutcomeRetryDoesNotBlockOtherSchedules(t *testing.T) {
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	core := taskcore.NewService()
+	runner := &failingOutcomeRunner{Service: agenttask.NewService(core, im.NewService(), nil, nil)}
+	store := &flakyStore{}
+	svc, err := NewService(store, nil, WithAgentTaskRunner(runner), WithNowFunc(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := svc.Create(CreateInput{Title: "Check", AgentID: "agent-worker", Prompt: "Check", Recurrence: RecurrenceInterval, ScheduleDetail: &ScheduleDetail{IntervalMinutes: 1}, FirstRunAt: now, Enabled: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs := svc.TriggerDue(t.Context())
+	if len(runs) != 2 {
+		t.Fatalf("runs: %+v", runs)
+	}
+	first, _ := core.Get(runs[0].TaskID)
+	second, _ := core.Get(runs[1].TaskID)
+	firstSource, secondSource := "agent-task-"+first.ID+"-created", "agent-task-"+second.ID+"-created"
+	if ok, err := svc.BeginScheduledTurn(first.RoomID, firstSource, "agent-worker"); err != nil || !ok {
+		t.Fatalf("first begin: %t %v", ok, err)
+	}
+	runner.fail, runner.failID = true, first.ID
+	if err := svc.EndScheduledTurn(first.RoomID, firstSource, "agent-worker", "completed", "done"); err == nil {
+		t.Fatal("first outcome should fail")
+	}
+	if ok, err := svc.BeginScheduledTurn(second.RoomID, secondSource, "agent-worker"); err != nil || !ok {
+		t.Fatalf("second begin: %t %v", ok, err)
+	}
+	if err := svc.EndScheduledTurn(second.RoomID, secondSource, "agent-worker", "completed", "done"); err != nil {
+		t.Fatalf("second outcome: %v", err)
+	}
+	got, _ := core.Get(second.ID)
+	if got.Status != taskcore.StatusCompleted {
+		t.Fatalf("second task: %+v", got)
+	}
+}
+
+func TestScheduledOutcomeRetriesWhenBothStoresTemporarilyFail(t *testing.T) {
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	core := taskcore.NewService()
+	runner := &failingOutcomeRunner{Service: agenttask.NewService(core, im.NewService(), nil, nil)}
+	store := &flakyStore{}
+	svc, err := NewService(store, nil, WithAgentTaskRunner(runner), WithNowFunc(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.Create(CreateInput{Title: "Check", AgentID: "agent-worker", Prompt: "Check", Recurrence: RecurrenceInterval, ScheduleDetail: &ScheduleDetail{IntervalMinutes: 1}, FirstRunAt: now, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs := svc.TriggerDue(t.Context())
+	task, _ := core.Get(runs[0].TaskID)
+	source := "agent-task-" + task.ID + "-created"
+	if ok, err := svc.BeginScheduledTurn(task.RoomID, source, "agent-worker"); err != nil || !ok {
+		t.Fatalf("begin: %t %v", ok, err)
+	}
+	runner.fail = true
+	store.failOnSave = store.saveCount + 1
+	if err := svc.EndScheduledTurn(task.RoomID, source, "agent-worker", "completed", "done"); err == nil {
+		t.Fatal("both failures were not reported")
+	}
+	runner.fail = false
+	now = now.Add(time.Minute)
+	if next := svc.TriggerDue(t.Context()); len(next) != 1 {
+		t.Fatalf("retry did not resume schedule: %+v", next)
+	}
+	got, _ := core.Get(task.ID)
+	if got.Status != taskcore.StatusCompleted {
+		t.Fatalf("task: %+v", got)
+	}
+}
+
+func TestOutcomeJournalSurvivesConcurrentTaskCreation(t *testing.T) {
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	core := taskcore.NewService()
+	runner := &blockingCreateRunner{failingOutcomeRunner: &failingOutcomeRunner{Service: agenttask.NewService(core, im.NewService(), nil, nil), fail: true}, created: make(chan taskcore.Task, 1), release: make(chan struct{})}
+	store := &flakyStore{}
+	svc, err := NewService(store, nil, WithAgentTaskRunner(runner), WithNowFunc(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err := svc.Create(CreateInput{Title: "Check", AgentID: "agent-worker", Prompt: "Check", Recurrence: RecurrenceInterval, ScheduleDetail: &ScheduleDetail{IntervalMinutes: 1}, FirstRunAt: now, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan []Run, 1)
+	go func() { done <- svc.TriggerDue(t.Context()) }()
+	task := <-runner.created
+	source := "agent-task-" + task.ID + "-created"
+	if ok, err := svc.BeginScheduledTurn(task.RoomID, source, "agent-worker"); err != nil || !ok {
+		t.Fatalf("begin: %t %v", ok, err)
+	}
+	if err := svc.EndScheduledTurn(task.RoomID, source, "agent-worker", "completed", "done"); err == nil {
+		t.Fatal("task store failure not reported")
+	}
+	close(runner.release)
+	if runs := <-done; len(runs) != 1 {
+		t.Fatalf("created runs: %+v", runs)
+	}
+	if history := svc.Runs(item.ID); len(history) != 1 || history[0].PendingOutcome == nil {
+		t.Fatalf("journal lost during creation: %+v", history)
+	}
+	runner.fail = false
+	now = now.Add(time.Minute)
+	// Disable the schedule while replaying so the blocking runner is not called again.
+	enabled := false
+	if _, err := svc.Update(UpdateInput{ID: item.ID, Enabled: &enabled}); err != nil {
+		t.Fatal(err)
+	}
+	svc.TriggerDue(t.Context())
+	got, _ := core.Get(task.ID)
+	if got.Status != taskcore.StatusCompleted {
+		t.Fatalf("replayed task: %+v", got)
+	}
+}
+
+func TestReconciledFailureSurvivesConcurrentTaskCreation(t *testing.T) {
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	core := taskcore.NewService()
+	runner := &blockingCreateRunner{failingOutcomeRunner: &failingOutcomeRunner{Service: agenttask.NewService(core, im.NewService(), nil, nil)}, created: make(chan taskcore.Task, 1), release: make(chan struct{})}
+	store := &flakyStore{}
+	svc, err := NewService(store, nil, WithAgentTaskRunner(runner), WithNowFunc(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err := svc.Create(CreateInput{Title: "Check", AgentID: "agent-worker", Prompt: "Check", Recurrence: RecurrenceInterval, ScheduleDetail: &ScheduleDetail{IntervalMinutes: 1}, FirstRunAt: now, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan []Run, 1)
+	go func() { done <- svc.TriggerDue(t.Context()) }()
+	task := <-runner.created
+	source := "agent-task-" + task.ID + "-created"
+	if ok, err := svc.BeginScheduledTurn(task.RoomID, source, "agent-worker"); err != nil || !ok {
+		t.Fatalf("begin: %t %v", ok, err)
+	}
+	if err := svc.EndScheduledTurn(task.RoomID, source, "agent-worker", "failed", "model failed"); err != nil {
+		t.Fatal(err)
+	}
+	svc.reconcileRuns(now)
+	close(runner.release)
+	if runs := <-done; len(runs) != 1 || runs[0].Status != StatusFailed {
+		t.Fatalf("returned runs: %+v", runs)
+	}
+	if history := svc.Runs(item.ID); len(history) != 1 || history[0].Status != StatusFailed || history[0].Error != "model failed" {
+		t.Fatalf("failure lost: %+v", history)
+	}
+}
+
+func TestWaitingOutcomeReplayedBeforeContinuationAdmission(t *testing.T) {
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	core := taskcore.NewService()
+	runner := &failingOutcomeRunner{Service: agenttask.NewService(core, im.NewService(), nil, nil)}
+	svc, err := NewService(&flakyStore{}, nil, WithAgentTaskRunner(runner), WithNowFunc(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.Create(CreateInput{Title: "Check", AgentID: "agent-worker", Prompt: "Check", Recurrence: RecurrenceInterval, ScheduleDetail: &ScheduleDetail{IntervalMinutes: 1}, FirstRunAt: now, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs := svc.TriggerDue(t.Context())
+	task, _ := core.Get(runs[0].TaskID)
+	source := "agent-task-" + task.ID + "-created"
+	if ok, err := svc.BeginScheduledTurn(task.RoomID, source, "agent-worker"); err != nil || !ok {
+		t.Fatalf("begin: %t %v", ok, err)
+	}
+	runner.fail = true
+	if err := svc.EndScheduledTurn(task.RoomID, source, "agent-worker", "waiting", ""); err == nil {
+		t.Fatal("waiting write failure not returned")
+	}
+	continuation := "continuation:answer-1:" + source
+	if ok, err := svc.BeginScheduledTurn(task.RoomID, continuation, "agent-worker"); err == nil || ok {
+		t.Fatalf("continuation admitted before replay: %t %v", ok, err)
+	}
+	runner.fail = false
+	if ok, err := svc.BeginScheduledTurn(task.RoomID, continuation, "agent-worker"); err != nil || !ok {
+		t.Fatalf("continuation not admitted after replay: %t %v", ok, err)
+	}
+	if err := svc.EndScheduledTurn(task.RoomID, source, "agent-worker", "completed", "done"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := core.Get(task.ID)
+	if got.Status != taskcore.StatusCompleted {
+		t.Fatalf("task: %+v", got)
+	}
+}
+
+func TestEarlyContinuationRetriesUntilPriorTurnWaits(t *testing.T) {
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	core := taskcore.NewService()
+	tasks := agenttask.NewService(core, im.NewService(), nil, nil)
+	svc, err := NewService(&flakyStore{}, tasks, WithNowFunc(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.Create(CreateInput{Title: "Check", AgentID: "agent-worker", Prompt: "Check", Recurrence: RecurrenceInterval, ScheduleDetail: &ScheduleDetail{IntervalMinutes: 1}, FirstRunAt: now, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs := svc.TriggerDue(t.Context())
+	task, _ := core.Get(runs[0].TaskID)
+	source := "agent-task-" + task.ID + "-created"
+	if ok, err := svc.BeginScheduledTurn(task.RoomID, source, "agent-worker"); err != nil || !ok {
+		t.Fatalf("begin: %t %v", ok, err)
+	}
+	continuation := "continuation:answer-1:" + source
+	if ok, err := svc.BeginScheduledTurn(task.RoomID, continuation, "agent-worker"); err == nil || ok {
+		t.Fatalf("early continuation was not retried: %t %v", ok, err)
+	}
+	if err := svc.EndScheduledTurn(task.RoomID, source, "agent-worker", "waiting", ""); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := svc.BeginScheduledTurn(task.RoomID, continuation, "agent-worker"); err != nil || !ok {
+		t.Fatalf("continuation: %t %v", ok, err)
+	}
+	if ok, err := svc.BeginScheduledTurn(task.RoomID, continuation, "agent-worker"); err != nil || ok {
+		t.Fatalf("duplicate continuation: %t %v", ok, err)
+	}
+}
+
+func TestCompletedTaskWaitsForTurnToFinishBeforeNextRun(t *testing.T) {
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	core := taskcore.NewService()
+	tasks := agenttask.NewService(core, im.NewService(), nil, nil)
+	svc, err := NewService(&flakyStore{}, tasks, WithNowFunc(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.Create(CreateInput{Title: "Check", AgentID: "agent-worker", Prompt: "Check", Recurrence: RecurrenceInterval, ScheduleDetail: &ScheduleDetail{IntervalMinutes: 1}, FirstRunAt: now, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs := svc.TriggerDue(t.Context())
+	task, _ := core.Get(runs[0].TaskID)
+	source := "agent-task-" + task.ID + "-created"
+	if ok, err := svc.BeginScheduledTurn(task.RoomID, source, "agent-worker"); err != nil || !ok {
+		t.Fatalf("begin: %t %v", ok, err)
+	}
+	if _, err := tasks.Claim(agenttask.ClaimInput{TaskID: task.ID, ParticipantID: task.AssignedTo}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tasks.Update(agenttask.UpdateInput{TaskID: task.ID, ActorID: task.AssignedTo, Status: taskcore.StatusCompleted, Result: "agent result"}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	if next := svc.TriggerDue(t.Context()); len(next) != 0 {
+		t.Fatalf("running turn duplicated: %+v", next)
+	}
+	if err := svc.EndScheduledTurn(task.RoomID, source, "agent-worker", "completed", "turn result"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := core.Get(task.ID)
+	if got.Result != "agent result" || got.ScheduledTurnState != "finished" {
+		t.Fatalf("task result changed: %+v", got)
+	}
+	if next := svc.TriggerDue(t.Context()); len(next) != 1 {
+		t.Fatalf("next run: %+v", next)
+	}
+}
+
 func TestCreateDoesNotCommitMemoryStateWhenSaveFails(t *testing.T) {
 	now := time.Date(2026, 7, 7, 10, 40, 0, 0, time.Local)
 	store := &flakyStore{failOnSave: 1}
@@ -556,11 +1112,13 @@ func (r *fakeAgentTaskRunner) List() []taskcore.Task {
 	return append([]taskcore.Task(nil), r.tasks...)
 }
 
-func (r *fakeAgentTaskRunner) Update(input agenttask.UpdateInput) (taskcore.Task, error) {
+func (r *fakeAgentTaskRunner) FailStaleScheduledAssignment(id, failure string) (taskcore.Task, error) {
 	for idx := range r.tasks {
-		if r.tasks[idx].ID == input.TaskID {
-			r.tasks[idx].Status = input.Status
-			r.tasks[idx].Error = input.Error
+		if r.tasks[idx].ID == id {
+			if r.tasks[idx].Status == taskcore.StatusAssigned {
+				r.tasks[idx].Status = taskcore.StatusFailed
+				r.tasks[idx].Error = failure
+			}
 			return r.tasks[idx], nil
 		}
 	}

@@ -13,12 +13,16 @@ import (
 	"unicode/utf8"
 
 	"csgclaw/internal/agentengine"
+	"csgclaw/internal/agenttask"
 	"csgclaw/internal/apitypes"
 	"csgclaw/internal/channel"
 	"csgclaw/internal/channel/csgclaw/delivery"
+	"csgclaw/internal/im"
 	"csgclaw/internal/roomtask"
 	agentruntime "csgclaw/internal/runtime"
+	"csgclaw/internal/scheduledtask"
 	"csgclaw/internal/taskconfig"
+	"csgclaw/internal/taskcore"
 	"csgclaw/internal/worklease"
 )
 
@@ -69,6 +73,183 @@ func TestScheduledFailureReportedFromAssignmentTurn(t *testing.T) {
 				t.Fatalf("unexpected report = %v", got)
 			}
 		})
+	}
+}
+
+func TestScheduledTurnLifecycleWithRealServices(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		result     agentengine.TurnResult
+		wantStatus string
+		wantNext   bool
+	}{
+		{"success without task update", agentengine.TurnResult{Status: agentengine.TurnSucceeded, Output: "done"}, taskcore.StatusCompleted, true},
+		{"failure", agentengine.TurnResult{Status: agentengine.TurnFailed, Error: &agentengine.TurnError{Message: "failed"}}, taskcore.StatusFailed, true},
+		{"confirmed cancellation", agentengine.TurnResult{Status: agentengine.TurnCanceled}, taskcore.StatusFailed, true},
+		{"stop unconfirmed", agentengine.TurnResult{Status: agentengine.TurnCanceled, StopUnconfirmed: true}, taskcore.StatusAssigned, false},
+		{"recovery required", agentengine.TurnResult{Status: agentengine.TurnFailed, WorkerRecoveryRequired: true}, taskcore.StatusAssigned, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+			coreStore, err := taskcore.NewStore(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			core := taskcore.NewService(taskcore.WithStore(coreStore))
+			tasks := agenttask.NewService(core, im.NewService(), nil, nil)
+			store, err := scheduledtask.NewStore(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			schedules, err := scheduledtask.NewService(store, tasks, scheduledtask.WithNowFunc(func() time.Time { return now }))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = schedules.Create(scheduledtask.CreateInput{Title: "Check", AgentID: "agent-worker", Prompt: "Check", Recurrence: scheduledtask.RecurrenceInterval, ScheduleDetail: &scheduledtask.ScheduleDetail{IntervalMinutes: 1}, FirstRunAt: now, Enabled: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			runs := schedules.TriggerDue(t.Context())
+			if len(runs) != 1 {
+				t.Fatalf("initial runs: %+v", runs)
+			}
+			task, _ := core.Get(runs[0].TaskID)
+			started, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+			adapter, err := New(&fakeEngine{run: func(context.Context, agentengine.TurnRequest, agentengine.EventSink) agentengine.TurnResult {
+				close(started)
+				<-release
+				return tc.result
+			}}, &fakeRenderer{}, WithParticipantWorkReporter(newRecordingWorkReporter()), WithScheduledTurnLifecycle(tasks.BeginScheduledTurn, tasks.EndScheduledTurn))
+			if err != nil {
+				t.Fatal(err)
+			}
+			go func() {
+				_, err := adapter.Run(t.Context(), channel.Binding{ID: "binding", ParticipantID: "pt-worker", AgentID: "agent-worker"}, channel.Event{RoomID: task.RoomID, MessageID: "agent-task-" + task.ID + "-created", Text: "work"})
+				done <- err
+			}()
+			<-started
+			now = now.Add(31 * time.Minute)
+			if next := schedules.TriggerDue(t.Context()); len(next) != 0 {
+				t.Fatalf("running turn produced duplicate: %+v", next)
+			}
+			close(release)
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			// Reload task state to verify that the admission marker survives restart.
+			core = taskcore.NewService(taskcore.WithStore(coreStore))
+			tasks = agenttask.NewService(core, im.NewService(), nil, nil)
+			schedules, err = scheduledtask.NewService(store, tasks, scheduledtask.WithNowFunc(func() time.Time { return now }))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, _ := core.Get(task.ID)
+			if got.Status != tc.wantStatus {
+				t.Fatalf("task = %+v", got)
+			}
+			next := schedules.TriggerDue(t.Context())
+			if (len(next) == 1) != tc.wantNext {
+				t.Fatalf("next runs = %+v, want next %t", next, tc.wantNext)
+			}
+		})
+	}
+}
+
+func TestScheduledTurnCanceledBeforeEngineIsRetired(t *testing.T) {
+	core := taskcore.NewService()
+	tasks := agenttask.NewService(core, im.NewService(), nil, nil)
+	task, err := tasks.CreateAgentTask(t.Context(), agenttask.CreateInput{ID: "task-scheduled-run-1", AgentID: "agent-worker", Title: "Check", CreatedBy: "scheduler", NewTaskSession: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	called := false
+	adapter, err := New(&fakeEngine{run: func(context.Context, agentengine.TurnRequest, agentengine.EventSink) agentengine.TurnResult {
+		called = true
+		return agentengine.TurnResult{Status: agentengine.TurnSucceeded}
+	}}, &fakeRenderer{}, WithParticipantWorkReporter(newRecordingWorkReporter()), WithScheduledTurnLifecycle(func(room, source, agent string) (bool, error) {
+		allowed, err := tasks.BeginScheduledTurn(room, source, agent)
+		cancel()
+		return allowed, err
+	}, tasks.EndScheduledTurn))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = adapter.Run(ctx, channel.Binding{ID: "binding", ParticipantID: "pt-worker", AgentID: "agent-worker"}, channel.Event{RoomID: task.RoomID, MessageID: "agent-task-" + task.ID + "-created", Text: "work"})
+	got, _ := core.Get(task.ID)
+	if called || got.Status != taskcore.StatusFailed {
+		t.Fatalf("called=%t task=%+v", called, got)
+	}
+}
+
+func TestScheduledInteractionContinuationCompletesTask(t *testing.T) {
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	core := taskcore.NewService()
+	tasks := agenttask.NewService(core, im.NewService(), nil, nil)
+	store, err := scheduledtask.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := scheduledtask.NewService(store, tasks, scheduledtask.WithNowFunc(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.Create(scheduledtask.CreateInput{Title: "Check", AgentID: "agent-worker", Prompt: "Check", Recurrence: scheduledtask.RecurrenceInterval, ScheduleDetail: &scheduledtask.ScheduleDetail{IntervalMinutes: 1}, FirstRunAt: now, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs := svc.TriggerDue(t.Context())
+	if len(runs) != 1 {
+		t.Fatalf("initial runs: %+v", runs)
+	}
+	task, _ := core.Get(runs[0].TaskID)
+	var count int
+	adapter, err := New(&fakeEngine{run: func(context.Context, agentengine.TurnRequest, agentengine.EventSink) agentengine.TurnResult {
+		count++
+		if count <= 2 {
+			return agentengine.TurnResult{Status: agentengine.TurnSucceeded, Interactions: []agentengine.InteractionRequest{{ID: "question"}}}
+		}
+		return agentengine.TurnResult{Status: agentengine.TurnSucceeded, Output: "answer processed"}
+	}}, &fakeRenderer{}, WithParticipantWorkReporter(newRecordingWorkReporter()), WithScheduledTurnLifecycle(svc.BeginScheduledTurn, svc.EndScheduledTurn))
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := channel.Binding{ID: "binding", ParticipantID: "pt-worker", AgentID: "agent-worker"}
+	source := "agent-task-" + task.ID + "-created"
+	first, err := adapter.Run(t.Context(), binding, channel.Event{RoomID: task.RoomID, MessageID: source, Text: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Turn.ScheduledSourceID != source {
+		t.Fatalf("source = %q", first.Turn.ScheduledSourceID)
+	}
+	got, _ := core.Get(task.ID)
+	if got.ScheduledTurnState != "waiting" {
+		t.Fatalf("waiting task = %+v", got)
+	}
+	now = now.Add(time.Minute)
+	if next := svc.TriggerDue(t.Context()); len(next) != 0 {
+		t.Fatalf("waiting task duplicated: %+v", next)
+	}
+	_, err = adapter.Run(t.Context(), binding, channel.Event{RoomID: task.RoomID, MessageID: "structured-user-input-question", ScheduledSourceID: source, Text: "answer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = adapter.Run(t.Context(), binding, channel.Event{RoomID: task.RoomID, MessageID: "structured-user-input-question", ScheduledSourceID: source, Text: "answer"})
+	if err != nil || count != 2 {
+		t.Fatalf("duplicate continuation ran: count=%d err=%v", count, err)
+	}
+	_, err = adapter.Run(t.Context(), binding, channel.Event{RoomID: task.RoomID, MessageID: "structured-user-input-question-2", ScheduledSourceID: source, Text: "answer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ = core.Get(task.ID)
+	if got.Status != taskcore.StatusCompleted || got.Result != "answer processed" || count != 3 {
+		t.Fatalf("completed task = %+v, calls=%d", got, count)
+	}
+	if next := svc.TriggerDue(t.Context()); len(next) != 1 {
+		t.Fatalf("next run: %+v", next)
 	}
 }
 

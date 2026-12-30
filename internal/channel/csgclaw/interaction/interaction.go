@@ -28,29 +28,60 @@ type route struct {
 	turn        channel.TurnContext
 	requesterID string
 	detached    bool
+	submitting  bool
+	ackPending  bool
+	restored    bool
+	snapshot    *activity.UserInputSnapshot
 }
 
 // Coordinator stores only the trusted UI-to-Engine route. Pending state,
 // validation, duplicate decisions, expiry and cancellation belong to Engine.
 type Coordinator struct {
-	engine       agentengine.Interface
-	participants participantResolver
-	mu           sync.Mutex
-	routes       map[string]route
-	submitter    eventSubmitter
-	lastPrune    time.Time
+	engine               agentengine.Interface
+	participants         participantResolver
+	mu                   sync.Mutex
+	routes               map[string]route
+	submitter            eventSubmitter
+	lastPrune            time.Time
+	storePath            string
+	done                 chan struct{}
+	closeOnce            sync.Once
+	recoverScheduledWait func(string, string, string, string) error
 }
 
 func NewCoordinator(engine agentengine.Interface, participants participantResolver) *Coordinator {
 	if engine == nil || participants == nil {
 		return nil
 	}
-	return &Coordinator{engine: engine, participants: participants, routes: make(map[string]route)}
+	return &Coordinator{engine: engine, participants: participants, routes: make(map[string]route), done: make(chan struct{})}
+}
+
+func (c *Coordinator) Close() {
+	if c != nil {
+		c.closeOnce.Do(func() { close(c.done) })
+	}
+}
+
+func (c *Coordinator) SetScheduledWaitRecovery(handler func(string, string, string, string) error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.recoverScheduledWait = handler
 }
 func (c *Coordinator) SetSubmitter(submitter eventSubmitter) {
 	c.mu.Lock()
 	c.submitter = submitter
+	var replay []string
+	for id, where := range c.routes {
+		if where.snapshot != nil && (where.snapshot.Status == activity.UserInputStatusAnswered || where.snapshot.Status == activity.UserInputStatusSkipped) && where.detached && !where.submitting {
+			where.submitting = true
+			c.routes[id] = where
+			replay = append(replay, id)
+		}
+	}
 	c.mu.Unlock()
+	for _, id := range replay {
+		go c.retryPersistedContinuation(id)
+	}
 }
 
 func (c *Coordinator) Bind(turn channel.TurnContext, request agentengine.InteractionRequest) (agentengine.InteractionRequest, error) {
@@ -82,7 +113,25 @@ func (c *Coordinator) Bind(turn channel.TurnContext, request agentengine.Interac
 		c.mu.Unlock()
 		return request, fmt.Errorf("interaction is already bound to another conversation")
 	}
-	c.routes[request.ID] = route{turn: turn, requesterID: requester, detached: request.Detached}
+	if previous, ok := c.routes[request.ID]; ok {
+		c.routes[request.ID] = previous
+	} else {
+		where := route{turn: turn, requesterID: requester, detached: request.Detached}
+		if c.storePath != "" && turn.ScheduledSourceID != "" && request.Detached {
+			if snapshot, ok := request.Payload.(activity.UserInputSnapshot); ok {
+				public := activity.PublicUserInputSnapshot(snapshot)
+				where.snapshot = &public
+			}
+		}
+		c.routes[request.ID] = where
+		if where.snapshot != nil {
+			if err := c.saveRoutesLocked(); err != nil {
+				delete(c.routes, request.ID)
+				c.mu.Unlock()
+				return request, err
+			}
+		}
+	}
 	c.mu.Unlock()
 	return project(request, route{turn: turn, requesterID: requester, detached: request.Detached}), nil
 }
@@ -121,6 +170,9 @@ func (c *Coordinator) read(ctx context.Context, id string) (agentengine.Interact
 	if !ok {
 		return agentengine.InteractionRequest{}, route{}, activity.ErrUserInputNotFound
 	}
+	if where.snapshot != nil {
+		return project(agentengine.InteractionRequest{ID: id, Kind: agentengine.InteractionUserInput, Detached: true, Payload: *where.snapshot}, where), where, nil
+	}
 	item, err := c.engine.Conversations(where.turn.AgentID).GetInteraction(ctx, where.turn.ConversationKey, id)
 	return project(item, where), where, err
 }
@@ -133,6 +185,9 @@ func (c *Coordinator) Get(id string) (activity.UserInputSnapshot, bool) {
 	return snapshot, ok
 }
 func (c *Coordinator) Respond(ctx context.Context, req activity.UserInputResponseRequest) (activity.UserInputSnapshot, error) {
+	if handled, snapshot, err := c.respondPersisted(ctx, req); handled {
+		return snapshot, err
+	}
 	item, where, err := c.read(ctx, req.ActivityID)
 	if err != nil {
 		return activity.UserInputSnapshot{}, activity.ErrUserInputNotFound
@@ -227,29 +282,118 @@ func (c *Coordinator) Observe(turn channel.TurnContext, event agentengine.TurnEv
 	c.mu.Lock()
 	where, ok := c.routes[id]
 	submitter := c.submitter
-	if !ok || !where.detached {
+	if ok && where.snapshot != nil {
+		if snapshot, valid := event.Activity.Payload.(activity.UserInputSnapshot); valid && where.snapshot.Status == activity.UserInputStatusPending && (snapshot.Status == activity.UserInputStatusCanceled || snapshot.Status == activity.UserInputStatusInterrupted || snapshot.Status == activity.UserInputStatusExpired) {
+			previous := where
+			public := activity.PublicUserInputSnapshot(snapshot)
+			where.snapshot, where.detached, where.submitting = &public, false, false
+			c.routes[id] = where
+			if err := c.saveRoutesLocked(); err != nil {
+				c.routes[id] = previous
+				slog.Warn("failed to persist interaction cancellation", "interaction_id", id, "error", err)
+			}
+		}
 		c.mu.Unlock()
 		return
 	}
-	// Claim the continuation, retaining the route for duplicate HTTP requests.
-	where.detached = false
+	if !ok || !where.detached || where.submitting {
+		c.mu.Unlock()
+		return
+	}
+	// Reserve delivery while submission is in progress. Failure leaves the
+	// continuation retryable; duplicate notifications must not submit it twice.
+	where.submitting = true
 	c.routes[id] = where
 	c.mu.Unlock()
 	snapshot, ok := event.Activity.Payload.(activity.UserInputSnapshot)
-	if !ok || snapshot.Status != activity.UserInputStatusAnswered || submitter == nil || !submitter.IsCurrent(turn.BindingID, turn.ConversationKey, turn.SourceMessageID) {
+	if !ok || snapshot.Status != activity.UserInputStatusAnswered {
+		c.finishContinuation(id, false)
 		return
 	}
 	prompt, err := activity.UserInputContinuationPrompt(snapshot)
 	if err != nil {
+		c.finishContinuation(id, false)
 		return
 	}
-	err = submitter.Submit(channel.Binding{ID: string(turn.BindingID), Channel: channel.ChannelCSGClaw, ParticipantID: turn.ParticipantID, AgentID: turn.AgentID, Enabled: true}, channel.Event{
-		TaskID:      turn.TaskID,
-		RoomManager: turn.RoomManager, TaskAttempt: turn.TaskAttempt,
+	delivery := channel.Event{
+		ScheduledSourceID: turn.ScheduledSourceID,
+		TaskID:            turn.TaskID,
+		RoomManager:       turn.RoomManager, TaskAttempt: turn.TaskAttempt,
 		Channel: string(channel.ChannelCSGClaw), ParticipantID: turn.ParticipantID, MessageID: "structured-user-input-" + id, RoomID: turn.RoomID, Locale: turn.Locale, ChatType: turn.ChatType, Text: prompt, ThreadRootID: turn.ThreadRootID,
-	})
+	}
+	if c.submitContinuation(id, turn, submitter, delivery) {
+		return
+	}
+	go c.retryContinuation(id, turn, delivery)
+}
+
+func (c *Coordinator) finishContinuation(id string, delivered bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if where, ok := c.routes[id]; ok {
+		where.submitting = false
+		if delivered {
+			where.detached = false
+		}
+		c.routes[id] = where
+	}
+}
+
+func (c *Coordinator) submitContinuation(id string, turn channel.TurnContext, submitter eventSubmitter, event channel.Event) bool {
+	if submitter == nil {
+		return false
+	}
+	current := false
+	if checker, ok := submitter.(interface {
+		ContinuationCurrent(channel.BindingID, agentengine.ConversationKey, string) (bool, error)
+	}); ok {
+		var err error
+		current, err = checker.ContinuationCurrent(turn.BindingID, turn.ConversationKey, turn.SourceMessageID)
+		if err != nil {
+			return false
+		}
+	} else {
+		current = submitter.IsCurrent(turn.BindingID, turn.ConversationKey, turn.SourceMessageID)
+	}
+	if !current {
+		c.finishContinuation(id, true)
+		return true
+	}
+	err := submitter.Submit(channel.Binding{ID: string(turn.BindingID), Channel: channel.ChannelCSGClaw, ParticipantID: turn.ParticipantID, AgentID: turn.AgentID, Enabled: true}, event)
 	if err != nil {
-		slog.Warn("submit user input continuation failed", "interaction_id", id, "error", err)
+		slog.Warn("submit user input continuation failed; retrying", "interaction_id", id, "error", err)
+		return false
+	}
+	c.finishContinuation(id, true)
+	return true
+}
+
+func (c *Coordinator) retryContinuation(id string, turn channel.TurnContext, event channel.Event) {
+	delay := time.Second
+	for {
+		timer := time.NewTimer(delay)
+		select {
+		case <-timer.C:
+		case <-c.done:
+			timer.Stop()
+			return
+		}
+		c.mu.Lock()
+		where, exists := c.routes[id]
+		submitter := c.submitter
+		c.mu.Unlock()
+		if !exists || !where.submitting {
+			return
+		}
+		if c.submitContinuation(id, turn, submitter, event) {
+			return
+		}
+		if delay < 30*time.Second {
+			delay *= 2
+			if delay > 30*time.Second {
+				delay = 30 * time.Second
+			}
+		}
 	}
 }
 
@@ -294,6 +438,9 @@ func (c *Coordinator) Prune(ctx context.Context) {
 	for id, r := range routes {
 		if ctx.Err() != nil {
 			return
+		}
+		if r.submitting || r.snapshot != nil {
+			continue
 		}
 		item, err := c.engine.Conversations(r.turn.AgentID).GetInteraction(ctx, r.turn.ConversationKey, id)
 		stale := agentengine.ErrorCodeOf(err) == agentengine.ErrorInteractionNotFound

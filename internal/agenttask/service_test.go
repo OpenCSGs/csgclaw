@@ -8,6 +8,8 @@ import (
 	"csgclaw/internal/im"
 	"csgclaw/internal/taskcore"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,6 +119,171 @@ func TestFailScheduledTurnChecksIdentityAndTerminalState(t *testing.T) {
 	got, _ := core.Get(task.ID)
 	if got.Status != taskcore.StatusCompleted {
 		t.Fatalf("late failure changed completed task: %+v", got)
+	}
+}
+
+func TestFailStaleScheduledAssignmentPreservesClaimedAndUnrelatedTasks(t *testing.T) {
+	core := taskcore.NewService()
+	svc := NewService(core, im.NewService(), nil, nil)
+	for _, createdBy := range []string{"scheduler", "user"} {
+		task, err := svc.CreateAgentTask(t.Context(), CreateInput{AgentID: "agent-dev", Title: "Check", CreatedBy: createdBy, NewTaskSession: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if createdBy == "scheduler" {
+			if _, err := svc.Claim(ClaimInput{TaskID: task.ID, ParticipantID: task.AssignedTo}); err != nil {
+				t.Fatal(err)
+			}
+			got, err := svc.FailStaleScheduledAssignment(task.ID, "timeout")
+			if err != nil || got.Status != taskcore.StatusInProgress {
+				t.Fatalf("claimed task: %+v, %v", got, err)
+			}
+		} else {
+			if _, err := svc.FailStaleScheduledAssignment(task.ID, "timeout"); !errors.Is(err, taskcore.ErrTaskNotFound) {
+				t.Fatalf("unrelated task error = %v", err)
+			}
+			got, _ := core.Get(task.ID)
+			if got.Status != taskcore.StatusAssigned {
+				t.Fatalf("unrelated task changed: %+v", got)
+			}
+		}
+	}
+}
+
+func TestScheduledTurnAdmissionAndTimeoutAreExclusive(t *testing.T) {
+	for _, startFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("startFirst=%t", startFirst), func(t *testing.T) {
+			core := taskcore.NewService()
+			svc := NewService(core, im.NewService(), nil, nil)
+			task, err := svc.CreateAgentTask(t.Context(), CreateInput{ID: "task-scheduled-run-1", AgentID: "agent-dev", Title: "Check", CreatedBy: "scheduler", NewTaskSession: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			source := "agent-task-" + task.ID + "-created"
+			if startFirst {
+				allowed, err := svc.BeginScheduledTurn(task.RoomID, source, "agent-dev")
+				if err != nil || !allowed {
+					t.Fatalf("start: %t %v", allowed, err)
+				}
+			}
+			got, err := svc.FailStaleScheduledAssignment(task.ID, "timeout")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if startFirst && (got.Status != taskcore.StatusAssigned || got.ScheduledTurnState != "running") {
+				t.Fatalf("active task retired: %+v", got)
+			}
+			if !startFirst {
+				if got.Status != taskcore.StatusFailed {
+					t.Fatalf("task not retired: %+v", got)
+				}
+				allowed, err := svc.BeginScheduledTurn(task.RoomID, source, "agent-dev")
+				if err != nil || allowed {
+					t.Fatalf("late start: %t %v", allowed, err)
+				}
+			}
+		})
+	}
+}
+
+func TestScheduledTurnAdmissionRacesTimeout(t *testing.T) {
+	for i := 0; i < 20; i++ {
+		core := taskcore.NewService()
+		svc := NewService(core, im.NewService(), nil, nil)
+		task, err := svc.CreateAgentTask(t.Context(), CreateInput{ID: "task-scheduled-run-1", AgentID: "agent-dev", Title: "Check", CreatedBy: "scheduler", NewTaskSession: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := make(chan struct{})
+		type result struct {
+			allowed bool
+			err     error
+		}
+		admission := make(chan result, 1)
+		retirement := make(chan error, 1)
+		go func() {
+			<-start
+			allowed, err := svc.BeginScheduledTurn(task.RoomID, "agent-task-"+task.ID+"-created", "agent-dev")
+			admission <- result{allowed, err}
+		}()
+		go func() { <-start; _, err := svc.FailStaleScheduledAssignment(task.ID, "timeout"); retirement <- err }()
+		close(start)
+		a := <-admission
+		if a.err != nil {
+			t.Fatal(a.err)
+		}
+		if err := <-retirement; err != nil {
+			t.Fatal(err)
+		}
+		got, _ := core.Get(task.ID)
+		if a.allowed && (got.Status != taskcore.StatusAssigned || got.ScheduledTurnState != "running") {
+			t.Fatalf("admitted task retired: %+v", got)
+		}
+		if !a.allowed && got.Status != taskcore.StatusFailed {
+			t.Fatalf("rejected task not retired: %+v", got)
+		}
+	}
+}
+
+func TestRecoverScheduledWaitDoesNotResetAdmittedContinuation(t *testing.T) {
+	core := taskcore.NewService()
+	svc := NewService(core, im.NewService(), nil, nil)
+	task, err := svc.CreateAgentTask(t.Context(), CreateInput{ID: "task-scheduled-run-1", AgentID: "agent-dev", Title: "Check", CreatedBy: "scheduler", NewTaskSession: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := "agent-task-" + task.ID + "-created"
+	if ok, err := svc.BeginScheduledTurn(task.RoomID, source, "agent-dev"); err != nil || !ok {
+		t.Fatalf("begin: %t %v", ok, err)
+	}
+	continuation := "structured-user-input-question"
+	if err := svc.RecoverScheduledWait(task.RoomID, source, "agent-dev", continuation); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := svc.BeginScheduledTurn(task.RoomID, "continuation:"+continuation+":"+source, "agent-dev"); err != nil || !ok {
+		t.Fatalf("continuation: %t %v", ok, err)
+	}
+	if err := svc.RecoverScheduledWait(task.RoomID, source, "agent-dev", continuation); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := core.Get(task.ID)
+	if got.ScheduledTurnState != "running" {
+		t.Fatalf("admitted continuation reset: %+v", got)
+	}
+}
+
+func TestEndScheduledTurnFinishesClaimedAndBlockedTasks(t *testing.T) {
+	for _, blocked := range []bool{false, true} {
+		t.Run(fmt.Sprintf("blocked=%t", blocked), func(t *testing.T) {
+			core := taskcore.NewService()
+			svc := NewService(core, im.NewService(), nil, nil)
+			task, err := svc.CreateAgentTask(t.Context(), CreateInput{ID: "task-scheduled-run-1", AgentID: "agent-dev", Title: "Check", CreatedBy: "scheduler", NewTaskSession: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			source := "agent-task-" + task.ID + "-created"
+			if allowed, err := svc.BeginScheduledTurn(task.RoomID, source, "agent-dev"); err != nil || !allowed {
+				t.Fatalf("start: %t %v", allowed, err)
+			}
+			if _, err := svc.Claim(ClaimInput{TaskID: task.ID, ParticipantID: task.AssignedTo}); err != nil {
+				t.Fatal(err)
+			}
+			if blocked {
+				if _, err := svc.Update(UpdateInput{TaskID: task.ID, ActorID: task.AssignedTo, Status: taskcore.StatusBlocked, Reason: "missing input"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := svc.EndScheduledTurn(task.RoomID, source, "agent-dev", "completed", "done"); err != nil {
+				t.Fatal(err)
+			}
+			got, _ := core.Get(task.ID)
+			if !blocked && (got.Status != taskcore.StatusCompleted || got.Result != "done") {
+				t.Fatalf("claimed task: %+v", got)
+			}
+			if blocked && (got.Status != taskcore.StatusFailed || !strings.Contains(got.Error, "missing input")) {
+				t.Fatalf("blocked task: %+v", got)
+			}
+		})
 	}
 }
 

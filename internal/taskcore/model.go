@@ -38,15 +38,18 @@ const (
 )
 
 type Task struct {
-	ScionBranch       string `json:"scion_branch,omitempty"`
-	ScionBase         string `json:"scion_base,omitempty"`
-	ScionReview       int    `json:"scion_review,omitempty"`
-	ScionReviewTarget string `json:"scion_review_target,omitempty"`
-	ScionIssue        int    `json:"scion_issue,omitempty"`
-	ScionPath         string `json:"scion_path,omitempty"`
-	ScionCommit       string `json:"scion_commit,omitempty"`
-	ScionClosed       bool   `json:"scion_closed,omitempty"`
-	ScionApproved     bool   `json:"scion_approved,omitempty"`
+	// ScheduledTurnState records scheduler assignment admission across restarts.
+	ScheduledTurnState       string   `json:"scheduled_turn_state,omitempty"`
+	ScheduledContinuationIDs []string `json:"scheduled_continuation_ids,omitempty"`
+	ScionBranch              string   `json:"scion_branch,omitempty"`
+	ScionBase                string   `json:"scion_base,omitempty"`
+	ScionReview              int      `json:"scion_review,omitempty"`
+	ScionReviewTarget        string   `json:"scion_review_target,omitempty"`
+	ScionIssue               int      `json:"scion_issue,omitempty"`
+	ScionPath                string   `json:"scion_path,omitempty"`
+	ScionCommit              string   `json:"scion_commit,omitempty"`
+	ScionClosed              bool     `json:"scion_closed,omitempty"`
+	ScionApproved            bool     `json:"scion_approved,omitempty"`
 	// Cumulative Worker usage survives redispatch. Checkpoints are unverified
 	// work, separate from a submitted Result or an accepted deliverable.
 	WorkerTools         int64  `json:"worker_tools,omitempty"`

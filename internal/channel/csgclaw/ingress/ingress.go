@@ -3,6 +3,7 @@ package ingress
 import (
 	"context"
 	"csgclaw/internal/diagnostics"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -433,6 +434,18 @@ func (w *Worker) IsCurrent(key agentengine.ConversationKey, sourceMessageID stri
 	return strings.TrimSpace(w.latest[scope]) == sourceMessageID
 }
 
+// ContinuationStatus distinguishes an unknown source after restart from a
+// source superseded by a newer event in this process.
+func (w *Worker) ContinuationStatus(key agentengine.ConversationKey, sourceMessageID string) (bool, bool) {
+	if w == nil {
+		return false, false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	latest := strings.TrimSpace(w.latest[strings.TrimSpace(string(key))])
+	return latest != "" && latest == strings.TrimSpace(sourceMessageID), latest != ""
+}
+
 // Snapshot returns the waiting source events in acceptance order. The run
 // goroutine owns pending, so this request cannot race dispatch or withdrawal.
 // roomID and threadRootID scope the result to one conversation view; an empty
@@ -822,6 +835,11 @@ func (w *Worker) handle(ctx context.Context, item queuedEvent) {
 	}
 	turnCtx = w.adapter.WithTurnInputs(turnCtx, w.binding, item.event, turn.unread, turn.steer.latest, turn.steer.ack)
 	outcome, err := w.adapter.Handle(turnCtx, w.binding, item.event)
+	if errors.Is(err, execution.ErrScheduledTurnAdmissionRetry) && ctx.Err() == nil {
+		slog.WarnContext(turnCtx, "scheduled turn admission failed; retrying", "message_id", item.event.MessageID, "error", diagnostics.Redact(err.Error()))
+		w.retryPending(item)
+		return
+	}
 	attrs = append(attrs, "turn_id", outcome.Turn.TurnID, "duration", time.Since(start), "turn_status", outcome.Result.Status)
 	if item.event.TaskID != "" {
 		if err != nil {

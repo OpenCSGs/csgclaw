@@ -20,11 +20,45 @@ type ParticipantBridge struct {
 	resetRoomContext    func(string)
 	workerTurnEnd       func(roomtask.WorkerTurnEnd) error
 	scheduledTurnFailed func(string, string, string, string) error
+	scheduledTurnBegin  func(string, string, string) (bool, error)
+	scheduledTurnEnd    func(string, string, string, string, string) error
 	subscribers         map[string]map[chan ParticipantEvent]struct{}
 	pending             map[string][]ParticipantEvent
 	inflight            map[string]map[string]ParticipantEvent
 	seen                map[string]map[string]struct{}
 	overflowed          []ParticipantEvent
+}
+
+func (b *ParticipantBridge) SetScheduledTurnHandlers(begin func(string, string, string) (bool, error), end func(string, string, string, string, string) error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.scheduledTurnBegin, b.scheduledTurnEnd = begin, end
+}
+
+func (b *ParticipantBridge) BeginScheduledTurn(roomID, sourceID, agentID string) (bool, error) {
+	b.mu.Lock()
+	handler := b.scheduledTurnBegin
+	b.mu.Unlock()
+	if handler == nil {
+		if (strings.HasPrefix(sourceID, "agent-task-task-scheduled-run-") || strings.HasPrefix(sourceID, "continuation:")) && strings.HasSuffix(sourceID, "-created") {
+			return false, fmt.Errorf("scheduled task lifecycle is not configured")
+		}
+		return true, nil
+	}
+	return handler(roomID, sourceID, agentID)
+}
+
+func (b *ParticipantBridge) EndScheduledTurn(roomID, sourceID, agentID, outcome, summary string) error {
+	b.mu.Lock()
+	handler := b.scheduledTurnEnd
+	b.mu.Unlock()
+	if handler == nil {
+		if strings.HasPrefix(sourceID, "agent-task-task-scheduled-run-") && strings.HasSuffix(sourceID, "-created") {
+			return fmt.Errorf("scheduled task lifecycle is not configured")
+		}
+		return nil
+	}
+	return handler(roomID, sourceID, agentID, outcome, summary)
 }
 
 func (b *ParticipantBridge) SetScheduledTurnFailedHandler(handler func(string, string, string, string) error) {

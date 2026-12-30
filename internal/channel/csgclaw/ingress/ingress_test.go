@@ -584,8 +584,9 @@ func TestVideoContinuationOnlyRunsWhileItsSourceIsCurrent(t *testing.T) {
 }
 
 type outboxRetryAdapter struct {
-	store   *diagnostics.Store
-	handled atomic.Int32
+	store       *diagnostics.Store
+	handled     atomic.Int32
+	handleError error
 }
 
 func (a *outboxRetryAdapter) BeginDiagnostics(binding channel.Binding, event channel.Event) *diagnostics.Record {
@@ -609,7 +610,34 @@ func (a *outboxRetryAdapter) WithTurnInputs(
 
 func (a *outboxRetryAdapter) Handle(context.Context, channel.Binding, channel.Event) (channel.Outcome, error) {
 	a.handled.Add(1)
-	return channel.Outcome{}, nil
+	return channel.Outcome{}, a.handleError
+}
+
+func TestScheduledAdmissionFailureRequeuesContinuation(t *testing.T) {
+	store := diagnostics.New(t.TempDir())
+	adapter := &outboxRetryAdapter{store: store, handleError: execution.ErrScheduledTurnAdmissionRetry}
+	w := &Worker{
+		adapter: adapter, binding: channel.Binding{ID: "b", AgentID: "a", ParticipantID: "pt-a"},
+		retry: make(chan queuedEvent, 1), retryDelay: time.Millisecond, done: make(chan struct{}),
+		active: map[agentengine.ConversationKey]map[string]activeEvent{}, generation: map[agentengine.ConversationKey]uint64{},
+		queued: map[string]struct{}{}, processing: map[string]struct{}{}, latest: map[string]string{}, notifications: map[agentengine.ConversationKey]string{},
+	}
+	item := queuedEvent{diagnostic: store.Begin("r", "m", "", "a", ""), event: channel.Event{RoomID: "r", MessageID: "m", Text: "answer", ScheduledSourceID: "agent-task-task-scheduled-run-1-created"}, dedupeKey: "m", conversationKey: "room:m"}
+	w.handle(context.Background(), item)
+	select {
+	case retried := <-w.retry:
+		if retried.event.ScheduledSourceID != item.event.ScheduledSourceID {
+			t.Fatalf("lost scheduled source: %+v", retried.event)
+		}
+		adapter.handleError = nil
+		w.handle(context.Background(), retried)
+		if got := adapter.handled.Load(); got != 2 {
+			t.Fatalf("handled = %d", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("failed admission was not requeued")
+	}
+	close(w.done)
 }
 
 func TestOutboxStartFailureKeepsTurnOutOfAgent(t *testing.T) {

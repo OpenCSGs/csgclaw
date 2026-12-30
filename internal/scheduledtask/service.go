@@ -7,6 +7,7 @@ import (
 	"csgclaw/internal/taskcore"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sort"
 	"strings"
@@ -29,18 +30,24 @@ type taskStore interface {
 	Save(state) error
 }
 
-type agentTaskUpdater interface {
-	Update(agenttask.UpdateInput) (taskcore.Task, error)
+type staleAssignmentRetirer interface {
+	FailStaleScheduledAssignment(string, string) (taskcore.Task, error)
+}
+
+type scheduledTurnHandler interface {
+	BeginScheduledTurn(string, string, string) (bool, error)
+	EndScheduledTurn(string, string, string, string, string) error
 }
 
 type Service struct {
-	checkAgent func(string) error
-	mu         sync.Mutex
-	store      taskStore
-	agentTask  agentTaskRunner
-	now        func() time.Time
-	state      state
-	inFlight   map[string]struct{}
+	checkAgent      func(string) error
+	mu              sync.Mutex
+	store           taskStore
+	agentTask       agentTaskRunner
+	now             func() time.Time
+	state           state
+	inFlight        map[string]struct{}
+	pendingOutcomes map[string]PendingOutcome
 }
 
 func NewService(store taskStore, agentTask *agenttask.Service, opts ...Option) (*Service, error) {
@@ -52,11 +59,12 @@ func NewService(store taskStore, agentTask *agenttask.Service, opts ...Option) (
 		return nil, err
 	}
 	s := &Service{
-		store:     store,
-		agentTask: agentTask,
-		now:       time.Now,
-		state:     current,
-		inFlight:  make(map[string]struct{}),
+		store:           store,
+		agentTask:       agentTask,
+		now:             time.Now,
+		state:           current,
+		inFlight:        make(map[string]struct{}),
+		pendingOutcomes: make(map[string]PendingOutcome),
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -106,6 +114,10 @@ func (s *Service) Runs(taskID string) []Run {
 	out := make([]Run, 0)
 	for _, run := range s.state.Runs {
 		if run.ScheduledTaskID == taskID {
+			if run.PendingOutcome != nil {
+				pending := *run.PendingOutcome
+				run.PendingOutcome = &pending
+			}
 			out = append(out, run)
 		}
 	}
@@ -291,6 +303,7 @@ func (s *Service) RunNow(ctx context.Context, id string) (Run, error) {
 
 func (s *Service) TriggerDue(ctx context.Context) []Run {
 	now := s.now()
+	s.retryScheduledOutcomes()
 	s.reconcileRuns(now)
 	s.mu.Lock()
 	due := make([]Task, 0)
@@ -333,9 +346,9 @@ func (s *Service) reconcileRuns(now time.Time) {
 			latestRunBySchedule[run.ScheduledTaskID] = idx
 		}
 	}
-	for scheduledID, runIdx := range latestRunBySchedule {
-		run := next.Runs[runIdx]
-		if run.Status != StatusTriggered || strings.TrimSpace(run.TaskID) == "" {
+	for runIdx, run := range next.Runs {
+		scheduledID := run.ScheduledTaskID
+		if (run.Status != StatusTriggered && run.Status != StatusFailed) || strings.TrimSpace(run.TaskID) == "" {
 			continue
 		}
 		generated, ok := tasks[run.TaskID]
@@ -343,20 +356,20 @@ func (s *Service) reconcileRuns(now time.Time) {
 			continue
 		}
 		if generated.Status == taskcore.StatusAssigned && now.Sub(run.TriggeredAt) >= staleAssignedTaskTimeout {
-			if updater, ok := s.agentTask.(agentTaskUpdater); ok {
-				updated, err := updater.Update(agenttask.UpdateInput{
-					TaskID:  generated.ID,
-					ActorID: schedulerCreatedBy,
-					Status:  taskcore.StatusFailed,
-					Error:   "scheduled task timed out before execution started",
-				})
+			if retirer, ok := s.agentTask.(staleAssignmentRetirer); ok {
+				updated, err := retirer.FailStaleScheduledAssignment(generated.ID, "scheduled task timed out before execution started")
 				if err == nil {
 					generated = updated
 					tasks[generated.ID] = generated
+				} else {
+					slog.Warn("failed to retire stale scheduled assignment", "task_id", generated.ID, "run_id", run.ID, "error", err)
 				}
 			}
 		}
 		if generated.Status != taskcore.StatusFailed {
+			continue
+		}
+		if run.Status == StatusFailed {
 			continue
 		}
 		run.Status = StatusFailed
@@ -365,7 +378,7 @@ func (s *Service) reconcileRuns(now time.Time) {
 			run.Error = "scheduled task execution failed"
 		}
 		next.Runs[runIdx] = run
-		if taskIdx := indexTask(next.Tasks, scheduledID); taskIdx >= 0 {
+		if taskIdx := indexTask(next.Tasks, scheduledID); taskIdx >= 0 && latestRunBySchedule[scheduledID] == runIdx {
 			item := next.Tasks[taskIdx]
 			triggeredAt := run.TriggeredAt
 			item.LastRunAt = &triggeredAt
@@ -386,6 +399,8 @@ func (s *Service) reconcileRuns(now time.Time) {
 	if changed {
 		if err := s.store.Save(next); err == nil {
 			s.state = next
+		} else {
+			slog.Warn("failed to save reconciled scheduled runs", "error", err)
 		}
 	}
 }
@@ -497,6 +512,12 @@ func (s *Service) trigger(ctx context.Context, item Task, advanceSchedule bool, 
 	}
 	for idx := len(next.Runs) - 1; idx >= 0; idx-- {
 		if next.Runs[idx].ID == run.ID {
+			// The assignment can finish before CreateAgentTask returns. Preserve
+			// an outcome journal written by its execution callback meanwhile.
+			run.PendingOutcome = next.Runs[idx].PendingOutcome
+			if run.Status == StatusTriggered && next.Runs[idx].Status == StatusFailed {
+				run.Status, run.Error = next.Runs[idx].Status, next.Runs[idx].Error
+			}
 			next.Runs[idx] = run
 			break
 		}
@@ -520,20 +541,15 @@ func (s *Service) hasActiveRunLocked(id string) bool {
 	if s == nil || s.agentTask == nil {
 		return false
 	}
-	taskID := ""
-	for i := len(s.state.Runs) - 1; i >= 0; i-- {
-		run := s.state.Runs[i]
+	taskIDs := make(map[string]struct{})
+	for _, run := range s.state.Runs {
 		if run.ScheduledTaskID == id && strings.TrimSpace(run.TaskID) != "" {
-			taskID = strings.TrimSpace(run.TaskID)
-			break
+			taskIDs[strings.TrimSpace(run.TaskID)] = struct{}{}
 		}
 	}
-	if taskID == "" {
-		return false
-	}
 	for _, task := range s.agentTask.List() {
-		if task.ID == taskID {
-			return !isTerminalTaskStatus(task.Status)
+		if _, ok := taskIDs[task.ID]; ok && (!isTerminalTaskStatus(task.Status) || task.ScheduledTurnState == "running" || task.ScheduledTurnState == "waiting") {
+			return true
 		}
 	}
 	return false
@@ -613,6 +629,12 @@ func cloneServiceState(input state) state {
 	out := input
 	out.Tasks = append([]Task(nil), input.Tasks...)
 	out.Runs = append([]Run(nil), input.Runs...)
+	for i := range out.Runs {
+		if out.Runs[i].PendingOutcome != nil {
+			pending := *out.Runs[i].PendingOutcome
+			out.Runs[i].PendingOutcome = &pending
+		}
+	}
 	return out
 }
 

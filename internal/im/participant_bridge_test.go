@@ -8,6 +8,16 @@ import (
 	"time"
 )
 
+func TestScheduledTurnLifecycleMustBeConfigured(t *testing.T) {
+	b := &ParticipantBridge{}
+	if allowed, err := b.BeginScheduledTurn("room", "ordinary-message", "agent"); err != nil || !allowed {
+		t.Fatalf("ordinary message: allowed=%t err=%v", allowed, err)
+	}
+	if allowed, err := b.BeginScheduledTurn("room", "agent-task-task-scheduled-run-1-created", "agent"); err == nil || allowed {
+		t.Fatalf("unconfigured scheduled message: allowed=%t err=%v", allowed, err)
+	}
+}
+
 func TestChatTypeForRoomRespectsIsDirect(t *testing.T) {
 	tests := []struct {
 		name string

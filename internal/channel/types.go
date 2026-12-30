@@ -62,21 +62,22 @@ func (b Binding) StableID() BindingID {
 // TurnContext is channel-owned identity for rendering and source delivery.
 // SourceMessageID is a dedupe key, not a TurnID.
 type TurnContext struct {
-	AgentTurn       bool // Set for agent execution, excluding control acknowledgments.
-	Autonomous      bool
-	RoomManager     bool
-	TaskAttempt     int
-	TaskID          string
-	BindingID       BindingID
-	ParticipantID   string
-	AgentID         string
-	RoomID          string
-	Locale          string
-	ChatType        string
-	ThreadRootID    string
-	SourceMessageID string
-	ConversationKey agentengine.ConversationKey
-	TurnID          agentengine.TurnID
+	ScheduledSourceID string
+	AgentTurn         bool // Set for agent execution, excluding control acknowledgments.
+	Autonomous        bool
+	RoomManager       bool
+	TaskAttempt       int
+	TaskID            string
+	BindingID         BindingID
+	ParticipantID     string
+	AgentID           string
+	RoomID            string
+	Locale            string
+	ChatType          string
+	ThreadRootID      string
+	SourceMessageID   string
+	ConversationKey   agentengine.ConversationKey
+	TurnID            agentengine.TurnID
 }
 
 type turnContextKey struct{}

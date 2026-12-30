@@ -38,12 +38,20 @@ type Task struct {
 }
 
 type Run struct {
-	ID              string    `json:"id"`
-	ScheduledTaskID string    `json:"scheduled_task_id"`
-	TriggeredAt     time.Time `json:"triggered_at"`
-	Status          string    `json:"status"`
-	TaskID          string    `json:"task_id,omitempty"`
-	Error           string    `json:"error,omitempty"`
+	PendingOutcome  *PendingOutcome `json:"pending_outcome,omitempty"`
+	ID              string          `json:"id"`
+	ScheduledTaskID string          `json:"scheduled_task_id"`
+	TriggeredAt     time.Time       `json:"triggered_at"`
+	Status          string          `json:"status"`
+	TaskID          string          `json:"task_id,omitempty"`
+	Error           string          `json:"error,omitempty"`
+}
+
+type PendingOutcome struct {
+	RoomID  string `json:"room_id"`
+	AgentID string `json:"agent_id"`
+	Outcome string `json:"outcome"`
+	Summary string `json:"summary,omitempty"`
 }
 
 type CreateInput struct {

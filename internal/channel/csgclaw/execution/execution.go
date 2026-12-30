@@ -24,6 +24,7 @@ import (
 	"csgclaw/internal/roomtask"
 	agentruntime "csgclaw/internal/runtime"
 	"csgclaw/internal/slashcommand"
+	"csgclaw/internal/taskcore"
 	"csgclaw/internal/worklease"
 )
 
@@ -42,22 +43,27 @@ const (
 
 type idGenerator func() (agentengine.TurnID, error)
 
+var ErrScheduledTurnAdmissionRetry = errors.New("scheduled turn admission must be retried")
+
 // Adapter converts built-in IM events into runtime-neutral Agent Engine turns.
 type Adapter struct {
-	resourceInput       func(context.Context, string, string, *apitypes.ResourceSelection) (string, string, error)
-	room                func(string) (apitypes.Room, bool)
-	diagnostics         *diagnostics.Store
-	engine              Engine
-	attachments         files.Resolver
-	renderer            delivery.Renderer
-	newTurnID           idGenerator
-	work                workOptions
-	roomContext         roomtask.TurnContextProvider
-	workerTurnEnd       func(roomtask.WorkerTurnEnd) error
-	scheduledTurnFailed func(string, string, string, string) error
-	unreadUpdates       unreadUpdateReader
-	taskThread          func(roomID, sourceID string) string
-	projector           *roomtask.ContextProjector
+	resourceInput                 func(context.Context, string, string, *apitypes.ResourceSelection) (string, string, error)
+	room                          func(string) (apitypes.Room, bool)
+	diagnostics                   *diagnostics.Store
+	engine                        Engine
+	attachments                   files.Resolver
+	renderer                      delivery.Renderer
+	newTurnID                     idGenerator
+	work                          workOptions
+	roomContext                   roomtask.TurnContextProvider
+	workerTurnEnd                 func(roomtask.WorkerTurnEnd) error
+	scheduledTurnFailed           func(string, string, string, string) error
+	scheduledTurnBegin            func(string, string, string) (bool, error)
+	scheduledTurnEnd              func(string, string, string, string, string) error
+	scheduledContinuationAdmitted func(string) error
+	unreadUpdates                 unreadUpdateReader
+	taskThread                    func(roomID, sourceID string) string
+	projector                     *roomtask.ContextProjector
 }
 
 // builtInIMAdmissionPolicy deliberately preserves queued, in-order delivery
@@ -100,6 +106,14 @@ func WithWorkerTurnEndHandler(handler func(roomtask.WorkerTurnEnd) error) Option
 
 func WithScheduledTurnFailedHandler(handler func(string, string, string, string) error) Option {
 	return func(adapter *Adapter) { adapter.scheduledTurnFailed = handler }
+}
+
+func WithScheduledTurnLifecycle(begin func(string, string, string) (bool, error), end func(string, string, string, string, string) error) Option {
+	return func(adapter *Adapter) { adapter.scheduledTurnBegin, adapter.scheduledTurnEnd = begin, end }
+}
+
+func WithScheduledContinuationAdmitted(handler func(string) error) Option {
+	return func(adapter *Adapter) { adapter.scheduledContinuationAdmitted = handler }
 }
 
 func WithAttachmentResolver(resolver files.Resolver) Option {
@@ -263,7 +277,71 @@ func (a *Adapter) reset(ctx context.Context, binding channel.Binding, event chan
 // Run executes one already-routed and already-deduplicated built-in IM event.
 func (a *Adapter) Run(ctx context.Context, binding channel.Binding, event channel.Event) (outcome channel.Outcome, err error) {
 	requestCtx := ctx
+	engineCalled := false
+	scheduledSource := event.MessageID
+	beginSource := scheduledSource
+	if event.ScheduledSourceID != "" {
+		scheduledSource = event.ScheduledSourceID
+		beginSource = "continuation:" + event.MessageID + ":" + scheduledSource
+	}
+	if a.scheduledTurnBegin != nil {
+		allowed, beginErr := a.scheduledTurnBegin(event.RoomID, beginSource, binding.AgentID)
+		if beginErr != nil {
+			if !errors.Is(beginErr, taskcore.ErrTaskNotFound) {
+				return channel.Outcome{}, fmt.Errorf("%w: %v", ErrScheduledTurnAdmissionRetry, beginErr)
+			}
+			return channel.Outcome{}, beginErr
+		}
+		if !allowed {
+			if event.ScheduledSourceID != "" && a.scheduledContinuationAdmitted != nil {
+				if ackErr := a.scheduledContinuationAdmitted(event.MessageID); ackErr != nil {
+					slog.Warn("failed to acknowledge scheduled continuation", "message_id", event.MessageID, "error", ackErr)
+				}
+			}
+			return channel.Outcome{}, nil
+		}
+	}
 	defer func() {
+		if a.scheduledTurnEnd != nil {
+			if (engineCalled && requestCtx != nil && requestCtx.Err() != nil) || outcome.Result.StopUnconfirmed || outcome.Result.WorkerRecoveryRequired {
+				return
+			}
+			status, summary := "", ""
+			if len(outcome.Result.Interactions) != 0 {
+				status = "waiting"
+			}
+			if status == "" {
+				switch outcome.Result.Status {
+				case agentengine.TurnSucceeded:
+					if engineCalled {
+						status, summary = "completed", outcome.Result.Output
+					} else {
+						status, summary = "failed", "Scheduled task turn was skipped before execution"
+					}
+				case agentengine.TurnFailed, agentengine.TurnCanceled:
+					status, summary = "failed", "Scheduled task execution stopped"
+					if outcome.Result.Error != nil && strings.TrimSpace(outcome.Result.Error.Message) != "" {
+						summary = diagnostics.Redact(outcome.Result.Error.Message)
+					}
+				}
+			}
+			if status == "" && err != nil && !engineCalled {
+				status, summary = "failed", diagnostics.Redact(err.Error())
+			}
+			if status == "" && !engineCalled && requestCtx != nil && requestCtx.Err() != nil {
+				status, summary = "failed", "Scheduled task canceled before execution started"
+			}
+			if status != "" {
+				if reportErr := a.scheduledTurnEnd(event.RoomID, scheduledSource, binding.AgentID, status, summary); reportErr != nil {
+					slog.Warn("failed to record scheduled task outcome", "error", reportErr)
+				} else if event.ScheduledSourceID != "" && a.scheduledContinuationAdmitted != nil {
+					if ackErr := a.scheduledContinuationAdmitted(event.MessageID); ackErr != nil {
+						slog.Warn("failed to acknowledge scheduled continuation", "message_id", event.MessageID, "error", ackErr)
+					}
+				}
+			}
+			return
+		}
 		if a.scheduledTurnFailed == nil || (requestCtx != nil && requestCtx.Err() != nil) || outcome.Result.StopUnconfirmed || outcome.Result.WorkerRecoveryRequired || outcome.Result.Status != agentengine.TurnFailed {
 			return
 		}
@@ -411,6 +489,10 @@ func (a *Adapter) Run(ctx context.Context, binding channel.Binding, event channe
 	if g := current.Worker; g != nil {
 		worker = &contract.WorkerDispatch{TaskID: turn.TaskID, Attempt: g.Attempt(), Current: g.Current, CanResume: g.CanResume, Checkpoint: g.Checkpoint}
 	}
+	if ctx.Err() != nil && strings.HasPrefix(event.MessageID, "agent-task-task-scheduled-run-") && strings.HasSuffix(event.MessageID, "-created") {
+		return a.complete(ctx, turn, failed(agentengine.ErrorRuntimeFailed, "Scheduled task canceled before execution started"))
+	}
+	engineCalled = true
 	result := conversation.Run(ctx, agentengine.TurnRequest{
 		DirectFiles:            event.DirectFiles,
 		Worker:                 worker,
@@ -543,6 +625,15 @@ func (a *Adapter) turnContext(binding channel.Binding, event channel.Event) (cha
 		return channel.TurnContext{}, fmt.Errorf("generated turn id is empty")
 	}
 	return channel.TurnContext{
+		ScheduledSourceID: func() string {
+			if event.ScheduledSourceID != "" {
+				return event.ScheduledSourceID
+			}
+			if strings.HasPrefix(messageID, "agent-task-task-scheduled-run-") && strings.HasSuffix(messageID, "-created") {
+				return messageID
+			}
+			return ""
+		}(),
 		TaskID:      strings.TrimSpace(event.TaskID),
 		RoomManager: event.RoomManager, TaskAttempt: event.TaskAttempt,
 		BindingID:       binding.StableID(),

@@ -219,6 +219,35 @@ func (m *Manager) IsCurrent(bindingID channel.BindingID, key agentengine.Convers
 	return worker != nil && worker.IsCurrent(key, sourceMessageID)
 }
 
+// ContinuationCurrent distinguishes an unavailable worker from a superseded
+// turn so a transient worker restart does not discard an answer.
+func (m *Manager) ContinuationCurrent(bindingID channel.BindingID, key agentengine.ConversationKey, sourceMessageID string) (bool, error) {
+	if m == nil {
+		return false, fmt.Errorf("built-in IM worker manager is not configured")
+	}
+	m.mu.Lock()
+	worker := m.workers[channel.BindingID(strings.TrimSpace(string(bindingID)))]
+	m.mu.Unlock()
+	if worker == nil {
+		return false, fmt.Errorf("binding worker is not running")
+	}
+	return worker.IsCurrent(key, sourceMessageID), nil
+}
+
+func (m *Manager) ContinuationStatus(bindingID channel.BindingID, key agentengine.ConversationKey, sourceMessageID string) (bool, bool, error) {
+	if m == nil {
+		return false, false, fmt.Errorf("built-in IM worker manager is not configured")
+	}
+	m.mu.Lock()
+	worker := m.workers[channel.BindingID(strings.TrimSpace(string(bindingID)))]
+	m.mu.Unlock()
+	if worker == nil {
+		return false, false, fmt.Errorf("binding worker is not running")
+	}
+	current, known := worker.ContinuationStatus(key, sourceMessageID)
+	return current, known, nil
+}
+
 func closeWorker(worker *ingress.Worker) error {
 	if worker == nil {
 		return nil

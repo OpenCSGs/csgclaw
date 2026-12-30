@@ -122,16 +122,21 @@ func (s *Service) CreateAgentTask(ctx context.Context, input CreateInput) (taskc
 	}
 
 	assignedTo := s.participantIDForAgentID(agentID)
+	turnState := ""
+	if input.NewTaskSession && strings.TrimSpace(input.CreatedBy) == "scheduler" {
+		turnState = "pending"
+	}
 	task, err := s.core.CreateRoot(taskcore.CreateRootInput{
-		ID:               strings.TrimSpace(input.ID),
-		AssignmentType:   taskcore.AssignmentTypeAgent,
-		AssignmentID:     agentID,
-		Title:            title,
-		Body:             strings.TrimSpace(input.Body),
-		CreatedBy:        firstNonEmpty(strings.TrimSpace(input.CreatedBy), im.AdminUserID),
-		AssignedTo:       assignedTo,
-		ExecutionChannel: "csgclaw",
-		RoomID:           room.ID,
+		ScheduledTurnState: turnState,
+		ID:                 strings.TrimSpace(input.ID),
+		AssignmentType:     taskcore.AssignmentTypeAgent,
+		AssignmentID:       agentID,
+		Title:              title,
+		Body:               strings.TrimSpace(input.Body),
+		CreatedBy:          firstNonEmpty(strings.TrimSpace(input.CreatedBy), im.AdminUserID),
+		AssignedTo:         assignedTo,
+		ExecutionChannel:   "csgclaw",
+		RoomID:             room.ID,
 	})
 	if err != nil {
 		if input.NewTaskSession {
@@ -214,6 +219,180 @@ func (s *Service) FailScheduledTurn(roomID, sourceID, agentID, failure string) e
 		snapshot.Events = append(snapshot.Events, taskcore.TaskEvent{Type: taskcore.EventTaskFailed, TaskID: id, ActorID: "scheduler", Summary: failure})
 		return nil
 	})
+}
+
+// BeginScheduledTurn serializes assignment delivery with timeout recovery.
+// Non-scheduler messages are allowed through without changing task state.
+func (s *Service) BeginScheduledTurn(roomID, sourceID, agentID string) (bool, error) {
+	continuation := strings.HasPrefix(sourceID, "continuation:")
+	continuationID := ""
+	if continuation {
+		encoded := strings.TrimPrefix(sourceID, "continuation:")
+		separator := strings.LastIndex(encoded, ":")
+		if separator <= 0 {
+			return false, fmt.Errorf("invalid scheduled continuation")
+		}
+		continuationID, sourceID = encoded[:separator], encoded[separator+1:]
+	}
+	id := scheduledTaskID(sourceID)
+	if id == "" {
+		return true, nil
+	}
+	if s == nil || s.core == nil {
+		return false, fmt.Errorf("task core service is not configured")
+	}
+	allowed := false
+	err := s.core.Mutate(id, func(snapshot *taskcore.Snapshot, _ func() (string, error)) error {
+		task := &snapshot.Root
+		if !scheduledTurnMatches(task, id, roomID, agentID) {
+			return taskcore.ErrTaskNotFound
+		}
+		if continuation {
+			for _, seen := range task.ScheduledContinuationIDs {
+				if seen == continuationID {
+					return nil
+				}
+			}
+			if task.ScheduledTurnState == "running" {
+				return fmt.Errorf("scheduled turn has not reached its interaction wait state")
+			}
+			if (task.Status != taskcore.StatusAssigned && task.Status != taskcore.StatusInProgress && task.Status != taskcore.StatusBlocked) || task.ScheduledTurnState != "waiting" {
+				return nil
+			}
+			task.ScheduledContinuationIDs = append(task.ScheduledContinuationIDs, continuationID)
+		} else if task.Status != taskcore.StatusAssigned || (task.ScheduledTurnState != "" && task.ScheduledTurnState != "pending") {
+			return nil
+		}
+		task.ScheduledTurnState = "running"
+		task.UpdatedAt = time.Now().UTC()
+		allowed = true
+		return nil
+	})
+	return allowed && err == nil, err
+}
+
+// EndScheduledTurn records only confirmed terminal outcomes. A running or
+// uncertain turn keeps its durable marker and continues to block redispatch.
+func (s *Service) EndScheduledTurn(roomID, sourceID, agentID, outcome, summary string) error {
+	id := scheduledTaskID(sourceID)
+	if id == "" {
+		return nil
+	}
+	if s == nil || s.core == nil {
+		return fmt.Errorf("task core service is not configured")
+	}
+	return s.core.Mutate(id, func(snapshot *taskcore.Snapshot, _ func() (string, error)) error {
+		task := &snapshot.Root
+		if !scheduledTurnMatches(task, id, roomID, agentID) {
+			return taskcore.ErrTaskNotFound
+		}
+		if task.ScheduledTurnState != "running" {
+			return nil
+		}
+		if outcome == "waiting" {
+			task.ScheduledTurnState = "waiting"
+			task.UpdatedAt = time.Now().UTC()
+			return nil
+		}
+		if outcome != "completed" && outcome != "failed" {
+			return nil
+		}
+		if task.Status != taskcore.StatusAssigned && task.Status != taskcore.StatusInProgress && task.Status != taskcore.StatusBlocked {
+			task.ScheduledTurnState = "finished"
+			task.UpdatedAt = time.Now().UTC()
+			return nil
+		}
+		if task.Status == taskcore.StatusBlocked && outcome == "completed" {
+			outcome = "failed"
+			summary = "Scheduled task ended while blocked: " + strings.TrimSpace(task.Error)
+		}
+		summary = strings.TrimSpace(summary)
+		if summary == "" {
+			if outcome == "completed" {
+				summary = "Scheduled task execution completed"
+			} else {
+				summary = "Scheduled task execution failed"
+			}
+		}
+		now := time.Now().UTC()
+		task.ScheduledTurnState = "finished"
+		task.UpdatedAt = now
+		event := taskcore.EventTaskFailed
+		if outcome == "completed" {
+			task.Status, task.Result, task.Error, task.CompletedAt = taskcore.StatusCompleted, summary, "", &now
+			event = taskcore.EventTaskCompleted
+		} else {
+			task.Status, task.Error, task.Result, task.CompletedAt = taskcore.StatusFailed, summary, "", nil
+		}
+		snapshot.Events = append(snapshot.Events, taskcore.TaskEvent{Type: event, TaskID: id, ActorID: "scheduler", Summary: summary})
+		return nil
+	})
+}
+
+func scheduledTaskID(sourceID string) string {
+	if !strings.HasPrefix(sourceID, "agent-task-task-scheduled-run-") || !strings.HasSuffix(sourceID, "-created") {
+		return ""
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(sourceID, "agent-task-"), "-created")
+}
+
+func scheduledTurnMatches(task *taskcore.Task, id, roomID, agentID string) bool {
+	return task.ID == id && task.CreatedBy == "scheduler" && task.RoomID == roomID && task.AssignmentType == taskcore.AssignmentTypeAgent && task.AssignmentID == agent.CanonicalID(agentID)
+}
+
+// RecoverScheduledWait uses a persisted detached question as evidence that the
+// producing turn ended. Never reset a continuation that was already admitted.
+func (s *Service) RecoverScheduledWait(roomID, sourceID, agentID, continuationID string) error {
+	id := scheduledTaskID(sourceID)
+	if id == "" || !strings.HasPrefix(continuationID, "structured-user-input-") {
+		return fmt.Errorf("invalid scheduled interaction")
+	}
+	return s.core.Mutate(id, func(snapshot *taskcore.Snapshot, _ func() (string, error)) error {
+		task := &snapshot.Root
+		if !scheduledTurnMatches(task, id, roomID, agentID) {
+			return taskcore.ErrTaskNotFound
+		}
+		for _, admitted := range task.ScheduledContinuationIDs {
+			if admitted == continuationID {
+				return nil
+			}
+		}
+		if task.ScheduledTurnState == "running" && (task.Status == taskcore.StatusAssigned || task.Status == taskcore.StatusInProgress || task.Status == taskcore.StatusBlocked) {
+			task.ScheduledTurnState = "waiting"
+			task.UpdatedAt = time.Now().UTC()
+		}
+		return nil
+	})
+}
+
+// FailStaleScheduledAssignment atomically retires an unstarted scheduler task.
+// A task claimed while reconciliation was running must remain untouched.
+func (s *Service) FailStaleScheduledAssignment(id, failure string) (taskcore.Task, error) {
+	if s == nil || s.core == nil {
+		return taskcore.Task{}, fmt.Errorf("task core service is not configured")
+	}
+	failure = strings.TrimSpace(failure)
+	if failure == "" {
+		return taskcore.Task{}, fmt.Errorf("error is required")
+	}
+	var result taskcore.Task
+	err := s.core.Mutate(id, func(snapshot *taskcore.Snapshot, _ func() (string, error)) error {
+		task := &snapshot.Root
+		if task.ID != id || task.CreatedBy != "scheduler" || task.AssignmentType != taskcore.AssignmentTypeAgent {
+			return taskcore.ErrTaskNotFound
+		}
+		if task.Status == taskcore.StatusAssigned && task.ScheduledTurnState == "pending" {
+			task.Status = taskcore.StatusFailed
+			task.Error = failure
+			task.Result = ""
+			task.CompletedAt = nil
+			task.UpdatedAt = time.Now().UTC()
+			snapshot.Events = append(snapshot.Events, taskcore.TaskEvent{Type: taskcore.EventTaskFailed, TaskID: id, ActorID: "scheduler", Summary: failure})
+		}
+		result = *task
+		return nil
+	})
+	return result, err
 }
 
 func (s *Service) Claim(input ClaimInput) (taskcore.Task, error) {

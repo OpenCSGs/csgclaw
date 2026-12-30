@@ -763,6 +763,16 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 	titleCtx, stopTaskTitles := context.WithCancel(ctx)
 	defer stopTaskTitles()
 	interactionCoordinator := csgclawinteraction.NewCoordinator(conversationEngine, participantSvc)
+	if interactionCoordinator != nil {
+		defer interactionCoordinator.Close()
+		interactionDir, err := config.DefaultScheduledTasksDir()
+		if err != nil {
+			return err
+		}
+		if err := interactionCoordinator.ConfigurePersistence(filepath.Join(interactionDir, "interactions.json")); err != nil {
+			return fmt.Errorf("load scheduled interactions: %w", err)
+		}
+	}
 	imAdapterSource, err := NewCSGClawAdapterSource(titleCtx, conversationEngine, svc, imSvc, imBus, participantSvc, workRegistry, participantBridge, interactionCoordinator, llmSvc)
 	if err != nil {
 		return err
@@ -871,6 +881,12 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 			participantBridge.SetScheduledTurnFailedHandler(agentTaskSvc.FailScheduledTurn)
 		}
 		scheduledTaskSvc, taskErr = NewScheduledTaskService(agentTaskSvc)
+		if taskErr == nil && scheduledTaskSvc != nil {
+			participantBridge.SetScheduledTurnHandlers(scheduledTaskSvc.BeginScheduledTurn, scheduledTaskSvc.EndScheduledTurn)
+			if interactionCoordinator != nil {
+				interactionCoordinator.SetScheduledWaitRecovery(scheduledTaskSvc.RecoverScheduledWait)
+			}
+		}
 	}()
 	go func() {
 		defer initWG.Done()
@@ -1608,11 +1624,15 @@ func newCSGClawAdapterSource(
 		execution.WithRoomContextProvider(participantBridge.RoomContext),
 		execution.WithWorkerTurnEndHandler(participantBridge.EndWorkerTurn),
 		execution.WithScheduledTurnFailedHandler(participantBridge.ScheduledTurnFailed),
+		execution.WithScheduledTurnLifecycle(participantBridge.BeginScheduledTurn, participantBridge.EndScheduledTurn),
 		execution.WithUnreadUpdates(imSvc.PendingAutonomousNotification, imSvc.AutonomousTaskThread),
 		execution.WithResourceInputProvider(participantBridge.ResourceInput),
 		execution.WithTaskRooms(imSvc.Room),
 		execution.WithAttachmentResolver(attachmentResolver),
 		execution.WithParticipantWorkReporter(workReporter),
+	}
+	if interactionCoordinator != nil {
+		adapterOptions = append(adapterOptions, execution.WithScheduledContinuationAdmitted(interactionCoordinator.AcknowledgeContinuation))
 	}
 	if registrar, ok := workReporter.(agentruntime.TurnControllerRegistrar); ok {
 		adapterOptions = append(adapterOptions, execution.WithTurnControllerRegistrar(registrar))
