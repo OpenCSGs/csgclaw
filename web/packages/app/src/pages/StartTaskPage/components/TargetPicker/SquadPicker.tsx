@@ -1,11 +1,20 @@
-import { ScionRepositoryPicker } from "@/components/business/TaskConfigurationToolbar/ScionRepositoryPicker";
-import { useScionAgents } from "@/hooks/useScionAgents";
-import { scionAgentStatus, scionCloudAgent, matchesScionAgent } from "@/models/scion";
+import { useScionGroupAgents } from "@/hooks/useScionAgents";
+import { scionAgentStatus, scionCloudAgent, matchesScionAgent, scionMemberAccess } from "@/models/scion";
 import { useRef, useState, type ReactNode } from "react";
 import { ArrowLeft } from "lucide-react";
 import { CloudBadge } from "@/components/business/CloudBadge";
 import { AgentAvatarContent } from "@/components/business/AgentAvatar";
-import { Button, Checkbox, Field, IconButton, InlineError, Select, TextInput, Tooltip } from "@/components/ui";
+import {
+  Button,
+  Checkbox,
+  Field,
+  IconButton,
+  InlineError,
+  Select,
+  StatusBadge,
+  TextInput,
+  Tooltip,
+} from "@/components/ui";
 import { agentRoleLabel } from "@/models/agents";
 import { isComposerKeyboardEventComposing } from "@/models/composer";
 import { localizeAPIError } from "@/shared/i18n";
@@ -31,7 +40,7 @@ export function SquadPicker({
   visibleAgents,
   initialMembers,
   initialLeader,
-  repository,
+  repository = "",
   query,
   onBack,
   naming,
@@ -48,9 +57,8 @@ export function SquadPicker({
   const [error, setError] = useState<unknown>();
   const [saving, setSaving] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
-  const [selectedRepo, setSelectedRepo] = useState(repository || "");
-  const remote = useScionAgents(selectedRepo, Boolean(selectedRepo));
-  const remoteAgents = selectedRepo ? (remote.data?.agents ?? []).map(scionCloudAgent) : [];
+  const remote = useScionGroupAgents(repository);
+  const remoteAgents = (remote.data?.agents ?? []).filter((agent) => agent.favorite).map(scionCloudAgent);
   const candidates = [
     ...visibleAgents,
     ...remoteAgents.filter((item) => item.scion && matchesScionAgent(item.scion, query)),
@@ -76,18 +84,13 @@ export function SquadPicker({
       });
       // A late response must not change the target after the picker was dismissed.
       if (!formRef.current) return;
-      if (created?.id) onChange({ kind: "team", id: created.id }, created, selectedRepo);
+      if (created?.id) onChange({ kind: "team", id: created.id }, created);
       else setError(new Error());
     } catch (cause) {
       setError(cause);
     } finally {
       setSaving(false);
     }
-  }
-
-  function changeRepository(repo: string) {
-    if (repo !== selectedRepo) setDraft((current) => current.filter((id) => !id.startsWith("scion_remote:")));
-    setSelectedRepo(repo);
   }
 
   const leaderPicker = (
@@ -118,16 +121,6 @@ export function SquadPicker({
           onClick={onBack}
         />
         <strong>{t("iaSquadEntry")}</strong>
-        {!naming && (
-          <ScionRepositoryPicker
-            compact
-            value={selectedRepo}
-            onBack={() => changeRepository("")}
-            onChange={changeRepository}
-            disabled={saving}
-            t={t}
-          />
-        )}
       </div>
       {children}
       <div className={styles.list}>
@@ -135,6 +128,7 @@ export function SquadPicker({
           {candidates.map((item) => {
             const { id, name, avatar } = item;
             const scion = "scion" in item ? item.scion : undefined;
+            const access = scion && scionMemberAccess(scion.agent_id, scion, repository, remote.eligible);
             const isLeader = id === leader?.id;
             return (
               <li key={id}>
@@ -160,7 +154,13 @@ export function SquadPicker({
                       <span className={styles.rowName}>{name}</span>
                       {scion && <CloudBadge label="Scion" />}
                     </span>
-                    <span className={styles.squadMeta}>{scion ? scion.canonical_name : t("iaSquadLocal")}</span>
+                    {access ? (
+                      <StatusBadge kind="compact" className={styles.accessBadge}>
+                        {t(access)}
+                      </StatusBadge>
+                    ) : (
+                      <span className={styles.squadMeta}>{scion ? scion.canonical_name : t("iaSquadLocal")}</span>
+                    )}
                   </span>
                   {isLeader ? (
                     <span className={classNames(styles.rowBadge, styles.squadLeaderBadge)}>{t("scionLeader")}</span>
@@ -175,12 +175,10 @@ export function SquadPicker({
           })}
         </ul>
         {missingMembers && !remote.isError && <InlineError role="alert">{t("iaSquadMembersMissing")}</InlineError>}
-        {selectedRepo && remote.isError ? (
+        {remote.isError && (repository || hasRemote) ? (
           <InlineError>{t("scionRegistryFailed")}</InlineError>
-        ) : selectedRepo && remote.isPending ? (
+        ) : remote.isPending ? (
           <p role="status">{t("loading")}</p>
-        ) : selectedRepo && !remoteAgents.length && !query ? (
-          <p className={styles.empty}>{t("scionRegistryEmpty")}</p>
         ) : !candidates.length ? (
           <p className={styles.empty}>{t("iaTargetEmpty")}</p>
         ) : null}
@@ -271,7 +269,7 @@ export function SquadPicker({
               size="sm"
               disabled={!canStart}
               title={members.length < 2 ? t("iaSquadEmpty") : undefined}
-              onClick={() => onChange({ kind: "squad", members, leader: leaderID }, undefined, selectedRepo)}
+              onClick={() => onChange({ kind: "squad", members, leader: leaderID })}
             >
               {t("iaSquadStart")}
             </Button>

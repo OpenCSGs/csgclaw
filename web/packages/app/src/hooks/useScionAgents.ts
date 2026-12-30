@@ -12,3 +12,16 @@ export function useScionAgents(repository = "", enabled = true) {
     refetchInterval: enabled ? 30000 : false,
   });
 }
+
+// Keep the full registry for existing members. Only favorites can be newly invited.
+export function useScionGroupAgents(repository = "", enabled = true) {
+  const registry = useScionAgents("", enabled);
+  const eligible = useScionAgents(repository, enabled && Boolean(repository));
+  return {
+    data: registry.data,
+    isPending: registry.isPending,
+    isSuccess: registry.isSuccess,
+    isError: registry.isError || eligible.isError,
+    eligible: repository && eligible.isSuccess ? eligible.data.agents : undefined,
+  };
+}

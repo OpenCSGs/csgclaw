@@ -42,16 +42,24 @@ export function CollaborationModeBadge({
     ? t(conversation.flow.kind === "pyramid" ? "flowPyramidShort" : "flowLinearShort")
     : "";
   const tooltip = flowLabel ? `${t(label)} · ${flowLabel}` : t(label);
+  const remoteCount = conversation.scion_remote_members?.length ?? 0;
   return (
-    <span className={styles.badge} data-mode={type} data-compact={compact || undefined} title={tooltip}>
-      {!compact ? <Icon size={12} aria-hidden="true" /> : null}
-      <span>{!compact && flowShort ? `Scion · ${flowShort}` : t(compact ? shortLabel : label)}</span>
-      {!compact && type === RoomTypes.autonomous ? (
-        <>
-          {" "}
-          <StatusBadge kind="compact">{t("collaborationExperimental")}</StatusBadge>
-        </>
-      ) : null}
-    </span>
+    <>
+      <span className={styles.badge} data-mode={type} data-compact={compact || undefined} title={tooltip}>
+        {!compact ? <Icon size={12} aria-hidden="true" /> : null}
+        <span>{!compact && flowShort ? `Scion · ${flowShort}` : t(compact ? shortLabel : label)}</span>
+        {!compact && type === RoomTypes.autonomous ? (
+          <>
+            {" "}
+            <StatusBadge kind="compact">{t("collaborationExperimental")}</StatusBadge>
+          </>
+        ) : null}
+      </span>
+      {!compact && remoteCount > 0 && (
+        <span className={styles.badge} data-remote-members>
+          {t("scionRemoteGroup", { count: remoteCount })}
+        </span>
+      )}
+    </>
   );
 }

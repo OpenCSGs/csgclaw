@@ -34,10 +34,12 @@ export function ScionFavorite({
   agent,
   t,
   onRemove,
+  compact,
 }: {
   agent: ScionRegistryAgent;
   t: TranslateFn;
   onRemove?: () => void;
+  compact?: boolean;
 }) {
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -74,7 +76,7 @@ export function ScionFavorite({
           onClick={agent.favorite ? openAgent : () => mutation.mutate()}
         >
           {!agent.favorite && <Plus size={14} aria-hidden="true" />}
-          {t(agent.favorite ? "agentPlazaOpen" : "scionInstall")}
+          {t(agent.favorite ? "agentPlazaOpen" : compact ? "agentPlazaAdd" : "scionInstall")}
         </Button>
       )}
     </>

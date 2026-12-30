@@ -48,7 +48,7 @@ export function useScionReferencePicker({
   const repository = roomRepository || chosenRepository || (repos.length === 1 ? repos[0] : "");
   const { references, loading, error } = useScionReferenceSearch(repository, open ? query : null, roomID);
   const choices =
-    open && !repository ? scionRepositoryChoices(repos, undefined, [], "", true).map(({ repo }) => repo) : [];
+    open && !repository ? scionRepositoryChoices(repos, undefined, [], "", "all").map(({ repo }) => repo) : [];
   const repositoryError = repositories.isError
     ? localizeAPIError(repositories.error, t, t("scionReferenceUnavailable"))
     : repositories.isSuccess && !repos.length

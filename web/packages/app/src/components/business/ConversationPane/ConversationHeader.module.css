@@ -78,6 +78,10 @@
 }
 
 .member-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
   color: var(--muted);
   font-size: var(--type-caption);
   line-height: 1.4;
@@ -540,6 +544,13 @@
 }
 
 @container chat-tools-layout (max-width: 520px) {
+  .titleLine:has([data-remote-members]) {
+    flex-wrap: wrap;
+    row-gap: var(--space-1);
+  }
+  .titleLine:has([data-remote-members]) .chat-title {
+    flex-basis: 100%;
+  }
   .chat-header .chat-title-bar:has([data-mode]) {
     flex-wrap: wrap;
     row-gap: var(--space-1);

@@ -56,11 +56,24 @@ vi.mock("@/api/scionRegistry", () => ({
         canonical_name: "acme/dev",
         display_name: "Remote Developer",
         created_by: "bob",
+        favorite: true,
         description: "",
         version_detail: {},
         intake: { state: "accepting" },
         capacity: { online_workers: 1, schedulable_slots: 1 },
         repo_scope_policy: { mode: "selected_repos", repos: [{ repo: "acme/demo" }] },
+      },
+      {
+        agent_id: "registry-only",
+        canonical_name: "acme/other",
+        display_name: "Registry Only",
+        created_by: "bob",
+        favorite: false,
+        description: "",
+        version_detail: {},
+        intake: { state: "accepting" },
+        capacity: { online_workers: 1, schedulable_slots: 1 },
+        repo_scope_policy: { mode: "namespace_all" },
       },
     ],
   }),
@@ -131,6 +144,7 @@ function setup(
     delayAgents?: boolean;
     historyState?: unknown;
     onHistoryState?: (state: unknown) => void;
+    onRoute?: (path: string) => void;
   } = {},
 ) {
   const create = vi.fn().mockResolvedValue(room);
@@ -189,6 +203,7 @@ function setup(
   function HistoryState() {
     const location = useLocation();
     options.onHistoryState?.(location.state);
+    options.onRoute?.(location.pathname + location.search);
     return null;
   }
   function renderPage(loaded: boolean) {
@@ -286,6 +301,10 @@ describe("task presets", () => {
     const user = userEvent.setup();
 
     expect(create).not.toHaveBeenCalled();
+    if (path.includes("team=")) {
+      await user.click(screen.getByRole("combobox", { name: createTranslator("zh")("scionRepo") }));
+      await user.click(await screen.findByRole("option", { name: "acme/demo" }));
+    }
     await user.click(screen.getByRole("button", { name: title }));
 
     await waitFor(() => expect(open).toHaveBeenCalledWith(room));
@@ -725,17 +744,25 @@ describe("StartTaskPage task preparation", () => {
       const user = userEvent.setup();
       setup(path);
       expect(list).not.toHaveBeenCalled();
-      await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
-      expect(list).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal), "");
-      await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
+      const group = path.includes("team=");
+      await user.click(screen.getByRole("combobox", { name: group ? "scionRepo" : "iaWorkdirTitle" }));
+      expect(list).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal), "", undefined);
+      if (!group) await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
       expect(fetchAppResources).not.toHaveBeenCalled();
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       expect(screen.getByRole("combobox", { name: "scionSearch" })).toHaveFocus();
       expect(screen.getByRole("option", { name: "acme/demo" })).toBeVisible();
-      await user.click(screen.getByRole("button", { name: "scionLocal" }));
-      expect(screen.getByRole("combobox", { name: "iaWorkdirSearch" })).toHaveFocus();
-      await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
-      expect(screen.getByRole("option", { name: "acme/demo" })).toBeVisible();
+      if (group) {
+        expect(screen.queryByRole("button", { name: "scionLocal" })).toBeNull();
+        const link = screen.getByRole("link", { name: "scionNewRepository" });
+        expect(link).toHaveAttribute("href", "https://scion.opencsg.com/");
+        expect(link).toHaveAttribute("target", "_blank");
+      } else {
+        await user.click(screen.getByRole("button", { name: "scionLocal" }));
+        expect(screen.getByRole("combobox", { name: "iaWorkdirSearch" })).toHaveFocus();
+        await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
+        expect(screen.getByRole("option", { name: "acme/demo" })).toBeVisible();
+      }
       expect(list).toHaveBeenCalledTimes(1);
 
       list.mockResolvedValueOnce({ repos: ["acme/new"], truncated: false });
@@ -745,6 +772,39 @@ describe("StartTaskPage task preparation", () => {
       expect(list).toHaveBeenCalledTimes(2);
     },
   );
+  it("puts the team's recently used repositories first and keeps the entire searchable list", async () => {
+    const user = userEvent.setup();
+    const list = vi.mocked(scionRepositories);
+    const response = { repos: ["acme/demo", "other/project", "org/tools"], owner: "team-history", truncated: false };
+    list.mockResolvedValueOnce(response);
+    setup("/new?team=team-1");
+    const picker = screen.getByRole("combobox", { name: "scionRepo" });
+    await user.click(picker);
+    await user.click(await screen.findByRole("option", { name: "other/project" }));
+    await user.click(picker);
+    await user.click(screen.getByRole("option", { name: "org/tools" }));
+    await user.click(picker);
+    const recent = screen.getByRole("group", { name: "scionRecentlyUsed" });
+    expect(
+      within(recent)
+        .getAllByRole("option")
+        .map((row) => row.textContent),
+    ).toEqual(["org/tools", "other/project"]);
+    expect(screen.getAllByRole("option")).toHaveLength(3);
+    expect(screen.getByRole("option", { name: "org/tools" })).toHaveAttribute("aria-selected", "true");
+    await user.type(screen.getByRole("combobox", { name: "scionSearch" }), "demo");
+    expect(screen.getByRole("option", { name: "acme/demo" })).toBeVisible();
+    expect(screen.queryByRole("group", { name: "scionRecentlyUsed" })).toBeNull();
+    await user.clear(screen.getByRole("combobox", { name: "scionSearch" }));
+    list.mockResolvedValueOnce({ ...response, repos: ["acme/demo", "other/project"] });
+    await user.click(screen.getByRole("button", { name: "scionRefresh" }));
+    await waitFor(() => expect(screen.queryByRole("option", { name: "org/tools" })).toBeNull());
+    expect(screen.getByRole("option", { name: "other/project" })).toBeVisible();
+    list.mockResolvedValueOnce({ ...response, owner: "another-account" });
+    await user.click(screen.getByRole("button", { name: "scionRefresh" }));
+    await screen.findByRole("option", { name: "org/tools" });
+    expect(screen.queryByRole("group", { name: "scionRecentlyUsed" })).toBeNull();
+  });
   it("limits the first view, searches beyond it, and remembers the selected repository for this account", async () => {
     const user = userEvent.setup();
     const repos = ["alpha/core10", "beta/core2", "alpha/core2", "org/app", "org/cli", "org/old"];
@@ -757,8 +817,7 @@ describe("StartTaskPage task preparation", () => {
     const list = vi.mocked(scionRepositories);
     list.mockResolvedValueOnce(response);
     const first = setup();
-    await user.click(screen.getByRole("button", { name: "taskQuickTeam" }));
-    await user.click(screen.getByRole("combobox", { name: "scionRepo" }));
+    await user.click(screen.getByRole("button", { name: "taskQuickScion" }));
     const active = await screen.findByRole("group", { name: "scionRecentlyActive" });
     expect(within(active).getAllByRole("option")).toHaveLength(5);
     expect(within(active).getAllByRole("option")[0]).toHaveAccessibleName("org/cli");
@@ -795,14 +854,13 @@ describe("StartTaskPage task preparation", () => {
     const list = vi.mocked(scionRepositories).mockClear().mockReturnValueOnce(pending);
     const user = userEvent.setup();
     setup("/new?team=team-1");
-    await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
+    await user.click(screen.getByRole("combobox", { name: "scionRepo" }));
     expect(list).toHaveBeenCalledTimes(1);
-    await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
-    expect(screen.getByText("scionWorking")).toBeVisible();
+    expect(await screen.findByText("scionWorking")).toBeVisible();
     expect(screen.getByRole("button", { name: "scionRefresh" })).toBeDisabled();
     expect(list.mock.calls[0][0].aborted).toBe(false);
     fail(new Error("offline"));
-    expect(await screen.findByRole("alert")).toHaveTextContent("scionRepositoryLoadFailed");
+    expect(await screen.findByText("scionRepositoryLoadFailed")).toHaveAttribute("role", "alert");
     expect(list).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole("button", { name: "scionRefresh" }));
     expect(await screen.findByRole("option", { name: "acme/demo" })).toBeVisible();
@@ -821,36 +879,35 @@ describe("StartTaskPage task preparation", () => {
       },
     });
     const user = userEvent.setup();
-    const directoryPicker = screen.getByRole("combobox", { name: "iaWorkdirTitle" });
-    await waitFor(() =>
-      expect(directoryPicker).toHaveTextContent(direct ? "acme/previous" : "driveCloudDrive · driveMountAll"),
-    );
-    const chooseRepo = async () => {
-      await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-      await user.type(await screen.findByPlaceholderText("scionSearch"), "demo");
-      await user.click(await screen.findByRole("option", { name: "acme/demo" }));
-    };
+    const directoryPicker = screen.getByRole("combobox", { name: direct ? "iaWorkdirTitle" : "scionRepo" });
+    await waitFor(() => expect(directoryPicker).toHaveTextContent(direct ? "acme/previous" : "scionChoose"));
     await user.click(directoryPicker);
-    const options = screen.getAllByRole("option");
-    const cloudOption = screen.getByRole("option", { name: "driveBrowseDirectories" });
-    const scionOption = screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" });
-    const manualOption = screen.getByRole("option", { name: "driveEnterPath" });
-    expect(options.indexOf(scionOption)).toBe(options.indexOf(cloudOption) + 1);
-    expect(options.indexOf(manualOption)).toBe(options.indexOf(scionOption) + 2);
-    expect(scionOption).toHaveTextContent(/^iaWorkdirCsgScionEntry$/);
-    expect(scionOption.querySelector("img")).toHaveAttribute("src", "icons/csgscion.svg");
-    await chooseRepo();
-    expect(screen.getByRole("combobox", { name: "scionRepo" })).toHaveTextContent("Scion · acme/demo");
+    if (direct) {
+      const options = screen.getAllByRole("option");
+      const cloudOption = screen.getByRole("option", { name: "driveBrowseDirectories" });
+      const scionOption = screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" });
+      const manualOption = screen.getByRole("option", { name: "driveEnterPath" });
+      expect(options.indexOf(scionOption)).toBe(options.indexOf(cloudOption) + 1);
+      expect(options.indexOf(manualOption)).toBe(options.indexOf(scionOption) + 2);
+      expect(scionOption).toHaveTextContent(/^iaWorkdirCsgScionEntry$/);
+      expect(scionOption.querySelector("img")).toHaveAttribute("src", "icons/csgscion.svg");
+      await user.click(scionOption);
+    } else {
+      expect(screen.queryByRole("combobox", { name: "iaWorkdirTitle" })).toBeNull();
+      expect(screen.queryByRole("option", { name: "driveBrowseDirectories" })).toBeNull();
+      expect(screen.queryByRole("option", { name: "driveEnterPath" })).toBeNull();
+    }
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.type(await screen.findByPlaceholderText("scionSearch"), "demo");
+    await user.click(await screen.findByRole("option", { name: "acme/demo" }));
+    expect(screen.getByRole("combobox", { name: direct ? "iaWorkdirTitle" : "scionRepo" })).toHaveTextContent(
+      direct ? "Scion · acme/demo" : "Scion · demo",
+    );
     expect(screen.queryByRole("combobox", { name: "collaborationMode" })).not.toBeInTheDocument();
     if (!direct) {
       expect(screen.getByText("scionStartCoordinator")).toBeVisible();
       expect(screen.queryByRole("combobox", { name: "flowPicker" })).not.toBeInTheDocument();
-      await user.click(screen.getByRole("combobox", { name: "scionRepo" }));
-      await user.click(screen.getByRole("button", { name: "scionLocal" }));
-      expect(screen.queryByRole("combobox", { name: "collaborationMode" })).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "scionTeamEntry" })).toBeVisible();
-      await chooseRepo();
+      expect(screen.queryByRole("button", { name: "scionTeamEntry" })).toBeNull();
     }
     expect(screen.getByPlaceholderText("scionInputPlaceholder")).toBeVisible();
     fireEvent.change(screen.getByRole("textbox", { name: direct ? "taskEntryPrompt" : "scionInputPlaceholder" }), {
@@ -938,33 +995,37 @@ describe("StartTaskPage task preparation", () => {
       openTab.mockRestore();
     }
   });
-  it.each(["team:team-1", 'squad:["u-worker"]', "solo"])(
-    "puts Scion first for %s without exposing legacy modes",
-    async (target) => {
-      const { create, open } = setup("/new", "test-model", { historyState: { draftSelection: { target } } });
-      const user = userEvent.setup();
-      const entry = screen.getByRole("button", { name: "scionTeamEntry" });
-      const directory = screen.getByRole("combobox", { name: "iaWorkdirTitle" });
-      expect(screen.queryByRole("button", { name: "taskQuickScion" })).not.toBeInTheDocument();
-      expect(entry.compareDocumentPosition(directory) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(screen.getByText("iaStartSubtitleRooms")).toBeVisible();
-      expect(screen.queryByRole("combobox", { name: "collaborationMode" })).not.toBeInTheDocument();
-      expect(screen.queryByText(/onDemandCollaboration|autonomousCollaboration/)).not.toBeInTheDocument();
-      await user.click(entry);
-      await user.click(await screen.findByRole("option", { name: "acme/demo" }));
-      expect(screen.getByRole("combobox", { name: "scionRepo" })).toHaveTextContent("acme/demo");
-      await user.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
-      await waitFor(() => expect(open).toHaveBeenCalled());
-      expect(create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: "scion",
-          scion_repository: "acme/demo",
-          is_direct: false,
-          member_ids: target === "solo" ? ["manager"] : ["manager", "worker"],
-        }),
-      );
-    },
-  );
+  it.each(["team:team-1", 'squad:["u-worker"]', "solo"])("requires a repository before starting %s", async (target) => {
+    const { create, open } = setup("/new", "test-model", { historyState: { draftSelection: { target } } });
+    const user = userEvent.setup();
+    const picker = screen.getByRole("combobox", { name: "scionRepo" });
+    expect(screen.getByRole("button", { name: "taskQuickScion" })).toBeVisible();
+    expect(screen.getByText("scionStartNeedsRepository")).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent("scionRepositoryRequired");
+    expect(screen.queryByRole("combobox", { name: "iaWorkdirTitle" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "collaborationMode" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "taskEntryEmptyRoom" })).toBeDisabled();
+    await user.type(screen.getByRole("textbox", { name: "scionInputPlaceholder" }), "Draft{Enter}");
+    expect(screen.getByRole("button", { name: "send" })).toBeDisabled();
+    expect(create).not.toHaveBeenCalled();
+    await user.click(picker);
+    await user.click(await screen.findByRole("option", { name: "acme/demo" }));
+    expect(picker).toHaveTextContent("Scion · demo");
+    expect(picker).toHaveAccessibleDescription("Scion · acme/demo");
+    expect(screen.getByRole("textbox", { name: "scionInputPlaceholder" })).toHaveValue("Draft");
+    expect(screen.getByRole("button", { name: "send" })).toBeEnabled();
+    expect(screen.queryByText("scionRepositoryRequired")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
+    await waitFor(() => expect(open).toHaveBeenCalled());
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "scion",
+        scion_repository: "acme/demo",
+        is_direct: false,
+        member_ids: target === "solo" ? ["manager"] : ["manager", "worker"],
+      }),
+    );
+  });
 
   it.each([
     ["u-worker", "Please review"],
@@ -977,8 +1038,7 @@ describe("StartTaskPage task preparation", () => {
       workerName: "QA Reviewer",
     });
     const user = userEvent.setup();
-    await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
-    await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
+    await user.click(screen.getByRole("combobox", { name: "scionRepo" }));
     await user.click(await screen.findByRole("option", { name: "acme/demo" }));
     await user.type(screen.getByRole("textbox", { name: "scionInputPlaceholder" }), prompt);
     await user.click(screen.getByRole("button", { name: "send" }));
@@ -996,10 +1056,11 @@ describe("StartTaskPage task preparation", () => {
     const { create } = setup();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "taskQuickTeam" }));
-    await user.click(screen.getByRole("combobox", { name: "scionRepo" }));
-    await user.click(await screen.findByRole("option", { name: "acme/demo" }));
+    expect(within(screen.getByRole("dialog")).queryByRole("combobox", { name: "iaWorkdirTitle" })).toBeNull();
     await user.click(await screen.findByRole("checkbox", { name: "Remote Developer" }));
     await user.click(screen.getByRole("button", { name: "iaSquadStart" }));
+    await user.click(screen.getByRole("combobox", { name: "scionRepo" }));
+    await user.click(await screen.findByRole("option", { name: "acme/demo" }));
     await user.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1023,14 +1084,14 @@ describe("StartTaskPage task preparation", () => {
     await user.click(screen.getByRole("combobox", { name: "scionLeader" }));
     await user.click(screen.getByRole("option", { name: "Worker" }));
     await user.click(screen.getByRole("checkbox", { name: "Manager" }));
-    await user.click(screen.getByRole("combobox", { name: "scionRepo" }));
-    await user.click(await screen.findByRole("option", { name: "acme/demo" }));
     await user.click(await screen.findByRole("checkbox", { name: "Remote Developer" }));
     expect(screen.getByRole("img", { name: "Remote Developer" })).toBeVisible();
     await user.click(screen.getByRole("combobox", { name: "scionLeader" }));
     expect(screen.queryByRole("option", { name: "Remote Developer" })).toBeNull();
     await user.keyboard("{Escape}");
     await user.click(screen.getByRole("button", { name: "iaSquadStart" }));
+    await user.click(screen.getByRole("combobox", { name: "scionRepo" }));
+    await user.click(await screen.findByRole("option", { name: "acme/demo" }));
     first.unmount();
 
     const { create } = setup("/new", "test-model", { historyState });
@@ -1050,6 +1111,30 @@ describe("StartTaskPage task preparation", () => {
       }),
     );
   });
+  it("requires a repository for a mixed collaboration", async () => {
+    const { create } = setup("/new", "");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "taskQuickTeam" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Remote Developer" }));
+    expect(screen.queryByRole("checkbox", { name: "Registry Only" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "iaSquadStart" }));
+    expect(screen.getByRole("button", { name: "taskEntryEmptyRoom" })).toBeDisabled();
+    expect(create).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("combobox", { name: "scionRepo" }));
+    await user.click(await screen.findByRole("option", { name: "acme/demo" }));
+    await user.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          coordinator_id: "manager",
+          type: "scion",
+          member_ids: ["manager"],
+          scion_remote_members: [{ agent_id: "remote-dev" }],
+        }),
+      ),
+    );
+    expect(create.mock.calls[0][0].scion_repository).toBe("acme/demo");
+  });
   it("keeps the selected repository and sends remote IDs separately from local members", async () => {
     const { create } = setup();
     const user = userEvent.setup();
@@ -1058,8 +1143,9 @@ describe("StartTaskPage task preparation", () => {
     await user.click(screen.getByRole("button", { name: "taskQuickTeam" }));
     await user.click(screen.getByRole("checkbox", { name: "Worker" }));
     await user.click(await screen.findByRole("checkbox", { name: "Remote Developer" }));
+    expect(screen.queryByRole("checkbox", { name: "Registry Only" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "iaSquadStart" }));
-    expect(screen.getByRole("combobox", { name: "scionRepo" })).toHaveTextContent("acme/demo");
+    expect(screen.getByRole("combobox", { name: "scionRepo" })).toHaveTextContent("Scion · demo");
     await user.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1071,7 +1157,7 @@ describe("StartTaskPage task preparation", () => {
       }),
     );
   });
-  it("returns focus to the entry that opened the repository picker and keeps the squad open", async () => {
+  it("returns focus to the entry that opened the repository picker", async () => {
     const user = userEvent.setup();
     setup();
     const quick = screen.getByRole("button", { name: "taskQuickScion" });
@@ -1080,11 +1166,7 @@ describe("StartTaskPage task preparation", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(quick).toHaveFocus());
     await user.click(screen.getByRole("button", { name: "taskQuickTeam" }));
-    const picker = screen.getByRole("combobox", { name: "scionRepo" });
-    await user.click(picker);
-    await screen.findByRole("option", { name: "acme/demo" });
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(picker).toHaveFocus());
+    expect(within(screen.getByRole("dialog")).queryByRole("combobox", { name: "scionRepo" })).toBeNull();
     expect(screen.getByRole("combobox", { name: "scionLeader" })).toHaveTextContent("Manager");
     expect(screen.getByRole("checkbox", { name: "Worker" })).toBeVisible();
   });
@@ -1112,51 +1194,38 @@ describe("StartTaskPage task preparation", () => {
         member_ids: ["manager", "worker"],
       }),
     );
-    expect(create.mock.calls[0][0]).not.toHaveProperty("scion_remote_members");
+    expect(create.mock.calls[0][0].scion_remote_members).toEqual([{ agent_id: "remote-dev" }]);
   });
 
-  it("uses the Manager for local collaboration even with a different saved leader", async () => {
+  it("keeps the selected Scion leader without a repository", async () => {
     const user = userEvent.setup();
     const { create } = setup("/new", "test-model", {
       historyState: { draftSelection: { target: 'squad:{"members":["u-manager","u-worker"],"leader":"u-worker"}' } },
     });
-    expect(screen.getByText("scionLocalLeaderHint")).toBeVisible();
+    expect(screen.getByText("scionStartNeedsRepository")).toBeVisible();
+    await user.click(screen.getByRole("combobox", { name: "scionRepo" }));
+    await user.click(await screen.findByRole("option", { name: "acme/demo" }));
     await user.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({
-        type: "on_demand",
-        manager_id: "manager",
+        type: "scion",
+        coordinator_id: "worker",
         member_ids: ["manager", "worker"],
       }),
     );
-    expect(create.mock.calls[0][0]).not.toHaveProperty("coordinator_id");
-    expect(create.mock.calls[0][0]).not.toHaveProperty("scion_repository");
+    expect(create.mock.calls[0][0].scion_repository).toBe("acme/demo");
   });
 
-  it("keeps local collaboration available after cancelling the Scion picker", async () => {
-    vi.mocked(sendMessageRequest).mockResolvedValue({} as never);
-    const { create, open } = setup("/new?team=team-1");
+  it("keeps the team in preparation after cancelling the repository picker", async () => {
+    const { create } = setup("/new?team=team-1");
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "scionTeamEntry" }));
+    const choose = screen.getByRole("button", { name: "scionChoose" });
+    await user.click(choose);
     await screen.findByRole("option", { name: "acme/demo" });
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.getByRole("button", { name: "scionTeamEntry" })).toHaveFocus());
-    expect(screen.queryByRole("combobox", { name: "collaborationMode" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
-    await waitFor(() => expect(open).toHaveBeenCalled());
-    expect(create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        auto_title: false,
-        is_direct: false,
-        type: "on_demand",
-        manager_id: "manager",
-        member_ids: ["manager", "worker"],
-        source_team_id: "team-1",
-        configuration: undefined,
-      }),
-    );
-    expect(create.mock.calls[0][0]).not.toHaveProperty("scion_repository");
-    expect(sendMessageRequest).not.toHaveBeenCalled();
+    await waitFor(() => expect(choose).toHaveFocus());
+    expect(screen.getByRole("button", { name: "taskEntryEmptyRoom" })).toBeDisabled();
+    expect(create).not.toHaveBeenCalled();
   });
   it("keeps configuration failure in preparation without creating an unusable conversation", async () => {
     const { create } = setup("/new", "");
@@ -1195,13 +1264,16 @@ describe("new task member mentions", () => {
 
   it("shows the Manager display name in the target picker and submits participant mentions by ID", async () => {
     const user = userEvent.setup();
-    setup("/new?team=team-1", "test-model", { managerDisplayName: "Atlas" });
+    setup("/new?team=team-1", "test-model", {
+      managerDisplayName: "Atlas",
+      historyState: { draftSelection: { scionRepo: "acme/demo" } },
+    });
     await user.click(screen.getByRole("button", { name: /iaTargetLabel/ }));
     await user.type(screen.getByRole("textbox", { name: "iaTargetSearch" }), "Atlas");
     expect(screen.getByText("Atlas", { exact: true })).toBeVisible();
     await user.keyboard("{Escape}");
 
-    const editor = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+    const editor = screen.getByRole("textbox", { name: "scionInputPlaceholder" });
     await user.type(editor, "@Atl");
     await user.keyboard("{Enter}");
     expect(editor).toHaveValue("@Atlas ");
@@ -1237,19 +1309,25 @@ describe("new task member mentions", () => {
     ["Atlas", "@Manager review", '<at user_id="manager">Manager</at> review'],
   ])("handles pasted mentions with Manager display name %s and text %s", async (managerDisplayName, paste, content) => {
     const user = userEvent.setup();
-    setup("/new?team=team-1", "test-model", { managerDisplayName });
-    await user.click(screen.getByRole("textbox", { name: "taskEntryPrompt" }));
+    setup("/new?team=team-1", "test-model", {
+      managerDisplayName,
+      historyState: { draftSelection: { scionRepo: "acme/demo" } },
+    });
+    await user.click(screen.getByRole("textbox", { name: "scionInputPlaceholder" }));
     await user.paste(paste);
-    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+    await user.click(screen.getByRole("button", { name: "send" }));
     await waitFor(() => expect(sendMessageRequest).toHaveBeenCalledWith(expect.objectContaining({ content })));
   });
 
   it("preserves the exact Unicode spelling of a pasted canonical name", async () => {
     const user = userEvent.setup();
-    setup("/new?team=team-1", "test-model", { workerName: "İpek" });
-    await user.click(screen.getByRole("textbox", { name: "taskEntryPrompt" }));
+    setup("/new?team=team-1", "test-model", {
+      workerName: "İpek",
+      historyState: { draftSelection: { scionRepo: "acme/demo" } },
+    });
+    await user.click(screen.getByRole("textbox", { name: "scionInputPlaceholder" }));
     await user.paste("@İpek review");
-    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+    await user.click(screen.getByRole("button", { name: "send" }));
     await waitFor(() =>
       expect(sendMessageRequest).toHaveBeenCalledWith(
         expect.objectContaining({ content: '<at user_id="worker">İpek</at> review' }),
@@ -1309,10 +1387,10 @@ describe("new task member mentions", () => {
     }
   });
 
-  it.each(["click", "keyboard"])("retries a failed shared directory request via %s", async (activation) => {
+  it.each(["click", "keyboard"])("retries a failed directory request via %s", async (activation) => {
     vi.mocked(fetchWorkspaceDirectory).mockRejectedValue(new Error("unreadable"));
     try {
-      setup("/new?team=team-1", "test-model", { configuration: { workspace_dir: "/shared-project" } });
+      setup("/new", "test-model", { configuration: { workspace_dir: "/shared-project" } });
       const user = userEvent.setup();
       const editor = screen.getByRole("textbox", { name: "taskEntryPrompt" });
       await user.type(editor, "@");
@@ -1336,7 +1414,7 @@ describe("new task member mentions", () => {
     }
   });
 
-  it("sends a local group workspace mention without a managed attachment", async () => {
+  it("sends a local workspace mention without a managed attachment", async () => {
     vi.stubGlobal("csgclawDesktop", { getFilePath: () => "" });
     vi.mocked(fetchWorkspaceDirectory).mockResolvedValue({
       absolute_path: "/shared-project",
@@ -1346,7 +1424,7 @@ describe("new task member mentions", () => {
       vi.mocked(sendMessageRequest)
         .mockClear()
         .mockResolvedValue({} as never);
-      setup("/new?team=team-1", "test-model", { configuration: { workspace_dir: "/shared-project" } });
+      setup("/new", "test-model", { configuration: { workspace_dir: "/shared-project" } });
       const user = userEvent.setup();
       await user.type(screen.getByRole("textbox", { name: "taskEntryPrompt" }), "Read @probe");
       await screen.findByRole("option", { name: /probe.docx/ });
@@ -1364,28 +1442,23 @@ describe("new task member mentions", () => {
     }
   });
 
-  it("groups team members and files from the selected shared workspace", async () => {
-    vi.mocked(fetchWorkspaceDirectory).mockResolvedValue({
-      entries: [{ name: "guide.md", path: "guide.md", type: "file" }],
-    });
-    try {
-      setup("/new?team=team-1", "test-model", { configuration: { workspace_dir: "/shared-project" } });
-      const user = userEvent.setup();
-      const editor = screen.getByRole("textbox", { name: "taskEntryPrompt" });
-      await user.type(editor, "@");
-      expect(screen.getByText("chatMentionPeople")).toBeVisible();
-      expect(await screen.findByText("chatMentionFiles")).toBeVisible();
-      expect(screen.getByRole("option", { name: /guide.md/ })).toBeVisible();
-      expect(fetchWorkspaceDirectory).toHaveBeenCalledWith("u-manager", "", expect.anything(), "", "/shared-project");
-    } finally {
-      vi.mocked(fetchWorkspaceDirectory).mockResolvedValue({ entries: [] });
-    }
+  it("ignores an old local workspace when preparing a team draft", async () => {
+    vi.mocked(fetchWorkspaceDirectory).mockClear();
+    setup("/new?team=team-1", "test-model", { configuration: { workspace_dir: "/shared-project" } });
+    const user = userEvent.setup();
+    await user.type(screen.getByRole("textbox", { name: "scionInputPlaceholder" }), "@");
+    expect(screen.getByRole("option", { name: /Manager/ })).toBeVisible();
+    expect(fetchWorkspaceDirectory).not.toHaveBeenCalled();
+    expect(screen.queryByText("chatMentionFiles")).toBeNull();
   });
 
   it("selects a team member without submitting and sends a structured participant reference", async () => {
     const user = userEvent.setup();
-    const { create, open } = setup("/new?team=team-1", "test-model", { workerName: "测试工程师 Linda" });
-    const editor = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+    const { create, open } = setup("/new?team=team-1", "test-model", {
+      workerName: "测试工程师 Linda",
+      historyState: { draftSelection: { scionRepo: "acme/demo" } },
+    });
+    const editor = screen.getByRole("textbox", { name: "scionInputPlaceholder" });
     await user.type(editor, "请 @");
     expect(screen.getByRole("option", { name: /Manager/ })).toBeVisible();
     expect(screen.queryByRole("option", { name: /Outside team/ })).not.toBeInTheDocument();
@@ -1425,7 +1498,7 @@ describe("new task member mentions", () => {
   it("dismisses the picker with Escape and avoids selecting or sending during IME composition", async () => {
     const user = userEvent.setup();
     const { create } = setup("/new?team=team-1");
-    const editor = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+    const editor = screen.getByRole("textbox", { name: "scionInputPlaceholder" });
     await user.type(editor, "@");
     fireEvent.keyDown(editor, { key: "Enter", isComposing: true });
     expect(editor).toHaveValue("@");
@@ -1555,56 +1628,52 @@ it("hides the empty-draft placeholder while a resource is attached and restores 
   expect(editor).toHaveAttribute("placeholder", "iaStartComposerPlaceholder");
 });
 
-describe("collaboration directory selection", () => {
-  it.each([undefined, "/shared-project"])(
-    "shows the directory intent submitted at creation (%s)",
-    async (workspace_dir) => {
-      const { create, open } = setup("/new?team=team-1", "test-model", {
-        managerDirectory: "/manager-private",
-        configuration: { workspace_dir },
-      });
-      fireEvent.focus(screen.getByLabelText("iaWorkdirTitle"));
-      const tooltip = await screen.findByRole("tooltip");
-      expect(tooltip).toHaveTextContent(workspace_dir || "collaborationWorkdirAutomaticHint");
-      expect(tooltip).not.toHaveTextContent("/manager-private");
-      fireEvent.change(screen.getByRole("textbox", { name: "taskEntryPrompt" }), {
-        target: { value: "Check directory" },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "taskEntryStart" }));
-      await waitFor(() => expect(open).toHaveBeenCalled());
-      expect(create).toHaveBeenCalledWith(expect.objectContaining({ configuration: { workspace_dir } }));
-    },
-  );
-
-  it("keeps a retry key until the requested shared directory changes", async () => {
+describe("collaboration repository selection", () => {
+  it("keeps a retry key until the selected repository changes", async () => {
     const user = userEvent.setup();
     const { create, open } = setup("/new?team=team-1", "test-model", { managerDirectory: "/manager-private" });
-    await user.type(screen.getByRole("textbox", { name: "taskEntryPrompt" }), "Check directory");
+    const picker = screen.getByRole("combobox", { name: "scionRepo" });
+    await user.click(picker);
+    await user.click(await screen.findByRole("option", { name: "acme/demo" }));
+    await user.type(screen.getByRole("textbox", { name: "scionInputPlaceholder" }), "Check repository");
     create.mockRejectedValueOnce(new Error("response lost")).mockRejectedValueOnce(new Error("response lost"));
-    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+    await user.click(screen.getByRole("button", { name: "send" }));
     await screen.findByRole("alert");
-    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+    await user.click(screen.getByRole("button", { name: "send" }));
     await screen.findByRole("alert");
     expect(create.mock.calls[1][0].client_request_id).toBe(create.mock.calls[0][0].client_request_id);
-    await user.click(screen.getByRole("combobox", { name: "iaWorkdirTitle" }));
-    await user.click(screen.getByRole("option", { name: "driveEnterPath" }));
-    await user.type(screen.getByRole("textbox", { name: "taskConfigurationDirectoryPath" }), "/shared-project");
-    await user.click(screen.getByRole("button", { name: "taskConfigurationApply" }));
-    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+    await user.click(picker);
+    await user.click(await screen.findByRole("option", { name: "other/project" }));
+    await user.click(screen.getByRole("button", { name: "send" }));
     await waitFor(() => expect(open).toHaveBeenCalled());
     expect(create.mock.calls[2][0].client_request_id).not.toBe(create.mock.calls[0][0].client_request_id);
-    expect(create.mock.calls[2][0].configuration).toEqual({ workspace_dir: "/shared-project" });
+    expect(create.mock.calls[2][0].scion_repository).toBe("other/project");
+    expect(create.mock.calls[2][0].configuration).toBeUndefined();
   });
 });
 
 describe("cloud task targets", () => {
-  it("starts a text task through the selected Scion registration", async () => {
+  it.each(["", "acme/demo"])("starts a Scion text task with the chosen directory (%s)", async (repository) => {
     const { create, open } = setup("/new?cloud=scion_remote%3Aremote-dev", "");
     const user = userEvent.setup();
     vi.mocked(sendMessageRequest).mockResolvedValue({} as never);
-    expect(await screen.findByText("scionRepo · acme/demo")).toBeVisible();
+    await screen.findByText("scionChatHint");
+    const directory = screen.getByRole("combobox", { name: "iaWorkdirTitle" });
+    expect(directory).toHaveTextContent("iaWorkdirDefault");
+    expect(screen.queryByRole("combobox", { name: "scionRepo" })).toBeNull();
     expect(screen.queryByLabelText("addAttachment")).not.toBeInTheDocument();
     await user.type(screen.getByRole("textbox", { name: "taskEntryPrompt" }), "hello");
+    if (repository) {
+      vi.mocked(scionRepositories).mockResolvedValueOnce({ repos: [repository], truncated: false, owner: "alice" });
+      await user.click(directory);
+      await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
+      expect(await screen.findByRole("option", { name: repository })).toBeVisible();
+      expect(scionRepositories).toHaveBeenLastCalledWith(expect.any(AbortSignal), "", "remote-dev");
+      expect(screen.queryByRole("option", { name: "other/project" })).toBeNull();
+      await user.click(screen.getByRole("option", { name: repository }));
+      expect(screen.getByRole("textbox", { name: "taskEntryPrompt" })).toHaveValue("hello");
+    }
+    expect(screen.queryByRole("button", { name: "clearDraft" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
     await user.click(await screen.findByRole("button", { name: "cloudPrivacyContinue" }));
     await waitFor(() => expect(open).toHaveBeenCalledWith(room));
@@ -1613,7 +1682,7 @@ describe("cloud task targets", () => {
         type: "free",
         is_direct: true,
         member_ids: [],
-        cloud_agent: { provider: "scion", repository: "acme/demo", agent_id: "remote-dev", connection_id: "" },
+        cloud_agent: { provider: "scion", repository, agent_id: "remote-dev", connection_id: "" },
       }),
     );
   });
@@ -1741,13 +1810,28 @@ describe("cloud task targets", () => {
     expect(localStorage.getItem(CLOUD_ATTACHMENT_CONSENT_STORAGE_KEY)).toBe("true");
   });
 
+  it.each([true, false])("opens the agent plaza from the cloud tab (has agents = %s)", async (hasAgents) => {
+    const { listScionAgents } = await import("@/api/scionRegistry");
+    if (!hasAgents) vi.mocked(listScionAgents).mockResolvedValueOnce({ owner: "alice", agents: [] });
+    const onRoute = vi.fn();
+    setup("/new", "test-model", { onRoute });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /iaTargetLabel/ }));
+    await user.click(await screen.findByRole("radio", { name: `agentPlazaCloud ${hasAgents ? 1 : 0}` }));
+    const summon = screen.getByRole("link", { name: "iaTargetOpenCloudPlaza" });
+    expect(summon).toHaveAttribute("href", "/agents?tab=plaza");
+    await user.click(summon);
+    expect(onRoute).toHaveBeenLastCalledWith("/agents?tab=plaza");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("finds a cloud agent by publisher and description but excludes it from local squads", async () => {
     localStorage.setItem(CLOUD_AGENTS_STORAGE_KEY, JSON.stringify(cloudAgentFixture));
     vi.mocked(fetchRelayCatalog).mockResolvedValue([...cloudAgentFixture]);
     setup();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /iaTargetLabel/ }));
-    await user.click(await screen.findByRole("radio", { name: "agentPlazaCloud 1" }));
+    await user.click(await screen.findByRole("radio", { name: "agentPlazaCloud 2" }));
     const search = screen.getByRole("textbox", { name: "iaTargetSearch" });
     for (const term of ["agentichub", "风险等级", "OpenCSG"]) {
       fireEvent.change(search, { target: { value: term } });
@@ -1757,7 +1841,8 @@ describe("cloud task targets", () => {
     await user.click(screen.getByRole("radio", { name: /iaTargetGroupTeams/ }));
     await user.click(screen.getByRole("button", { name: "iaSquadEntry" }));
     expect(screen.queryByText("合同条款审阅")).not.toBeInTheDocument();
-    expect(screen.getAllByRole("checkbox")).toHaveLength(3);
+    expect(await screen.findByRole("checkbox", { name: "Remote Developer" })).toBeVisible();
+    expect(screen.getByText("scionNoRepositoryBound")).toBeVisible();
   });
 
   it("keeps an offline cloud agent visible and unavailable for selection", async () => {
@@ -2116,7 +2201,7 @@ describe("start task targets", () => {
     const user = userEvent.setup();
     setup("/new", "test-model", { locale: "zh", managerDisplayName: "Atlas" });
     await user.click(screen.getByRole("button", { name: /这件事交给谁/ }));
-    await user.click(screen.getByRole("radio", { name: "智能体 3" }));
+    await user.click(screen.getByRole("radio", { name: "智能体 4" }));
     expect(screen.queryByText("Team")).not.toBeInTheDocument();
     const search = screen.getByRole("textbox", { name: "搜索名字、简介或角色" });
     for (const query of ["DATA", "领域"]) {
@@ -2137,6 +2222,8 @@ describe("start task targets", () => {
 
   it("does not show team shortcuts or stale teams until the agents arrive", async () => {
     const user = userEvent.setup();
+    const { listScionAgents } = await import("@/api/scionRegistry");
+    vi.mocked(listScionAgents).mockResolvedValueOnce({ owner: "alice", agents: [] });
     const { loadAgents } = setup("/new", "test-model", { delayAgents: true });
     expect(screen.getByRole("button", { name: /iaTargetLabel.*iaTargetEmptyAll/ })).toBeVisible();
     await openPicker(user);
@@ -2166,7 +2253,7 @@ describe("start task targets", () => {
     await user.click(screen.getByRole("button", { name: "iaSquadStart" }));
     expect(screen.getByRole("button", { name: /iaTargetLabel.*iaSquadChip/ })).toBeVisible();
     expect(first.onCreateTeam).not.toHaveBeenCalled();
-    const editor = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+    const editor = screen.getByRole("textbox", { name: "scionInputPlaceholder" });
     expect(editor).toHaveAttribute("placeholder", "iaStartPlaceholderTeam");
     await user.type(editor, "review");
     window.dispatchEvent(new Event("pagehide"));
@@ -2178,18 +2265,20 @@ describe("start task targets", () => {
     expect(screen.getByRole("checkbox", { name: "Worker" })).toBeChecked();
     await user.click(screen.getByRole("button", { name: "iaSquadBack" }));
     await user.keyboard("{Escape}");
-    const restored = screen.getByRole("textbox", { name: "taskEntryPrompt" });
+    const restored = screen.getByRole("textbox", { name: "scionInputPlaceholder" });
     expect(restored).toHaveValue("review");
     await user.type(restored, " @Wor");
     await user.keyboard("{Enter}");
     expect(restored).toHaveValue("review @Worker ");
-    await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
+    await user.click(screen.getByRole("combobox", { name: "scionRepo" }));
+    await user.click(await screen.findByRole("option", { name: "acme/demo" }));
+    await user.click(screen.getByRole("button", { name: "send" }));
     await waitFor(() => expect(open).toHaveBeenCalledWith(room));
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({
         is_direct: false,
-        type: "on_demand",
-        manager_id: "manager",
+        type: "scion",
+        coordinator_id: "manager",
         member_ids: ["manager", "worker"],
         source_team_id: undefined,
       }),
@@ -2205,14 +2294,14 @@ describe("start task targets", () => {
     const { create } = setup("/new", "test-model", {
       historyState: { draftSelection: { target: 'squad:["u-worker","u-missing"]' } },
     });
-    await user.click(screen.getByRole("button", { name: "scionTeamEntry" }));
+    await user.click(screen.getByRole("combobox", { name: "scionRepo" }));
     await user.click(await screen.findByRole("option", { name: "acme/demo" }));
     await user.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
     expect(await screen.findByText("iaSquadMembersMissing")).toBeVisible();
     expect(create).not.toHaveBeenCalled();
   });
 
-  it("keeps the leader when saving a team and changing the repository clears only remote members", async () => {
+  it("keeps the leader and remote member when changing the repository", async () => {
     const user = userEvent.setup();
     const { onCreateTeam } = setup();
     onCreateTeam.mockResolvedValueOnce({
@@ -2225,12 +2314,15 @@ describe("start task targets", () => {
     await user.click(screen.getByRole("checkbox", { name: "Worker" }));
     await user.click(screen.getByRole("combobox", { name: "scionLeader" }));
     await user.click(screen.getByRole("option", { name: "Worker" }));
-    await user.click(screen.getByRole("combobox", { name: "scionRepo" }));
-    await user.click(await screen.findByRole("option", { name: "acme/demo" }));
     await user.click(await screen.findByRole("checkbox", { name: "Remote Developer" }));
+    await user.click(screen.getByRole("button", { name: "iaSquadStart" }));
     await user.click(screen.getByRole("combobox", { name: "scionRepo" }));
-    await user.click(screen.getByRole("option", { name: "other/project" }));
-    expect(await screen.findByRole("checkbox", { name: "Remote Developer" })).not.toBeChecked();
+    await user.click(await screen.findByRole("option", { name: "other/project" }));
+    await openSquad(user);
+    const remote = await screen.findByRole("checkbox", { name: "Remote Developer" });
+    expect(remote).toBeChecked();
+    expect(screen.getByRole("button", { name: "iaSquadSaveTeam" })).toBeDisabled();
+    await user.click(remote);
     await user.click(screen.getByRole("button", { name: "iaSquadSaveTeam" }));
     expect(screen.getByRole("combobox", { name: "scionLeader" })).toHaveTextContent("Worker");
     await user.type(screen.getByRole("textbox", { name: "teamNameLabel" }), "Review");
@@ -2272,7 +2364,7 @@ describe("start task targets", () => {
     });
     expect(await screen.findByRole("button", { name: /iaTargetLabel.*Review/ })).toBeVisible();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "scionTeamEntry" }));
+    await user.click(screen.getByRole("combobox", { name: "scionRepo" }));
     await user.click(await screen.findByRole("option", { name: "acme/demo" }));
     await user.click(screen.getByRole("button", { name: "taskEntryEmptyRoom" }));
     expect(create).toHaveBeenCalledWith(
@@ -2831,7 +2923,7 @@ it("creates a project, then selects its new subfolder for the conversation", asy
   );
 });
 
-it.each(["/new?agent=u-worker", "/new?team=team-1"])(
+it.each(["/new?agent=u-worker", "/new?agent=u-manager"])(
   "uses the signed-in account’s personal drive in the new conversation at %s",
   async (path) => {
     const { create } = setup(path, "test-model", {

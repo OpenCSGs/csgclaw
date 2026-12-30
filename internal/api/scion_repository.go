@@ -7,11 +7,15 @@ import (
 	"fmt"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
+	"time"
 
 	"csgclaw/internal/apitypes"
+	"csgclaw/internal/apps"
 	"csgclaw/internal/scion/publication"
 	"csgclaw/internal/taskcore"
+	"golang.org/x/sync/errgroup"
 )
 
 type scionRefs = publication.Refs
@@ -56,7 +60,8 @@ func (h *Handler) handleScionRepositories(w http.ResponseWriter, r *http.Request
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	ctx := r.Context()
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
 	c, owner, err := h.connectScionAccount(ctx, apitypes.Room{})
 	if errors.Is(err, errScionAccountRequired) {
 		writeCodedAPIError(w, http.StatusUnauthorized, "scion_account_required", err.Error())
@@ -106,9 +111,63 @@ func (h *Handler) handleScionRepositories(w http.ResponseWriter, r *http.Request
 		}
 		activity[name] = max(activity[name], item.LastActivity)
 	}
+	if id := r.URL.Query().Get("agent_id"); id != "" {
+		repos, err = scionChatRepositories(ctx, c, id, repos)
+		if err != nil {
+			scionRegistryError(w, err)
+			return
+		}
+		// Only return activity for repositories the agent may actually use.
+		for name := range activity {
+			if !slices.Contains(repos, name) {
+				delete(activity, name)
+			}
+		}
+	}
 	writeJSON(w, 200, map[string]any{
 		"repos": repos, "truncated": result.Truncated, "owner": owner, "last_activity_ms": activity,
 	})
+}
+
+// Narrow the caller's repository list by the agent's published scope before
+// checking live eligibility. Grants and cross-namespace shares can change.
+func scionChatRepositories(ctx context.Context, c scionClient, id string, repos []string) ([]string, error) {
+	agents, err := registryAgents(ctx, c, "")
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(agents, func(a registryAgent) bool { return a.ID == id })
+	if i < 0 {
+		return nil, errors.New("Scion agent unavailable")
+	}
+	a := agents[i]
+	p := apps.ScionPublication{Name: a.Name, Scope: a.Scope.Mode}
+	for _, item := range a.Scope.Repos {
+		p.Repos = append(p.Repos, item.Repo)
+	}
+	allowed := make([]bool, len(repos))
+	group, ctx := errgroup.WithContext(ctx)
+	group.SetLimit(4)
+	for i, repo := range repos {
+		if !scionWorkerAllowed(p, repo) {
+			continue
+		}
+		group.Go(func() error {
+			eligible, err := listRegistryAgents(ctx, c, "agent_registry_eligible", map[string]any{"repo": repo})
+			allowed[i] = slices.ContainsFunc(eligible, func(a registryAgent) bool { return a.ID == id })
+			return err
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return nil, err
+	}
+	choices := []string{}
+	for i, repo := range repos {
+		if allowed[i] {
+			choices = append(choices, repo)
+		}
+	}
+	return choices, nil
 }
 
 type scionEntry struct {

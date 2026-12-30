@@ -12,7 +12,7 @@ import (
 )
 
 func usesRepositoryScionIssues(room apitypes.Room) bool {
-	return room.IsScion() && room.Flow == nil
+	return room.IsScion() && room.ScionRepository != "" && room.Flow == nil
 }
 
 // Keep the live lease and topic references locally. Scion owns assignment,

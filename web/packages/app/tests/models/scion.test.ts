@@ -4,8 +4,8 @@ import { scionMentionableAgents, scionRepositoryChoices } from "@/models/scion";
 
 it("ranks repository name matches ahead of namespace matches and retains server order without timestamps", () => {
   const repos = ["demo/tools", "org/micro-demo", "org/demo-2", "org/demo"];
-  expect(scionRepositoryChoices(repos, undefined, [], "", false).map((item) => item.repo)).toEqual(repos);
-  expect(scionRepositoryChoices(repos, {}, [], "DEMO", false).map((item) => item.repo)).toEqual([
+  expect(scionRepositoryChoices(repos, undefined, [], "", "recent").map((item) => item.repo)).toEqual(repos);
+  expect(scionRepositoryChoices(repos, {}, [], "DEMO", "recent").map((item) => item.repo)).toEqual([
     "org/demo",
     "org/demo-2",
     "org/micro-demo",

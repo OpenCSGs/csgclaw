@@ -4,7 +4,7 @@ import { roomFileResolver } from "@/models/directFiles";
 import type { AgentLike } from "@/models/agents";
 import { isManagerAgent, isNotificationBotAgent } from "@/models/agents";
 import type { IMConversation, TranslateFn, UsersById } from "@/models/conversations";
-import { isDirectConversation } from "@/models/conversations";
+import { isDirectConversation, isScionGroup } from "@/models/conversations";
 import { insertComposerSegmentsAtSelection, placeCaretAtEnd, type ComposerSegment } from "@/models/composer";
 import { fileReferenceKey, referenceForPreview, type ComposerFileReference } from "@/models/fileReferences";
 import { conversationActivityAgents } from "@/components/business/ConversationActivityPanel/conversationActivity";
@@ -217,6 +217,7 @@ export function useChatTools({
     controller,
     roomID: conversation.id,
     scionRepository: conversation.scion_repository,
+    scionGroup: isScionGroup(conversation),
     onActivity: openActivity,
     hasRoomTasks,
     onOpenTool,

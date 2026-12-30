@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { createTranslator } from "@/shared/i18n";
@@ -8,6 +8,8 @@ import { cloudAgentFixture } from "../../../../../tests/helpers/cloudAgentFixtur
 import { AgentPlaza, AgentPlazaMetadata, CloudAgentDetail } from "./AgentPlaza";
 
 vi.mock("@/api/relay", () => ({ fetchCloudAgentTemplate: vi.fn(), fetchRelayCatalog: vi.fn() }));
+
+const scion = { data: { agents: [], owner: "alice" }, isPending: false, error: null, refetch: vi.fn() };
 
 it("passes the authorized template repository to the shared profile renderer", async () => {
   vi.mocked(fetchCloudAgentTemplate).mockResolvedValue({ repo_path: "alice/writing-template" });
@@ -52,6 +54,7 @@ describe("cloud directory availability", () => {
   ] as const)("shows only the %s status and allows adding an offline listing", (status, label) => {
     render(
       <AgentPlaza
+        scion={scion}
         agents={[{ ...cloudAgentFixture[0], status }]}
         addedIDs={[]}
         t={createTranslator("zh")}
@@ -76,6 +79,7 @@ describe("cloud directory availability", () => {
       const user = userEvent.setup();
       render(
         <AgentPlaza
+          scion={scion}
           agents={[...cloudAgentFixture]}
           addedIDs={[]}
           t={createTranslator(locale)}
@@ -157,6 +161,7 @@ it.each(["private", "public"] as const)(
     const user = userEvent.setup();
     render(
       <AgentPlaza
+        scion={scion}
         agents={[agent, shared]}
         addedIDs={[shared.id]}
         t={createTranslator("zh")}
@@ -166,12 +171,8 @@ it.each(["private", "public"] as const)(
       { wrapper: createQueryWrapper().wrapper },
     );
     expect(screen.getByRole("radio", { name: /^全部/ })).toBeChecked();
-    expect(
-      within(screen.getByRole("region", { name: "我发布的" })).getByRole("heading", { name: agent.name }),
-    ).toBeVisible();
-    expect(
-      within(screen.getByRole("region", { name: "他人发布" })).getByRole("heading", { name: shared.name }),
-    ).toBeVisible();
+    expect(screen.getByRole("heading", { name: agent.name })).toBeVisible();
+    expect(screen.getByRole("heading", { name: shared.name })).toBeVisible();
     expect(screen.getAllByRole("heading", { name: agent.name })).toHaveLength(1);
     await user.click(screen.getByRole("radio", { name: /^我发布的/ }));
     expect(screen.getByRole("heading", { name: agent.name })).toBeVisible();
@@ -190,6 +191,7 @@ it("probes only the first batch until the user loads more", async () => {
   vi.mocked(fetchRelayCatalog).mockResolvedValue([]);
   render(
     <AgentPlaza
+      scion={scion}
       agents={agents}
       addedIDs={[]}
       probeAvailability

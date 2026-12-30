@@ -60,7 +60,7 @@ func (h *Handler) applyRoomTeamGuide(req *apitypes.CreateRoomRequest) error {
 		return fmt.Errorf("team not found")
 	}
 	req.CollaborationGuide = meta.CollaborationGuide
-	if req.ScionRepository != "" {
+	if req.Type == apitypes.RoomTypeScion || req.ScionRepository != "" {
 		req.CoordinatorID = h.resolveCSGClawParticipantUserID(meta.LeadAgentID)
 	}
 	return nil

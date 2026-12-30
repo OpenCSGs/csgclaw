@@ -242,6 +242,7 @@ function renderThreadPane({
   onStopWorkingTurn = vi.fn(),
   cloudAgent,
   scionMembers,
+  scionRepository = conversationType === "scion" ? "https://scion.opencsg.com/acme/demo" : undefined,
 }: {
   agents?: NonNullable<ConversationPaneProps["agents"]>;
   agentDetailPanelProps?: ConversationPaneProps["agentDetailPanelProps"];
@@ -276,6 +277,7 @@ function renderThreadPane({
   onStopWorkingTurn?: ConversationPaneProps["onStopWorkingTurn"];
   cloudAgent?: IMConversation["cloud_agent"];
   scionMembers?: IMConversation["scion_remote_members"];
+  scionRepository?: string;
 } = {}) {
   const root = {
     content: "Hi! How can I help you today?",
@@ -306,7 +308,7 @@ function renderThreadPane({
       messages: timelineMessages,
       title: conversationTitle,
       type: conversationType,
-      scion_repository: conversationType === "scion" ? "https://scion.opencsg.com/acme/demo" : undefined,
+      scion_repository: scionRepository,
       cloud_agent: cloudAgent,
       scion_remote_members: scionMembers,
     };
@@ -610,6 +612,21 @@ describe("ConversationPane", () => {
     fireEvent.click(avatar);
     expect(onPreviewUser).toHaveBeenCalledWith(remote, avatar);
     expect(onOpenAgentDetail).not.toHaveBeenCalled();
+  });
+
+  it("uses the Scion group toolbar without repository actions for a shared directory", () => {
+    renderThreadPane({
+      isDirect: false,
+      conversationType: "scion",
+      scionRepository: "",
+      scionMembers: [{ id: "scion_remote:dev", agent_id: "dev", name: "Developer", created_by: "bob" }],
+    });
+    expect(screen.getByText(t("scionRemoteGroup", { count: 1 }))).toBeVisible();
+    expect(screen.getByRole("button", { name: "scionMoreTools" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "chatFiles" })).toBeVisible();
+    for (const name of ["scionTasks", "scionReviews", "scionWorkspaceMenu"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
   });
 
   it("shows a Scion member working without a local lease until its matching reply arrives", () => {

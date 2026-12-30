@@ -142,7 +142,8 @@ export function AgentOverviewPage() {
   const pins = usePinnedEntities(controller.sidebarProps?.currentUserID ?? "");
   const plaza = useCloudAgents(controller.sidebarProps?.authStatus, true, undefined, plazaTab);
   const templatesTab = requestedTab === "templates" || requestedTab === "market";
-  const remote = useScionAgents("", !templatesTab && !plazaTab);
+  const authed = isAuthenticated(controller.sidebarProps?.authStatus) && !controller.sidebarProps?.authExpired;
+  const remote = useScionAgents("", !templatesTab && (!plazaTab || authed));
   const favorites = (remote.data?.agents ?? []).filter((item) => item.favorite);
   const scionID = searchParams.get("scion");
   const selectedScion = favorites.find((item) => item.agent_id === scionID);
@@ -210,7 +211,6 @@ export function AgentOverviewPage() {
   if (!controller.ready || !controller.sidebarProps) return null;
   const props = controller.sidebarProps;
   const { t } = props;
-  const authed = isAuthenticated(props.authStatus) && !props.authExpired;
   const selectedTemplateID = templates.some((item) => item.id === requestedTemplateID) ? requestedTemplateID : "";
   const matches = (name: string) => name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
   const scionAvatar = (item: (typeof favorites)[number]) =>
@@ -509,10 +509,9 @@ export function AgentOverviewPage() {
           </button>
           <button role="tab" aria-selected={plazaTab} onClick={() => selectTab("plaza")}>
             {t("agentPlazaTitle")}{" "}
-            <StatusBadge kind="tag" tone="primary">
-              {t("agentPlazaTabBadge")}
-            </StatusBadge>{" "}
-            {authed && !plaza.loading && !plaza.error ? <small>{plaza.catalog.length}</small> : null}
+            {plazaTab && authed && !plaza.loading && !plaza.error && !remote.isPending ? (
+              <small>{plaza.catalog.length + (remote.data?.agents.length ?? 0)}</small>
+            ) : null}
           </button>
         </div>
         {!templatesTab && !plazaTab ? (
@@ -557,6 +556,7 @@ export function AgentOverviewPage() {
       ) : plazaTab ? (
         <AgentPlaza
           agents={plaza.catalog}
+          scion={remote}
           probeAvailability
           loginKey={props.authStatus?.logged_in_at || ""}
           renderTemplate={renderCloudTemplate}

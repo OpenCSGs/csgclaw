@@ -398,11 +398,11 @@
   gap: 2px;
 }
 
-.scionChatScope {
-  display: flex;
-  align-items: center;
-  color: var(--muted);
-  overflow-wrap: anywhere;
+.actions .remoteDirectory {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  margin-right: auto;
 }
 
 .quickActions {

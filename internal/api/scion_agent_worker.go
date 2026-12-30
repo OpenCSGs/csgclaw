@@ -174,7 +174,7 @@ func (h *Handler) launchScionWorker(exe, id string, p apps.ScionPublication, tok
 
 func scionWorkerAllowed(p apps.ScionPublication, repo string) bool {
 	if repo == "" {
-		return p.Scope == "no_repo"
+		return p.Scope == "no_repo" || p.Scope == "selected_repos" || p.Scope == "namespace_all"
 	}
 	if !scionRepoPath.MatchString(repo) || !strings.Contains(p.Name, "/") {
 		return false

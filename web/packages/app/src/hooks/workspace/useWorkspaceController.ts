@@ -1,5 +1,5 @@
 import { hasPendingCloudTask } from "@/models/cloudTasks";
-import { useScionAgents } from "@/hooks/useScionAgents";
+import { useScionAgents, useScionGroupAgents } from "@/hooks/useScionAgents";
 import { scionCloudAgent } from "@/models/scion";
 import { pathForNewAgentTask, pathForNewTeamTask } from "@/models/routing";
 import { bindAgentViews } from "./bindings/agent";
@@ -24,6 +24,7 @@ import { errorMessage } from "@/api/client";
 import { patchCsgclawUserRequest } from "@/api/participants";
 import { createTranslator } from "@/shared/i18n";
 import {
+  RoomTypes,
   resolveConversationUser,
   upsertUserInData,
   upsertConversationInData,
@@ -365,9 +366,10 @@ export function useWorkspaceController(): WorkspaceController {
     scionTarget ? undefined : cloudTarget,
   );
   const scionGroup =
-    currentRoom?.type === "scion" && !currentRoom.flow && !currentRoom.archived && !!currentRoom.scion_repository;
+    !currentRoom?.is_direct && !currentRoom?.flow && !currentRoom?.archived && currentRoom?.type === RoomTypes.scion;
   const scionRepository = scionTarget ? cloudTarget?.repository : currentRoom?.scion_repository;
-  const remote = useScionAgents(scionRepository, roomPaneVisible && (scionTarget || scionGroup));
+  const remote = useScionAgents(scionRepository, roomPaneVisible && scionTarget);
+  const groupRegistry = useScionGroupAgents(scionRepository, roomPaneVisible && scionGroup);
   const cloudAvatarMetadata = useCloudAgentAvatarMetadata(auth.status);
   const conversation = useConversationController({
     activeConversationId,
@@ -378,7 +380,7 @@ export function useWorkspaceController(): WorkspaceController {
         ? null
         : cloud.catalog,
     cloudAvatarMetadata,
-    scionRegistry: scionGroup ? remote : undefined,
+    scionRegistry: scionGroup ? groupRegistry : undefined,
     addedCloudAgentIDs: cloud.addedIDs,
     autoSelectFallbackConversation: location.pathname !== "/" && location.pathname !== "/new",
     workspaceDialogOpen,

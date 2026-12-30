@@ -1,15 +1,15 @@
 import avatarLayoutStyles from "@/components/business/AgentAvatar/AvatarLayout.module.css";
 import conversationHeaderStyles from "./ConversationHeader.module.css";
-import { memo, useContext } from "react";
-import { ScionContext } from "@/components/business/ScionContext";
+import { memo } from "react";
 import type { ReactNode, RefObject } from "react";
 import { AgentAvatarContent } from "@/components/business/AgentAvatar";
 import { CollaborationModeBadge } from "@/components/business/CollaborationModeBadge";
-import { IconButton, Button, Tooltip, PanelHeader } from "@/components/ui";
+import { IconButton, Button, Tooltip, PanelHeader, StatusBadge } from "@/components/ui";
 import { AddUserIcon, TrashIcon, UsersIcon, WrenchIcon } from "@/components/business/Icons";
 import type { IMConversation, IMUser, TranslateFn, UsersById } from "@/models/conversations";
 import {
   isDirectConversation,
+  isScionGroup,
   localIdentitiesMatch,
   resolveConversationUser,
   resolveUserByLocalIdentity,
@@ -92,7 +92,7 @@ export const ConversationHeader = memo(function ConversationHeader({
     peer?.name?.trim() && !localIdentitiesMatch(peer.id, currentUserID)
       ? userDisplayName(peer.id, usersById).trim()
       : "";
-  const compact = Boolean(useContext(ScionContext) && conversation.scion_repository);
+  const compact = isScionGroup(conversation);
   const headerName = isDirect ? peerName : t("iaRoomsTab");
 
   return (
@@ -196,7 +196,12 @@ export const ConversationHeader = memo(function ConversationHeader({
                               <div className={conversationHeaderStyles["member-row-name"]}>{user.name}</div>
                               <div className={conversationHeaderStyles["member-row-meta"]}>
                                 {user.id.startsWith("user-scion-") ? (
-                                  "Scion"
+                                  <>
+                                    {t("scionRemote")}
+                                    {user.scion?.access && (
+                                      <StatusBadge kind="compact">{t(user.scion.access)}</StatusBadge>
+                                    )}
+                                  </>
                                 ) : (
                                   <>
                                     {user.id} · {localizeRole(user.role || "", t)}

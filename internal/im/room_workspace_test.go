@@ -154,6 +154,34 @@ func TestCollaborationCreationRetryKeepsOriginalTeamAndDirectory(t *testing.T) {
 	}
 }
 
+func TestScionCloudChatWorkspace(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	svc, err := NewServiceFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, repo := range []string{"", "acme/demo"} {
+		req := CreateRoomRequest{Title: "Direct", CreatorID: "admin", IsDirect: true, MemberIDs: []string{ManagerUserID},
+			CloudAgent: &apitypes.CloudAgentReference{Provider: "scion", AgentID: "remote", Repository: repo}, ClientRequestID: "request-" + repo}
+		room, err := svc.CreateRoom(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(filepath.Dir(path), "workspaces", room.ID)
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() || requestedWorkspaceDir(room.Configuration) != dir {
+			t.Fatalf("missing chat workspace: %v", err)
+		}
+		restored, err := NewServiceFromPath(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		retry, err := restored.CreateRoom(req)
+		if err != nil || retry.ID != room.ID || requestedWorkspaceDir(retry.Configuration) != dir {
+			t.Fatalf("workspace changed on retry: %v", err)
+		}
+	}
+}
+
 func TestScionRoomBindingSurvivesRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
 	svc, err := NewServiceFromPath(path)

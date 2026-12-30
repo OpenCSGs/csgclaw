@@ -49,7 +49,7 @@ export type IMParticipantLike = {
 };
 
 export type IMUser = {
-  scion?: { agentID: string; creator: string; owned: boolean; status?: string; busy?: boolean };
+  scion?: { agentID: string; creator: string; owned: boolean; status?: string; busy?: boolean; access?: string };
   display_name?: string;
   agent_id?: string | null;
   agent_state?: "archived" | "deleted" | "";
@@ -1054,6 +1054,10 @@ export function roomType(conversation: RoomMode | null | undefined): RoomType {
 export function usesUnreadNotifications(conversation: RoomMode | null | undefined): boolean {
   const type = roomType(conversation);
   return !conversation?.is_direct && (type === RoomTypes.autonomous || type === RoomTypes.scion);
+}
+
+export function isScionGroup(conversation: RoomMode | null | undefined): boolean {
+  return !conversation?.is_direct && roomType(conversation) === RoomTypes.scion;
 }
 
 export function isOnDemandConversation(conversation: { type?: RoomType | null } | null | undefined): boolean {

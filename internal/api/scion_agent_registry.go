@@ -61,11 +61,14 @@ func (a registryAgent) available() bool {
 }
 
 func registryAgents(ctx context.Context, c scionClient, repo string) ([]registryAgent, error) {
-	name := "agent_registry_list"
 	if repo != "" {
-		name = "repo_eligible_agents_list"
+		return listRegistryAgents(ctx, c, "repo_eligible_agents_list", map[string]any{})
 	}
-	args := map[string]any{"limit": 100}
+	return listRegistryAgents(ctx, c, "agent_registry_list", map[string]any{})
+}
+
+func listRegistryAgents(ctx context.Context, c scionClient, name string, args map[string]any) ([]registryAgent, error) {
+	args["limit"] = 100
 	agents := []registryAgent{}
 	for {
 		var page struct {
@@ -77,7 +80,7 @@ func registryAgents(ctx context.Context, c scionClient, repo string) ([]registry
 		}
 		for _, item := range page.Agents {
 			var a registryAgent
-			if repo != "" {
+			if name != "agent_registry_list" {
 				var entry struct {
 					Agent registryAgent `json:"agent"`
 				}

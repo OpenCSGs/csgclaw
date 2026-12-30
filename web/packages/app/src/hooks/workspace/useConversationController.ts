@@ -1,6 +1,13 @@
 import { matchAgentSkillShorthand } from "@/api/agentResources";
 import type { QueuedRestoreDraft, QueuedRestorePlan } from "@/components/business/ConversationPane/types";
-import { scionRecipientIDs, scionChatUserID, scionAgentAvatar, scionAgentName, scionAgentStatus } from "@/models/scion";
+import {
+  scionRecipientIDs,
+  scionChatUserID,
+  scionAgentAvatar,
+  scionAgentName,
+  scionAgentStatus,
+  scionMemberAccess,
+} from "@/models/scion";
 import { scionRoomWork } from "@/models/cloudTasks";
 import { changeScionMember } from "@/api/scionRegistry";
 import { createUUID } from "@/shared/lib/uuid";
@@ -760,6 +767,7 @@ export function useConversationController({
   const scionMembers = useMemo(() => {
     const members = activeConversation?.scion_remote_members ?? [];
     const available = scionRegistry?.data?.agents ?? [];
+    const repository = activeConversation?.scion_repository;
     const work = activeConversation && scionRoomWork(activeConversation);
     const users = members.map((member): IMUser => {
       const agent = available.find((item) => item.agent_id === member.agent_id);
@@ -772,6 +780,7 @@ export function useConversationController({
         avatar: scionAgentAvatar(member.agent_id, agent?.avatar),
         scion: {
           agentID: member.agent_id,
+          access: scionMemberAccess(member.agent_id, agent, repository, scionRegistry?.eligible),
           creator: member.created_by,
           owned: member.created_by === scionRegistry?.data?.owner,
           status: status || (agent ? scionAgentStatus(agent) : undefined),
@@ -781,7 +790,7 @@ export function useConversationController({
     });
     const candidates = showInvite
       ? available
-          .filter((agent) => !members.some((item) => item.agent_id === agent.agent_id))
+          .filter((agent) => agent.favorite && !members.some((item) => item.agent_id === agent.agent_id))
           .map(
             (agent): IMUser => ({
               id: scionChatUserID(agent.agent_id),
@@ -790,6 +799,7 @@ export function useConversationController({
               avatar: scionAgentAvatar(agent.agent_id, agent.avatar),
               scion: {
                 agentID: agent.agent_id,
+                access: scionMemberAccess(agent.agent_id, agent, repository, scionRegistry?.eligible),
                 creator: agent.created_by,
                 owned: agent.created_by === scionRegistry?.data?.owner,
               },
@@ -797,7 +807,7 @@ export function useConversationController({
           )
       : [];
     return { users, candidates };
-  }, [activeConversation, scionRegistry?.data, showInvite]);
+  }, [activeConversation, scionRegistry?.data, scionRegistry?.eligible, showInvite]);
   const scionMentions = scionMembers.users;
   const displayUsers = useMemo(() => {
     const users = withCloudAgentAvatars(
@@ -2808,7 +2818,10 @@ export function useConversationController({
                 ]),
               ],
               members: [...activeConversationMembers, ...scionMentions],
-              scionError: scionRegistry?.isError ? t("scionRegistryFailed") : "",
+              scionError:
+                scionRegistry?.isError && (activeConversation?.scion_repository || scionMentions.length)
+                  ? t("scionRegistryFailed")
+                  : "",
               currentUserID: data.current_user_id || "",
               inviteUserIDs,
               inviteBusy,

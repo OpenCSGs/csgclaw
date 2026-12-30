@@ -29,7 +29,7 @@ var scionRevision = publication.Revision
 func validateScionRoom(req *apitypes.CreateRoomRequest) error {
 	if req.ScionRepository == "" && req.ScionBranch == "" {
 		if req.Type == apitypes.RoomTypeScion {
-			return errors.New("select a Scion repository for this collaboration")
+			return errors.New("select a valid Scion repository for this collaboration")
 		}
 		return nil
 	}

@@ -21,6 +21,7 @@ import {
 } from "@/models/modelProviders";
 import { TaskModelPicker } from "./TaskModelPicker";
 import { TaskDirectoryPicker } from "./TaskDirectoryPicker";
+import { ScionRepositoryPicker } from "./ScionRepositoryPicker";
 import { supportsTaskConfiguration, type TaskConfiguration } from "@/models/taskConfiguration";
 import styles from "./TaskConfigurationToolbar.module.css";
 
@@ -55,7 +56,7 @@ export function TaskConfigurationToolbar({
   onRepositoryChange?: (repo: string) => void;
   directoryLocked?: boolean;
   directoryMode?: "agent" | "collaboration";
-  onChange?: (value: TaskConfiguration) => void | Promise<void>;
+  onChange?: (value: TaskConfiguration, directoryChanged?: boolean) => void | Promise<void>;
   t?: (key: string) => string;
 }) {
   const controller = useOptionalWorkspaceControllerContext();
@@ -101,7 +102,7 @@ export function TaskConfigurationToolbar({
     setSaving(true);
     setError("");
     try {
-      await onChange?.({ ...configuration, ...patch });
+      await onChange?.({ ...configuration, ...patch }, "workspace_dir" in patch);
       if (!keepOpen) setOpen("");
     } catch (cause) {
       if (propagateError) throw cause;
@@ -152,9 +153,16 @@ export function TaskConfigurationToolbar({
   return (
     <TooltipProvider>
       <div className={styles.root} title={!editable ? t("taskConfigurationUnsupported") : undefined}>
-        {showDirectory ? (
+        {showDirectory && directoryMode === "collaboration" && !directoryLocked && onRepositoryChange ? (
+          <ScionRepositoryPicker
+            value={repository || ""}
+            openRequest={openScionRequest}
+            onChange={onRepositoryChange}
+            disabled={blocked}
+            t={t}
+          />
+        ) : showDirectory ? (
           <TaskDirectoryPicker
-            showTeamRepository={directoryMode === "collaboration"}
             repository={repository}
             openScionRequest={openScionRequest}
             onRepositoryChange={onRepositoryChange}
@@ -185,9 +193,7 @@ export function TaskConfigurationToolbar({
                   }
                 : undefined
             }
-            defaultDirectory={directoryMode === "collaboration" ? "" : String(options.local_workspace_dir || "")}
-            defaultLabel={directoryMode === "collaboration" ? t("collaborationWorkdirAutomatic") : undefined}
-            defaultHint={directoryMode === "collaboration" ? t("collaborationWorkdirAutomaticHint") : undefined}
+            defaultDirectory={String(options.local_workspace_dir || "")}
             locked={directoryLocked}
             disabled={blocked || !editable}
             onChoose={(path) =>

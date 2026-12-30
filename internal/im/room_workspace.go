@@ -46,7 +46,7 @@ func sameCollaborationCreation(room Room, req CreateRoomRequest) bool {
 	if savedDrive != requestedDrive || savedDrive != "" && requestedWorkspaceDir(room.Configuration) != requestedWorkspaceDir(req.Configuration) {
 		return false
 	}
-	if room.ScionRepository == "" && !room.IsOnDemand() && !room.UsesUnreadNotifications() {
+	if room.ScionRepository == "" && !isScionCloudChat(room) && !room.IsOnDemand() && !room.UsesUnreadNotifications() {
 		return true
 	}
 	requested := requestedWorkspaceDir(req.Configuration)
@@ -75,11 +75,15 @@ func (s *Service) RoomForCreationRequest(creatorID, requestID string) (Room, boo
 	return Room{}, false
 }
 
+func isScionCloudChat(room Room) bool {
+	return room.CloudAgent != nil && room.CloudAgent.Provider == "scion"
+}
+
 // Shared outputs belong to the room, not to any member's private workspace.
 // Keep these files when deleting the conversation or removing a member.
 // Scion uses the same local room root for staging, including in a direct chat.
 func (s *Service) ensureRoomWorkspace(room *Room) error {
-	if (room.ScionRepository == "" && !room.IsOnDemand() && !room.UsesUnreadNotifications()) || s.statePath == "" {
+	if (room.ScionRepository == "" && !isScionCloudChat(*room) && !room.IsOnDemand() && !room.UsesUnreadNotifications()) || s.statePath == "" {
 		return nil
 	}
 	if room.Configuration != nil && room.Configuration.WorkspaceDir != "" {
@@ -299,6 +303,12 @@ const (
 )
 
 func defaultCollaborationGuide(room Room) string {
+	if room.IsScion() && room.ScionRepository == "" {
+		if strings.HasPrefix(room.Locale, "zh") {
+			return "队长回应发起人，在群聊中确认目标、分工和验收条件。成员通过 @ 交接任务，在共享目录中交付文件。"
+		}
+		return "The coordinator responds to the requester. Agree on goals, assignments and acceptance criteria in chat. Use mentions for handoffs and deliver files in the shared directory."
+	}
 	if room.IsScion() {
 		if strings.HasPrefix(room.Locale, "zh") {
 			return followUpGuideZH + "议题讨论留在议题，评审意见留在评审。用事件交接，默认不回复群话题。需要用户决定、处理阻塞或确认最终交付时，队长在主聊天 @ 原始发起人，告知结果、访问方式、验证情况和未完成事项。"

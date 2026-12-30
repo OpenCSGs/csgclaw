@@ -127,6 +127,9 @@
 .candidateRow {
   cursor: pointer;
 }
+.candidateRow:has(.accessBadge) {
+  min-height: calc(var(--space-16) + var(--space-3));
+}
 
 .candidateRow:has(:checked),
 .candidateRow:has([data-state="checked"]),
@@ -247,6 +250,11 @@
   align-items: center;
   min-width: 0;
   gap: var(--space-2);
+}
+
+.accessBadge {
+  justify-self: start;
+  max-width: 100%;
 }
 
 .leaderBadge {

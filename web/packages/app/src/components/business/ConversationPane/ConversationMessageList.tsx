@@ -9,7 +9,7 @@ import type { MessageOutlineEntry } from "@/models/conversations";
 import { ArrowDown } from "lucide-react";
 import { buildConversationRows, ConversationEvents } from "./ConversationEvents";
 import { ContextCompactionCard } from "@/components/business/ContextCompactionCard";
-import { Button } from "@/components/ui";
+import { Button, StatusBadge } from "@/components/ui";
 import { useConversationMemory, conversationMemoryAgent } from "./useConversationMemory";
 import memoryStyles from "./ConversationMemory.module.css";
 import { PanelEmptyState } from "@/components/business/PanelEmptyState";
@@ -408,6 +408,9 @@ const MessageListContent = memo(function MessageListContent({
                         </>
                       ) : (
                         authorName
+                      )}
+                      {scionAgent && user.scion?.access && (
+                        <StatusBadge kind="compact">{t(user.scion.access)}</StatusBadge>
                       )}
                       {!relay && user.agent_state && (
                         <small>

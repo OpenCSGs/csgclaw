@@ -3852,7 +3852,7 @@ func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err, http.StatusBadRequest)
 		return
 	}
-	if req.CloudAgent == nil || req.Configuration != nil {
+	if req.CloudAgent == nil {
 		cfg, err := h.validateTaskConfiguration(r, apitypes.Room{IsDirect: req.IsDirect, Type: req.Type, Members: req.MemberIDs, ScionRepository: req.ScionRepository}, req.Configuration)
 		if err != nil {
 			writeAPIError(w, err, http.StatusBadRequest)
@@ -3860,12 +3860,25 @@ func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Configuration = cfg
 	}
-	if usesScionAgentIdentity(apitypes.Room{Type: req.Type, IsDirect: req.IsDirect, ScionRepository: req.ScionRepository}) {
-		if appRequestAgentID(r) != "" || r.Header.Get("X-CSGClaw-Caller-Agent") != "" ||
-			h.im.ResolveUserID(req.CreatorID) != h.im.ResolveUserID(h.im.CurrentUserID()) {
+	bindRepository := usesScionAgentIdentity(apitypes.Room{Type: req.Type, IsDirect: req.IsDirect, ScionRepository: req.ScionRepository})
+	if bindRepository || req.Type == apitypes.RoomTypeScion {
+		if !scionRegistryUser(w, r) {
+			return
+		}
+		if h.im == nil || h.im.ResolveUserID(req.CreatorID) != h.im.ResolveUserID(h.im.CurrentUserID()) {
 			http.Error(w, "a user must authorize Scion room membership", http.StatusForbidden)
 			return
 		}
+	}
+	if len(req.ScionRemoteMembers) > 0 {
+		remote, err := h.resolveScionRemoteMembers(r.Context(), req.ScionRemoteMembers)
+		if err != nil {
+			scionRegistryError(w, err)
+			return
+		}
+		req.ScionRemoteMembers = remote
+	}
+	if bindRepository {
 		members := req.MemberIDs
 		if req.IsDirect {
 			recipient, err := h.im.ScionDirectAgent(req.CreatorID, members)
@@ -3879,14 +3892,6 @@ func (h *Handler) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 		}
 		h.scionCredentialMu.Lock()
 		defer h.scionCredentialMu.Unlock()
-		if len(req.ScionRemoteMembers) > 0 {
-			remote, err := h.resolveScionRemoteMembers(r.Context(), req.ScionRepository, req.ScionRemoteMembers)
-			if err != nil {
-				scionRegistryError(w, err)
-				return
-			}
-			req.ScionRemoteMembers = remote
-		}
 		if err := h.prepareScionRoomMembers(r.Context(), req.ScionRepository, members); err != nil {
 			scionRoomIdentityError(w, err)
 			return
@@ -3942,13 +3947,14 @@ func (h *Handler) handleAddRoomMembers(w http.ResponseWriter, r *http.Request, p
 	}
 	room, found := h.im.Room(serviceReq.RoomID)
 	if len(req.ScionRemoteMembers) > 0 {
-		if !found || !usesRepositoryScionIssues(room) || room.IsDirect || room.ScionRepository == "" {
-			http.Error(w, "Scion collaboration required", http.StatusBadRequest)
+		if !found || !h.acceptsScionRemoteMembers(room) {
+			http.Error(w, "active collaboration required", http.StatusBadRequest)
 			return
 		}
 		defer h.scionRooms.lock(room.ID)()
 	}
-	if found && !room.IsDirect && usesScionAgentIdentity(room) {
+	bindRepository := found && !room.IsDirect && usesScionAgentIdentity(room)
+	if bindRepository || found && room.IsScion() {
 		inviter := h.im.ResolveUserID(serviceReq.InviterID)
 		if appRequestAgentID(r) != "" || r.Header.Get("X-CSGClaw-Caller-Agent") != "" ||
 			inviter != h.im.ResolveUserID(h.im.CurrentUserID()) || !slices.Contains(room.Members, inviter) || room.Archived {
@@ -3956,13 +3962,15 @@ func (h *Handler) handleAddRoomMembers(w http.ResponseWriter, r *http.Request, p
 			return
 		}
 		if len(req.ScionRemoteMembers) > 0 {
-			remote, err := h.resolveScionRemoteMembers(r.Context(), room.ScionRepository, req.ScionRemoteMembers)
+			remote, err := h.resolveScionRemoteMembers(r.Context(), req.ScionRemoteMembers)
 			if err != nil {
 				scionRegistryError(w, err)
 				return
 			}
 			serviceReq.ScionRemoteMembers = remote
 		}
+	}
+	if bindRepository {
 		h.scionCredentialMu.Lock()
 		defer h.scionCredentialMu.Unlock()
 		if err := h.prepareScionRoomMembers(r.Context(), room.ScionRepository, serviceReq.UserIDs); err != nil {

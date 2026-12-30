@@ -2590,9 +2590,15 @@ describe("useConversationController", () => {
     const { result } = renderConversationController({
       data: groupConversationData(conversation),
       agents: [{ id: "agent-qa" }],
-      scionRegistry: { data: { agents: [remote], owner: "alice" }, isError: false },
+      scionRegistry: {
+        data: { agents: [remote, { ...remote, agent_id: "registry-only", favorite: false }], owner: "alice" },
+        isError: false,
+      },
     });
     act(() => result.current.conversationViewProps.onInviteAction());
+    expect(result.current.conversationViewProps.memberPanelProps?.candidates.map((item) => item.id)).not.toContain(
+      "user-scion-registry-only",
+    );
     act(() =>
       result.current.conversationViewProps.memberPanelProps?.onInviteUserIDsChange(["u-qa", "user-scion-remote-dev"]),
     );

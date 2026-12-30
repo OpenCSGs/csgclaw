@@ -33,7 +33,7 @@ export type TargetPickerProps = {
   repository?: string;
   openSquadRequest?: number;
   t: TranslateFn;
-  onChange: (next: TaskTarget, savedTeam?: WorkspaceTeam, repository?: string) => void;
+  onChange: (next: TaskTarget, savedTeam?: WorkspaceTeam) => void;
   onCreateWithManager: (kind: "agent" | "team") => boolean;
   onCreateTeam: (payload: CreateTeamPayload) => Promise<WorkspaceTeam | undefined>;
   teamActionBusy: boolean;
@@ -121,8 +121,8 @@ export function TargetPicker({
     setMode("targets");
   }
 
-  function pick(next: TaskTarget, savedTeam?: WorkspaceTeam, selectedRepo?: string) {
-    onChange(next, savedTeam, selectedRepo);
+  function pick(next: TaskTarget, savedTeam?: WorkspaceTeam) {
+    onChange(next, savedTeam);
     close();
   }
 
@@ -244,7 +244,13 @@ export function TargetPicker({
             agents={local}
             visibleAgents={visibleAgents}
             initialMembers={
-              value.kind === "squad" ? squadIDs : selectedTeam ? teamMemberIDs(selectedTeam) : [manager.id]
+              value.kind === "squad"
+                ? squadIDs
+                : selectedTeam
+                  ? teamMemberIDs(selectedTeam)
+                  : selectedCloud?.scion?.favorite
+                    ? [manager.id, selectedCloud.id]
+                    : [manager.id]
             }
             initialLeader={squadLeader || manager.id}
             repository={repository}
@@ -280,6 +286,7 @@ export function TargetPicker({
               soloMembers={soloMembers}
               showShortcuts={!!manager && !needle}
               onSquad={() => switchView("squad")}
+              onClose={close}
               onChange={pick}
               onCreate={(kind) => {
                 focusComposerOnClose.current = onCreateWithManager(kind);

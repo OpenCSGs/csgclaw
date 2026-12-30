@@ -18,10 +18,11 @@ import (
 
 type scionRegistryFixture struct {
 	*testScion
-	calls   int
-	invoked map[string]any
-	output  string
-	offline bool
+	calls      int
+	invoked    map[string]any
+	output     string
+	offline    bool
+	ineligible bool
 }
 
 func (f *scionRegistryFixture) Call(ctx context.Context, name string, args map[string]any, out any) error {
@@ -36,12 +37,20 @@ func (f *scionRegistryFixture) Call(ctx context.Context, name string, args map[s
 			{"name": "acme", "hierarchy_role": "reporter"},
 			{"name": "user/bob", "hierarchy_role": "owner"},
 		}}
-	case "repo_eligible_agents_list":
+	case "agent_registry_list", "repo_eligible_agents_list", "agent_registry_eligible":
+		if name != "agent_registry_list" && f.ineligible {
+			return reviewGuardReply(out, map[string]any{"agents": []any{}})
+		}
 		workers := 1
 		if f.offline {
 			workers = 0
 		}
-		reply = map[string]any{"agents": []any{map[string]any{"agent": map[string]any{"agent_id": "remote-dev", "canonical_name": "acme/dev", "display_name": "Developer", "created_by": "bob", "capacity": map[string]int{"online_workers": workers, "schedulable_slots": workers}, "intake": map[string]string{"state": "accepting"}}}}}
+		agent := map[string]any{"agent_id": "remote-dev", "canonical_name": "acme/dev", "display_name": "Developer", "created_by": "bob", "capacity": map[string]int{"online_workers": workers, "schedulable_slots": workers}, "intake": map[string]string{"state": "accepting"}, "repo_scope_policy": map[string]string{"mode": "namespace_all"}}
+		if name == "agent_registry_list" {
+			reply = map[string]any{"agents": []any{agent}}
+		} else {
+			reply = map[string]any{"agents": []any{map[string]any{"agent": agent}}}
+		}
 	case "issue_ready":
 		reply = map[string]any{"issues": []scionIssue{f.issues[2]}}
 	case "agent_registry_invoke":
@@ -76,7 +85,16 @@ func remoteDispatchFixture(t *testing.T) (*Handler, apitypes.Room, *scionRegistr
 	}
 	f := &scionRegistryFixture{testScion: repo}
 	h.scionRooms.connect = func(context.Context, apitypes.Room) (scionClient, error) { return f, nil }
-	members, err := h.resolveScionRemoteMembers(ctx, room.ScionRepository, []apitypes.ScionRemoteMember{{AgentID: "remote-dev", Name: "forged"}})
+	requested := []apitypes.ScionRemoteMember{{AgentID: "remote-dev", Name: "forged"}}
+	if _, err := h.resolveScionRemoteMembers(ctx, requested); err == nil {
+		t.Fatal("a visible agent that was not added to My agents could join")
+	}
+	if err := h.apps.SaveScionRegistry(resource.InstallationID, apps.ScionRegistryState{
+		Owner: "alice", Favorites: map[string]bool{"remote-dev": true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	members, err := h.resolveScionRemoteMembers(ctx, requested)
 	if err != nil || members[0].Name != "Developer" {
 		t.Fatalf("member resolution: %+v %v", members, err)
 	}
@@ -320,9 +338,9 @@ func TestScionRemoteMixedInvitation(t *testing.T) {
 }
 
 func TestScionRemoteMembershipWithoutWorker(t *testing.T) {
-	h, room, f := remoteDispatchFixture(t)
+	h, _, f := remoteDispatchFixture(t)
 	f.offline = true
-	members, err := h.resolveScionRemoteMembers(t.Context(), room.ScionRepository, []apitypes.ScionRemoteMember{{AgentID: "remote-dev"}})
+	members, err := h.resolveScionRemoteMembers(t.Context(), []apitypes.ScionRemoteMember{{AgentID: "remote-dev"}})
 	if err != nil || len(members) != 1 || members[0].Name != "Developer" {
 		t.Fatalf("offline registry member: %+v %v", members, err)
 	}
@@ -344,11 +362,11 @@ func TestScionRegistryScope(t *testing.T) {
 		}
 	}
 	p := apps.ScionPublication{Name: "acme/dev", Scope: "selected_repos", Repos: []string{"acme/demo"}}
-	if !scionWorkerAllowed(p, "acme/demo") || scionWorkerAllowed(p, "acme/other") || scionWorkerAllowed(p, "") {
+	if !scionWorkerAllowed(p, "acme/demo") || scionWorkerAllowed(p, "acme/other") || !scionWorkerAllowed(p, "") {
 		t.Fatal("worker accepted a repository outside publication scope")
 	}
 	p = apps.ScionPublication{Name: "user/alice/dev", Scope: "namespace_all"}
-	if !scionWorkerAllowed(p, "alice/demo") || !scionWorkerAllowed(p, "user/alice/other") || scionWorkerAllowed(p, "bob/demo") || scionWorkerAllowed(p, "") {
+	if !scionWorkerAllowed(p, "alice/demo") || !scionWorkerAllowed(p, "user/alice/other") || scionWorkerAllowed(p, "bob/demo") || !scionWorkerAllowed(p, "") {
 		t.Fatal("personal namespace scope did not match the owner's repositories")
 	}
 }

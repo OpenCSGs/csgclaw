@@ -52,6 +52,7 @@ export type RoomMembersPanelProps = {
   currentUserID: string;
   coordinator?: {
     id: string;
+    repository?: string;
     onChange?: (id: string) => Promise<void>;
     instructions?: { value: string; defaultValue: string; onSave?: (value: string) => Promise<void> };
   };
@@ -95,6 +96,7 @@ export function RoomMembersPanel({
   t,
 }: RoomMembersPanelProps) {
   const compact = Boolean(useContext(ScionContext));
+  const leaderHint = t(coordinator?.repository === "" ? "scionLocalLeaderHint" : "scionLeaderHint");
   const titleID = useId();
   const panelRef = useRef<HTMLElement>(null);
   const [overlay, setOverlay] = useState(false);
@@ -262,7 +264,7 @@ export function RoomMembersPanel({
           t={t}
           badge={
             leader ? (
-              <Tooltip content={t("scionLeaderHint")} contentProps={{ side: "bottom" }}>
+              <Tooltip content={leaderHint} contentProps={{ side: "bottom" }}>
                 <StatusBadge kind="compact" tone="primary" className={styles.leaderBadge} tabIndex={0}>
                   <Crown size={14} aria-hidden="true" />
                   {t("scionLeader")}
@@ -571,7 +573,7 @@ export function RoomMembersPanel({
             )}
           </div>
           {compact && scionError && <InlineError role="alert">{scionError}</InlineError>}
-          {!compact && coordinator && <p className={styles.hint}>{t("scionLeaderHint")}</p>}
+          {!compact && coordinator && <p className={styles.hint}>{leaderHint}</p>}
           <div className={styles.memberList}>{regularMembers.map(renderMember)}</div>
         </section>
         {!compact && (
@@ -731,6 +733,11 @@ function MemberCopy({ user, badge, t }: { user: IMUser; badge?: ReactNode; t: Tr
         {user.scion && <CloudBadge label={t("agentPlazaCloud")} />}
         {badge}
       </span>
+      {user.scion?.access && (
+        <StatusBadge kind="compact" className={styles.accessBadge}>
+          {t(user.scion.access)}
+        </StatusBadge>
+      )}
       <small title={detail}>{detail}</small>
     </span>
   );

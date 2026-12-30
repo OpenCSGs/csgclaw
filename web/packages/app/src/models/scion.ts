@@ -58,6 +58,18 @@ export function scionAgentName(agent: ScionRegistryAgent) {
   return agent.display_name || agent.canonical_name;
 }
 
+export function scionMemberAccess(
+  id: string,
+  agent: ScionRegistryAgent | undefined,
+  repository: string | undefined,
+  eligible: ScionRegistryAgent[] | undefined,
+) {
+  if (agent?.repo_scope_policy.mode === "no_repo") return "scionNoRepositoryAccess";
+  if (!repository) return "scionNoRepositoryBound";
+  if (eligible && !eligible.some((item) => item.agent_id === id)) return "scionNoRepositoryAccess";
+  return undefined;
+}
+
 export function matchesScionAgent(agent: ScionRegistryAgent, query: string) {
   const terms = [
     scionAgentName(agent),
@@ -74,13 +86,14 @@ import type { ScionCloseReason, ScionReviewSummary } from "@/api/scionRooms";
 import type { IMConversation, IMUser, TranslateFn, UsersById } from "@/models/conversations";
 
 const repositoryCollator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+export const scionOrigin = "https://scion.opencsg.com";
 
 export function scionRepositoryChoices(
   repos: string[],
   activity: Record<string, number> | undefined,
   recent: string[],
   query: string,
-  showAll: boolean,
+  mode: "all" | "recent" | "recentFirst",
 ) {
   const needle = query.trim().toLowerCase();
   const choices = repos.map((repo) => {
@@ -100,19 +113,21 @@ export function scionRepositoryChoices(
     repositoryCollator.compare(a.name, b.name) ||
     repositoryCollator.compare(a.repo, b.repo) ||
     a.repo.localeCompare(b.repo);
-  if (needle || showAll) {
+  if (needle || mode === "all") {
     return choices.sort((a, b) => a.rank - b.rank || byName(a, b)).map((item) => ({ ...item, group: undefined }));
   }
   const history = choices
     .filter((item) => recent.includes(item.repo))
     .sort((a, b) => recent.indexOf(a.repo) - recent.indexOf(b.repo));
+  const remaining = choices.filter((item) => !recent.includes(item.repo));
+  const used = history.map((item) => ({ ...item, group: "scionRecentlyUsed" }));
+  if (mode === "recentFirst") {
+    const group = used.length ? "scionOtherRepositories" : undefined;
+    return [...used, ...remaining.sort(byName).map((item) => ({ ...item, group }))];
+  }
   // Older servers only return the activity-ordered paths.
-  const active = choices.filter((item) => !recent.includes(item.repo));
-  if (activity) active.sort((a, b) => b.activity - a.activity || byName(a, b));
-  return [
-    ...history.map((item) => ({ ...item, group: "scionRecentlyUsed" })),
-    ...active.slice(0, 5).map((item) => ({ ...item, group: "scionRecentlyActive" })),
-  ];
+  if (activity) remaining.sort((a, b) => b.activity - a.activity || byName(a, b));
+  return [...used, ...remaining.slice(0, 5).map((item) => ({ ...item, group: "scionRecentlyActive" }))];
 }
 
 // Mirrors Scion's web routes. The MCP path for a personal repository omits "user/".
@@ -136,7 +151,7 @@ export function scionURL(repository: string) {
   const parts = repository.split("/");
   if (parts[0] === "user" && parts.length >= 3) parts.shift();
   const prefix = reserved.has(parts[0]) ? "/src/" : "/";
-  return "https://scion.opencsg.com" + prefix + parts.map(encodeURIComponent).join("/");
+  return scionOrigin + prefix + parts.map(encodeURIComponent).join("/");
 }
 
 export function isActiveScionAgent(user: IMUser) {

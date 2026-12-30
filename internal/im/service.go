@@ -394,7 +394,7 @@ func NewServiceFromPathWithBus(path string, bus *Bus) (*Service, error) {
 	svc.statePath = path
 	updated := recoveredCompactions
 	for _, room := range svc.rooms {
-		if room.ScionRepository != "" && requestedWorkspaceDir(room.Configuration) == "" {
+		if (room.ScionRepository != "" || isScionCloudChat(*room)) && requestedWorkspaceDir(room.Configuration) == "" {
 			if err := svc.ensureRoomWorkspace(room); err != nil {
 				return nil, err
 			}
@@ -3334,8 +3334,8 @@ func (s *Service) CreateRoom(req CreateRoomRequest) (Room, error) {
 	if req.Type != apitypes.RoomTypeFree && req.Type != apitypes.RoomTypeOnDemand && req.Type != apitypes.RoomTypeAutonomous && req.Type != apitypes.RoomTypeScion {
 		return Room{}, fmt.Errorf("unsupported room type")
 	}
-	if req.Type == apitypes.RoomTypeScion && (req.ScionRepository == "" || req.ScionBranch != "") {
-		return Room{}, fmt.Errorf("Scion rooms require a repository and use issue-based collaboration")
+	if req.Type == apitypes.RoomTypeScion && (req.ScionBranch != "" || strings.TrimSpace(req.ScionRepository) == "") {
+		return Room{}, fmt.Errorf("Scion collaboration requires a repository and cannot pin a branch")
 	}
 	if req.Type == apitypes.RoomTypeOnDemand {
 		if strings.TrimSpace(req.ManagerID) == "" {
@@ -3462,7 +3462,7 @@ func (s *Service) CreateRoom(req CreateRoomRequest) (Room, error) {
 	} else if (room.IsOnDemand() || room.UsesUnreadNotifications()) && strings.TrimSpace(room.CollaborationGuide) == "" {
 		room.CollaborationGuide = defaultCollaborationGuide(room)
 	}
-	if room.ScionRepository != "" || room.IsOnDemand() || room.UsesUnreadNotifications() {
+	if room.ScionRepository != "" || isScionCloudChat(room) || room.IsOnDemand() || room.UsesUnreadNotifications() {
 		requested := requestedWorkspaceDir(req.Configuration)
 		room.CreationWorkspaceDir = &requested
 	}

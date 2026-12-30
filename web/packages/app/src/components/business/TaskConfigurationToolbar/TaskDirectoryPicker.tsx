@@ -78,11 +78,10 @@ export function TaskDirectoryPicker({
   value,
   savedDriveID,
   repository,
+  scionAgentID,
   onRepositoryChange,
   openScionRequest,
-  showTeamRepository = false,
   defaultDirectory,
-  defaultLabel,
   defaultHint,
   cloudDrive,
   scion,
@@ -94,11 +93,10 @@ export function TaskDirectoryPicker({
   value: string;
   savedDriveID?: string;
   repository?: string;
+  scionAgentID?: string;
   openScionRequest?: { trigger: HTMLButtonElement; revision: number };
-  showTeamRepository?: boolean;
   onRepositoryChange?: (repo: string) => void;
   defaultDirectory: string;
-  defaultLabel?: string;
   defaultHint?: string;
   cloudDrive?: TaskCloudDriveChoice;
   scion?: TaskScionChoice;
@@ -107,13 +105,12 @@ export function TaskDirectoryPicker({
   onChoose: (path: string) => Promise<void>;
   t: TranslateFn;
 }) {
-  const [browseRepos, setBrowseRepos] = useState<"team" | "directory" | "quick" | null>(null);
-  const teamTrigger = useRef<HTMLButtonElement>(null);
+  const [browseRepos, setBrowseRepos] = useState<"directory" | "quick" | null>(null);
   const previousRequest = useRef(openScionRequest);
   useEffect(() => {
     if (previousRequest.current !== openScionRequest) {
       previousRequest.current = openScionRequest;
-      setBrowseRepos("quick");
+      setBrowseRepos(openScionRequest ? "quick" : null);
     }
   }, [openScionRequest]);
   const drive = cloudDrive?.account?.authenticated ? cloudDrive.personal.data : undefined;
@@ -142,7 +139,7 @@ export function TaskDirectoryPicker({
   const [recent, setRecent] = useState<{ connection: string; choices: CloudTaskDirectory[]; error?: unknown }>();
   const [attempt, setAttempt] = useState(0);
   const canChooseWorkspaceRepo = Boolean(onRepositoryChange && !locked);
-  useScionRepositories({ subscribed: canChooseWorkspaceRepo, enabled: open && !disabled });
+  useScionRepositories({ subscribed: canChooseWorkspaceRepo, enabled: open && !disabled, agentID: scionAgentID });
   const clearMissingSelection = useEffectEvent(async (removed: CloudTaskDirectory[]) => {
     if (!locked && removed.some((item) => item.id === cloudDrive?.id && item.directory === value)) {
       await onChoose("");
@@ -176,7 +173,7 @@ export function TaskDirectoryPicker({
   const cloudHistory = checked?.choices.filter((item) => showHidden || !isHiddenPath(item.path)) ?? [];
   const checking = storedHistory.length > 0 && !checked;
   const effective = value || defaultDirectory;
-  const automaticLabel = defaultLabel ?? t("iaWorkdirDefault");
+  const automaticLabel = t("iaWorkdirDefault");
   const automaticHint = defaultHint ?? t("iaWorkdirDefaultHint");
   const selectedDriveID = savedDriveID || cloudDrive?.id;
   const selectedDrive = drive && selectedDriveID && matchesTaskDrive(drive, selectedDriveID) ? drive : undefined;
@@ -267,21 +264,23 @@ export function TaskDirectoryPicker({
       </Tooltip>
     );
   }
-  if (onRepositoryChange && (browseRepos || repository))
+  if (onRepositoryChange && browseRepos)
     return (
       <ScionRepositoryPicker
+        agentID={scionAgentID}
         key={openScionRequest?.revision}
-        initiallyOpen={Boolean(browseRepos)}
         onEscape={() => {
           if (browseRepos === "quick") openScionRequest?.trigger.focus();
-          else (browseRepos === "team" ? teamTrigger : trigger).current?.focus();
+          else {
+            setBrowseRepos(null);
+            setOpen(true);
+          }
         }}
         onCancel={() => setBrowseRepos(null)}
         value={repository || ""}
         t={t}
         disabled={disabled}
         onBack={() => {
-          if (repository) onRepositoryChange("");
           setBrowseRepos(null);
           setOpen(true);
         }}
@@ -291,28 +290,10 @@ export function TaskDirectoryPicker({
         }}
       />
     );
-  const scionName = scion?.repository?.replace(/^https:\/\/scion\.opencsg\.com\//, "");
+  const scionName = repository || scion?.repository?.replace(/^https:\/\/scion\.opencsg\.com\//, "");
   const directories = [...new Set([cloudDrive?.id ? "" : value, defaultDirectory, ...paths].filter(Boolean))];
   return (
     <>
-      {canChooseWorkspaceRepo && showTeamRepository && (
-        <Button
-          size="sm"
-          variant="secondaryColor"
-          ref={teamTrigger}
-          aria-label={t("scionTeamEntry")}
-          disabled={disabled}
-          aria-haspopup="listbox"
-          onClick={() => {
-            setOpen(false);
-            setBrowseRepos("team");
-          }}
-        >
-          <TaskScionIcon />
-          <span className={styles.teamEntryLabel}>{t("scionTeamEntry")}</span>
-          <span className={styles.teamEntryShort}>{t("scionTeamEntryShort")}</span>
-        </Button>
-      )}
       <Combobox
         value={
           scionName
@@ -338,7 +319,7 @@ export function TaskDirectoryPicker({
             {scionName ? (
               <>
                 <TaskScionIcon />
-                <span>{scionName}</span>
+                <span>{repository ? "Scion · " + repository : scionName}</span>
               </>
             ) : (
               label
@@ -348,9 +329,9 @@ export function TaskDirectoryPicker({
         triggerClassName={styles.directoryTrigger}
         triggerProps={{
           "aria-label": t("iaWorkdirTitle"),
-          "aria-description": scion?.repository || directoryDescription,
+          "aria-description": repository || scion?.repository || directoryDescription,
         }}
-        triggerTooltip={scion?.repository || directoryDescription}
+        triggerTooltip={repository || scion?.repository || directoryDescription}
         contentClassName={cloudDrive ? `${styles.directoryMenu} ${styles.cloudDirectoryMenu}` : styles.directoryMenu}
         contentProps={{
           side: "top",

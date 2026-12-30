@@ -213,6 +213,11 @@
   padding-right: 40px;
 }
 
+.cloudPlazaEntry {
+  width: 100%;
+  margin-bottom: var(--space-1);
+}
+
 .rowIcon {
   flex: 0 0 24px;
   width: 24px;
@@ -315,7 +320,6 @@
 .squadHead strong {
   white-space: nowrap;
 }
-
 .squadEntryIcon {
   background: color-mix(in srgb, var(--primary) 14%, transparent);
   color: var(--primary);
@@ -343,6 +347,11 @@
 
 .squadName .rowName {
   flex: 0 1 auto;
+}
+
+.accessBadge {
+  align-self: flex-start;
+  max-width: 100%;
 }
 
 .squadMeta {

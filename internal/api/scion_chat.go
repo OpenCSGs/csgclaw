@@ -15,6 +15,7 @@ import (
 	"csgclaw/internal/im"
 	"csgclaw/internal/relay"
 	"csgclaw/internal/scionworker"
+	"csgclaw/internal/taskconfig"
 )
 
 const (
@@ -28,6 +29,17 @@ func (h *Handler) prepareScionChat(ctx context.Context, req *apitypes.CreateRoom
 	ref := req.CloudAgent
 	if h.im == nil || h.relayContext == nil || !agentSessionIDPattern.MatchString(ref.AgentID) || ref.Repository != "" && !scionRepoPath.MatchString(ref.Repository) {
 		return errors.New("invalid Scion chat target")
+	}
+	var local *taskconfig.Config
+	if req.Configuration != nil && req.Configuration.WorkspaceDir != "" {
+		if ref.Repository != "" || req.Configuration.DriveID != "" {
+			return errors.New("choose one working directory")
+		}
+		path, err := taskconfig.ValidateWorkspaceDir(req.Configuration.WorkspaceDir)
+		if err != nil {
+			return err
+		}
+		local = &taskconfig.Config{WorkspaceDir: path}
 	}
 	_, account, err := h.activeScionAccount(ctx)
 	if err != nil {
@@ -43,7 +55,7 @@ func (h *Handler) prepareScionChat(ctx context.Context, req *apitypes.CreateRoom
 		return err
 	}
 	for _, a := range agents {
-		if a.ID != ref.AgentID || !a.available() || (ref.Repository == "") != (a.Scope.Mode == "no_repo") {
+		if a.ID != ref.AgentID || !a.available() || ref.Repository != "" && a.Scope.Mode == "no_repo" {
 			continue
 		}
 		user, err := h.ensureScionChatUser(a.ID, a.DisplayName, a.Description)
@@ -51,6 +63,7 @@ func (h *Handler) prepareScionChat(ctx context.Context, req *apitypes.CreateRoom
 			return err
 		}
 		prepareCloudRoom(req, apitypes.CloudAgentReference{Provider: "scion", AgentID: a.ID, Repository: ref.Repository, Owner: account.Subject}, user)
+		req.Configuration = local
 		return nil
 	}
 	return errors.New("Scion agent unavailable for this repository")
@@ -93,7 +106,7 @@ func (h *Handler) handleScionMention(w http.ResponseWriter, r *http.Request, roo
 		return true
 	}
 	sender := h.im.ResolveUserID(req.SenderID)
-	if sender != h.im.CurrentUserID() || !slices.Contains(room.Members, sender) || room.Archived || !usesRepositoryScionIssues(room) || !h.im.IsScionAgentMember(room.ID, room.CoordinatorID) {
+	if sender != h.im.CurrentUserID() || !slices.Contains(room.Members, sender) || !h.acceptsScionRemoteMembers(room) {
 		http.Error(w, "active Scion membership required", 403)
 		return true
 	}
@@ -177,7 +190,7 @@ func scionChatPrompt(room im.Room, message im.Message) string {
 	remaining := 16 << 10
 	for i := slices.IndexFunc(room.Messages, func(m im.Message) bool { return m.ID == message.ID }) - 1; i >= 0; i-- {
 		prior := room.Messages[i]
-		if prior.SenderID != message.SenderID || prior.Kind == im.MessageKindEvent || room.IsScion() && prior.Metadata[scionChatTargetKey] != ref.AgentID {
+		if prior.SenderID != message.SenderID || prior.Kind == im.MessageKindEvent || !room.IsDirect && prior.Metadata[scionChatTargetKey] != ref.AgentID {
 			continue
 		}
 		answer, ok := replies["relay-reply:"+prior.ID]
@@ -206,7 +219,19 @@ func (h *Handler) awaitScionChat(ctx context.Context, room im.Room, message im.M
 	}
 	id, _ := message.Metadata[scionChatTaskKey].(string)
 	if id == "" {
-		c, err := h.connectScion(ctx, apitypes.Room{ScionRepository: ref.Repository})
+		// A group mention may be a chat-only participant. Bind the invocation
+		// to the repository only after checking the current eligibility.
+		repo := ref.Repository
+		if !room.IsDirect && repo != "" {
+			eligible, err := h.scionMemberEligible(ctx, repo, ref.AgentID)
+			if err != nil {
+				return relay.Response{}, err
+			}
+			if !eligible {
+				repo = ""
+			}
+		}
+		c, err := h.connectScion(ctx, apitypes.Room{ScionRepository: repo})
 		if err != nil {
 			return relay.Response{}, err
 		}

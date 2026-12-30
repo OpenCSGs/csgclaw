@@ -228,7 +228,7 @@ export type UseConversationControllerArgs = {
   modelProviders?: ModelProviderCatalog | null;
   cloudCatalog?: readonly CloudAgent[] | null;
   cloudAvatarMetadata?: readonly CloudAgentAvatarMetadata[];
-  scionRegistry?: Pick<ReturnType<typeof import("@/hooks/useScionAgents").useScionAgents>, "data" | "isError">;
+  scionRegistry?: ReturnType<typeof import("@/hooks/useScionAgents").useScionGroupAgents>;
   addedCloudAgentIDs?: readonly string[];
   activeConversationId: string;
   activePane: WorkspacePane;

@@ -1205,6 +1205,56 @@ describe("cloud agent plaza", () => {
     }
   });
 
+  it("filters one list by source and publisher without clearing the search", async () => {
+    const user = userEvent.setup();
+    const agent = { ...cloudAgentFixture[0], name: "合同助理", ownedByCurrentUser: true };
+    vi.mocked(fetchRelayCatalog).mockResolvedValue([agent]);
+    vi.mocked(listScionAgents).mockResolvedValueOnce({
+      owner: "alice",
+      agents: [
+        {
+          agent_id: "remote-dev",
+          canonical_name: "team/dev",
+          display_name: "合同审查",
+          created_by: "bob",
+          namespace: "team",
+          description: "",
+          favorite: false,
+          capacity: { online_workers: 1, schedulable_slots: 2 },
+          intake: { state: "accepting" },
+          repo_scope_policy: { mode: "selected_repos", repos: [{ repo: "team/demo" }] },
+          version_detail: {},
+        },
+      ],
+    });
+    render(<Page route="/agents?tab=plaza" username="alice" />);
+    const remote = await screen.findByRole("heading", { name: "合同审查" });
+    expect(remote.closest("article")?.parentElement).toBe(
+      screen.getByRole("heading", { name: agent.name }).closest("article")?.parentElement,
+    );
+    expect(screen.getByRole("tab", { name: "智能体广场 2" })).toBeVisible();
+    expect(screen.getByText("槽位 × 2")).toBeVisible();
+    expect(screen.getByText("暂无简介")).toBeVisible();
+    const search = screen.getByRole("textbox", { name: "搜索智能体名称、用途或发布者" });
+    await user.type(search, "合同");
+    const source = screen.getByRole("combobox", { name: "来源" });
+    await user.click(source);
+    await user.click(screen.getByRole("option", { name: "CSGScion" }));
+    expect(screen.getByRole("radio", { name: "全部 1" })).toBeChecked();
+    expect(screen.queryByRole("heading", { name: agent.name })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "他人发布 1" }));
+    await user.click(screen.getByRole("button", { name: "合同审查" }));
+    expect(await screen.findByRole("dialog", { name: "Scion 智能体档案" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    await user.click(source);
+    await user.click(screen.getByRole("option", { name: "AgenticHub" }));
+    expect(screen.getByRole("radio", { name: "他人发布 0" })).toBeChecked();
+    expect(screen.queryAllByRole("article")).toHaveLength(0);
+    await user.click(screen.getByRole("radio", { name: "我发布的 1" }));
+    expect(screen.getByRole("heading", { name: agent.name })).toBeVisible();
+    expect(search).toHaveValue("合同");
+  });
+
   it("keeps the community order and labels only recommended agents", async () => {
     const base = cloudAgentFixture[0];
     vi.mocked(fetchRelayCatalog).mockResolvedValue([
@@ -1229,7 +1279,7 @@ describe("cloud agent plaza", () => {
       const search = await screen.findByRole("textbox", { name: "搜索智能体名称、用途或发布者" });
       await user.type(search, "合同");
       await user.click(screen.getByRole("radio", { name: "他人发布 1" }));
-      const section = screen.getByRole("region", { name: "他人发布" });
+      const section = screen.getByRole("article");
       expect(within(section).getByText("私有")).toBeVisible();
 
       const card = within(section).getByRole("button", { name: agent.name });
@@ -1492,7 +1542,7 @@ describe("cloud agent plaza", () => {
     const user = userEvent.setup();
     render(<Page route="/agents?tab=plaza" username="alice" agents={[{ id: "agent-local", name: "Local worker" }]} />);
     await user.click(await screen.findByRole("radio", { name: /^我发布的/ }));
-    expect(screen.getByText("当前账号还没有自己的云端智能体。")).toBeVisible();
+    expect(screen.getByText("当前来源下暂无你发布的智能体。")).toBeVisible();
     await user.click(screen.getByRole("tab", { name: "我的智能体 1" }));
     expect(screen.getByRole("button", { name: /Local worker/ })).toBeVisible();
     expect(screen.getByRole("button", { name: "云端 0" })).toBeVisible();

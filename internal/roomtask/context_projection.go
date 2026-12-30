@@ -206,6 +206,10 @@ func (p *ContextProjector) Project(conversationID string, current PrivateTurnCon
 			out.WriteString(scionFlowInstructions)
 		}
 	}
+	if current.Role == TurnRoleScion && !current.ScionWorkspace && current.ScionCoordinator {
+		instructions, _ := json.Marshal(current.CoordinatorInstructions)
+		writeContextData(&out, "scion-coordinator-instructions", contextDigest(string(instructions)), string(instructions))
+	}
 	if includeGuide {
 		// JSON encoding prevents user text from closing the runtime-context block.
 		// An empty value explicitly revokes a previously supplied working agreement.

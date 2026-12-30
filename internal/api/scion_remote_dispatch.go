@@ -56,6 +56,10 @@ func (h *Handler) handleScionRemoteTasks(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
+	if !usesRepositoryScionIssues(room) {
+		http.Error(w, "repository required for issue dispatch", http.StatusBadRequest)
+		return
+	}
 	var in scionRemoteRequest
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&in) != nil {
 		http.Error(w, "invalid task", 400)

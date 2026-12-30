@@ -53,16 +53,17 @@ export function TaskConversationControls({
   const cloudPending = hasPendingCloudTask(conversation);
   return (
     <div className={styles.controls} data-composer-controls="">
-      {!conversation.cloud_agent ? (
+      {!conversation.cloud_agent || conversation.cloud_agent.provider === "scion" ? (
         <div className={styles.configuration}>
           <TaskConfigurationToolbar
             key={conversation.id}
             t={t}
             agent={agent}
             showModel={Boolean(agent && conversation.is_direct)}
-            repository={conversation.scion_repository}
+            repository={conversation.scion_repository || conversation.cloud_agent?.repository}
             showDirectory={Boolean(
               conversation.scion_repository ||
+              conversation.cloud_agent?.provider === "scion" ||
               conversation.is_direct ||
               ((isOnDemandConversation(conversation) || unreadRoom) && conversation.configuration?.workspace_dir),
             )}

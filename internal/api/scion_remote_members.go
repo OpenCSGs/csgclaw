@@ -19,13 +19,34 @@ func remoteMember(room apitypes.Room, id string) apitypes.ScionRemoteMember {
 	return apitypes.ScionRemoteMember{}
 }
 
-func (h *Handler) resolveScionRemoteMembers(ctx context.Context, repo string, requested []apitypes.ScionRemoteMember) ([]apitypes.ScionRemoteMember, error) {
+func (h *Handler) scionMemberEligible(ctx context.Context, repo, id string) (bool, error) {
 	c, err := h.connectScion(ctx, apitypes.Room{ScionRepository: repo})
+	if err != nil {
+		return false, err
+	}
+	defer c.Close()
+	agents, err := registryAgents(ctx, c, repo)
+	return slices.ContainsFunc(agents, func(a registryAgent) bool { return a.ID == id }), err
+}
+
+// Only agents added to My agents can join a room. Repository access is
+// checked separately for each invocation and issue assignment.
+func (h *Handler) resolveScionRemoteMembers(ctx context.Context, requested []apitypes.ScionRemoteMember) ([]apitypes.ScionRemoteMember, error) {
+	_, state, err := h.scionRegistryState(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, member := range requested {
+		if !state.Favorites[member.AgentID] {
+			return nil, errors.New("add the Scion agent to My agents before inviting it")
+		}
+	}
+	c, err := h.connectScion(ctx, apitypes.Room{})
 	if err != nil {
 		return nil, err
 	}
 	defer c.Close()
-	agents, err := registryAgents(ctx, c, repo)
+	agents, err := registryAgents(ctx, c, "")
 	if err != nil {
 		return nil, err
 	}
@@ -34,7 +55,7 @@ func (h *Handler) resolveScionRemoteMembers(ctx context.Context, repo string, re
 	for _, input := range requested {
 		i := slices.IndexFunc(agents, func(a registryAgent) bool { return input.AgentID == a.ID })
 		if i < 0 || seen[input.AgentID] {
-			return nil, errors.New("select distinct Scion agents eligible for this repository")
+			return nil, errors.New("select distinct visible Scion agents")
 		}
 		a := agents[i]
 		seen[a.ID] = true
@@ -47,15 +68,25 @@ func (h *Handler) resolveScionRemoteMembers(ctx context.Context, repo string, re
 	return members, nil
 }
 
+func (h *Handler) acceptsScionRemoteMembers(room apitypes.Room) bool {
+	return room.IsScion() && room.Flow == nil && !room.Archived &&
+		slices.Contains(room.Members, h.im.ResolveUserID(h.im.CurrentUserID())) && h.im.IsScionAgentMember(room.ID, room.CoordinatorID)
+}
+
 func (h *Handler) scionRemoteRoom(w http.ResponseWriter, r *http.Request) (apitypes.Room, bool) {
-	room, ok := h.scionRoomForUser(w, r)
-	if !ok {
-		return room, false
+	if h.im == nil {
+		http.Error(w, "room unavailable", 404)
+		return apitypes.Room{}, false
 	}
-	if !usesRepositoryScionIssues(room) || room.Archived || !slices.Contains(room.Members, h.im.ResolveUserID(h.im.CurrentUserID())) || !h.im.IsScionAgentMember(room.ID, room.CoordinatorID) {
+	if !scionRegistryUser(w, r) {
+		return apitypes.Room{}, false
+	}
+	room, ok := h.im.Room(pathValue(r, "id"))
+	if !ok || !h.acceptsScionRemoteMembers(room) {
 		http.Error(w, "active Scion room membership required", 403)
 		return room, false
 	}
+	setNoStoreHeaders(w)
 	return room, true
 }
 
@@ -91,7 +122,7 @@ func (h *Handler) handleScionRemoteMembers(w http.ResponseWriter, r *http.Reques
 		members = slices.Delete(members, index, index+1)
 	}
 	if !input.Remove && index < 0 {
-		found, err := h.resolveScionRemoteMembers(r.Context(), room.ScionRepository, []apitypes.ScionRemoteMember{{AgentID: input.AgentID}})
+		found, err := h.resolveScionRemoteMembers(r.Context(), []apitypes.ScionRemoteMember{{AgentID: input.AgentID}})
 		if err != nil {
 			scionRegistryError(w, err)
 			return

@@ -1,11 +1,13 @@
 import { useState, type ReactNode } from "react";
-import { Check, ChevronDown, Plus, Users } from "lucide-react";
-import { Button, SegmentedControl } from "@/components/ui";
+import { useHref, useLinkClickHandler } from "react-router-dom";
+import { Check, ChevronDown, ChevronRight, Plus, Sparkles, Users } from "lucide-react";
+import { Button, LinkButton, SegmentedControl } from "@/components/ui";
 import { AgentAvatarContent } from "@/components/business/AgentAvatar";
 import { EntityPinRow } from "@/components/business/EntityPinRow";
 import { RoomAvatar, type RoomAvatarMember } from "@/components/business/RoomAvatar";
 import { entityPinKey, partitionPinned, usePinnedEntities } from "@/hooks/workspace/usePinnedEntities";
 import { agentRoleLabel } from "@/models/agents";
+import { agentPlazaSearch, pathForPane, WorkspacePaneTypes } from "@/models/routing";
 import { resolveTeamAvatarMembers, teamMemberIDs } from "@/models/tasks";
 import { classNames } from "@/shared/lib/classNames";
 import type { LocalAgent, TargetPickerProps } from "./TargetPicker";
@@ -27,6 +29,7 @@ type Props = Pick<
   soloMembers: RoomAvatarMember[];
   showShortcuts: boolean;
   onSquad: () => void;
+  onClose: () => void;
   onCreate: (kind: "agent" | "team") => void;
 };
 
@@ -55,11 +58,15 @@ export function TargetList({
   soloMembers,
   showShortcuts,
   onSquad,
+  onClose,
   onChange,
   onCreate,
   t,
 }: Props) {
   const pins = usePinnedEntities(currentUserID ?? "");
+  const plaza = { pathname: pathForPane({ type: WorkspacePaneTypes.agent }), search: agentPlazaSearch() };
+  const plazaHref = useHref(plaza);
+  const openPlaza = useLinkClickHandler<HTMLAnchorElement>(plaza);
   const [pinnedExpanded, setPinnedExpanded] = useState(true);
   const membersLabel = (count: number) => (count === 1 ? t("iaTargetOneMember") : t("iaTargetTeamMembers", { count }));
   const rows: Row[] = [
@@ -121,6 +128,7 @@ export function TargetList({
     pins.order,
   );
   const extras = showShortcuts && (filter === "all" || filter === "team");
+  const showPlaza = !query && (filter === "cloud" || (filter === "all" && showShortcuts));
 
   function renderRow(row: Row, isPinned: boolean) {
     const active = value.kind === row.kind && value.id === row.id;
@@ -173,7 +181,7 @@ export function TargetList({
         }))}
       />
       <div className={styles.list} key={filter}>
-        {!pinned.length && !rest.length && !extras ? (
+        {!pinned.length && !rest.length && !extras && !showPlaza ? (
           <p className={styles.empty}>{t(!rows.length && !query ? "iaTargetEmptyAll" : "iaTargetEmpty")}</p>
         ) : null}
         <ul className={styles.items}>
@@ -197,11 +205,31 @@ export function TargetList({
           {groups.flatMap((group) => {
             const items = rest.filter((row) => row.kind === group.value);
             const shortcuts = extras && group.value === "team";
-            if (!items.length && !shortcuts) return [];
+            const plazaEntry = showPlaza && group.value === "cloud";
+            if (!items.length && !shortcuts && !plazaEntry) return [];
             return [
               filter === "all" ? (
                 <li key={group.value} className={styles.groupLabel}>
                   {group.label}
+                </li>
+              ) : null,
+              plazaEntry ? (
+                <li key="cloud-plaza">
+                  <LinkButton
+                    href={plazaHref}
+                    size="lg"
+                    variant="secondaryColor"
+                    className={styles.cloudPlazaEntry}
+                    onClick={(event) => {
+                      openPlaza(event);
+                      onClose();
+                    }}
+                    title={t("agentPlazaTitle")}
+                  >
+                    <Sparkles size={15} aria-hidden="true" />
+                    {t("iaTargetOpenCloudPlaza")}
+                    <ChevronRight size={15} aria-hidden="true" />
+                  </LinkButton>
                 </li>
               ) : null,
               shortcuts ? (

@@ -33,7 +33,7 @@ describe("RoomMembersPanel", () => {
       name: "Dev",
       avatar: "avatar/3D-2.png",
       role: "cloud",
-      scion: { agentID: "dev", creator: "alice", owned: true },
+      scion: { agentID: "dev", creator: "alice", owned: true, access: "scionNoRepositoryAccess" },
     };
     const candidates = [...Array.from({ length: 6 }, (_, i) => ({ id: "local" + i, name: "Local" + i })), cloud];
     const t = createTranslator("zh");
@@ -52,6 +52,7 @@ describe("RoomMembersPanel", () => {
     await user.click(avatar);
     expect(onPreviewUser).toHaveBeenCalledWith(cloud, avatar);
     expect(screen.getByText("云端")).toBeVisible();
+    expect(screen.getByText("暂无 Scion 仓库权限")).toBeVisible();
     expect(screen.getByText("我发布的 · CSGScion")).toBeVisible();
     expect(screen.queryByRole("checkbox", { name: "Dev · 云端" })).toBeNull();
   });

@@ -41,6 +41,7 @@ import { hasPendingCloudTask } from "@/models/cloudTasks";
 import {
   getConversationDescription,
   isDirectConversation,
+  isScionGroup,
   isOnDemandConversation,
   roomType,
   RoomTypes,
@@ -360,7 +361,7 @@ function ConversationPaneContent({
     closeSettings: memberPanelProps?.onClose,
   });
   const scionActions = inherited ?? collaborationActions;
-  const compactSettings = Boolean(scionActions && conversation.scion_repository);
+  const compactSettings = isScionGroup(conversation);
   const hasRoomSettings = collaboration && (autonomous || isOnDemandConversation(conversation));
   const mainMessages = useMemo(
     () => conversation.messages.filter((message) => !message.relates_to),
@@ -895,6 +896,7 @@ function ConversationPaneContent({
             roomType(conversation) === RoomTypes.scion
               ? {
                   id: conversation.coordinator_id ?? conversation.flow?.stages[0]?.owner ?? "",
+                  repository: conversation.scion_repository ?? "",
                   onChange:
                     taskEntry && !conversation.archived
                       ? (id) => taskEntry.patch(conversation.id, { coordinator_id: id })

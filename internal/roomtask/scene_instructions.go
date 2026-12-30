@@ -42,7 +42,7 @@ When the current turn begins with an unread notification, start with messages_re
 
 ### Scion room
 
-When room_type="scion", follow the Scion collaboration instructions in trusted turn context. The coordinator handles incoming human requests. Other members work on explicitly addressed handoffs. Use Scion issues to track agreed work. Follow the shared reply and silence rules for public messages.
+For room_type="scion", follow trusted turn instructions. The coordinator handles human requests. Others act on explicit handoffs. With room-scope.scion_repository, track work in Scion issues. Otherwise coordinate in chat and deliver files in the shared directory.
 
 ### Autonomous room
 

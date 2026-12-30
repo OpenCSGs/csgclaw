@@ -9,16 +9,6 @@ export function squadMembers(target: Extract<TaskTarget, { kind: "squad" }>, man
   return [managerID, ...target.members];
 }
 
-export function withoutRemoteMembers(
-  target: Extract<TaskTarget, { kind: "squad" }>,
-  managerID?: string | null,
-): TaskTarget {
-  const members = squadMembers(target, managerID).filter((id) => !id.startsWith("scion_remote:"));
-  if (members.length >= 2) return { ...target, members };
-  if (members[0] && members[0] !== managerID) return { kind: "agent", id: members[0] };
-  return { kind: "solo" };
-}
-
 // The recipient is both the history selection and part of the composer's draft key.
 // Keep drafts separate by membership, independent of the order of the clicks.
 export function taskTargetKey(target: TaskTarget): string {

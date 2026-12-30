@@ -23,6 +23,7 @@ export function ChatToolsToolbar({
   fileScope,
   onActivity,
   hasRoomTasks,
+  scionGroup,
   scionRepository,
   onOpenTool,
   suspended = false,
@@ -34,13 +35,15 @@ export function ChatToolsToolbar({
   roomID?: string;
   onActivity: () => void;
   hasRoomTasks?: boolean;
+  scionGroup?: boolean;
   scionRepository?: string;
   onOpenTool?: () => void;
   suspended?: boolean;
   triggerRef: RefObject<HTMLElement | null>;
   t: TranslateFn;
 }) {
-  const compact = Boolean(useContext(ScionContext) && scionRepository);
+  const scionActions = useContext(ScionContext);
+  const compact = scionGroup || Boolean(scionActions && scionRepository);
   const tasks = {
     id: "tasks",
     shortcut: scionPanelLabels.tasks,
@@ -80,7 +83,7 @@ export function ChatToolsToolbar({
     action: () => controller.openTab({ id: "reviews", kind: "reviews" }),
   };
   const actions = compact
-    ? [...taskActions, files, reviews]
+    ? [...taskActions, files, ...(scionRepository ? [reviews] : [])]
     : scionRepository
       ? [activity, browser, ...taskActions, reviews, files]
       : [...taskActions, activity, files, browser];
