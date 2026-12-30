@@ -28,12 +28,12 @@ const colorValue = /#(?:[\da-f]{8}|[\da-f]{6}|[\da-f]{4}|[\da-f]{3})\b|\b(?:rgba
 const colorProperty =
   /(?:^|-)(?:color|background|border|outline|fill|stroke|shadow|decoration|caret|accent|column-rule)(?:$|-)/i;
 
-export function scan(file, source) {
+export function scan(file, source, { includeContext = false } = {}) {
   const library = file.startsWith("web/packages/csgclaw-ui/");
   const html = file.endsWith(".html");
   const findings = [];
   const localRoles = new Set();
-  function add(rule, line, value, suggestion, example, end = line, property) {
+  function add(rule, line, value, suggestion, example, { end = line, property, context } = {}) {
     const guide = !["color", "font-size", "radius"].includes(rule)
       ? "docs/tech/web/ui-components.md"
       : html
@@ -41,9 +41,20 @@ export function scan(file, source) {
         : library
           ? "web/packages/csgclaw-ui/src/theme.css"
           : "web/packages/app/src/shared/styles/tokens.css";
-    findings.push({ file, line, end, rule, value, property, suggestion, example, guide });
+    findings.push({
+      file,
+      line,
+      end,
+      rule,
+      value,
+      property,
+      suggestion,
+      example,
+      guide,
+      ...(includeContext && { context }),
+    });
   }
-  function declaration(prop, value, line, end) {
+  function declaration(prop, value, line, end, context) {
     const name = prop.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
     const font = name === "font-size";
     const radius = /^border-(?:(?:(?:top|bottom)-(?:left|right)|(?:start|end)-(?:start|end))-)?radius$/.test(name);
@@ -65,7 +76,7 @@ export function scan(file, source) {
       const example = html
         ? "Use a local " + rule + " role in this document."
         : "var(--" + (library ? "csgclaw-ui-" : "") + role + ")";
-      add(rule, line, literal, advice, example, end, prop);
+      add(rule, line, literal, advice, example, { end, property: prop, context });
       return;
     }
     if (!colorProperty.test(name) && !prop.startsWith("--")) return;
@@ -92,7 +103,7 @@ export function scan(file, source) {
         ? "var(" + local + ")"
         : "Define a local " + role + " role in :root and consume it with var()."
       : "var(" + token + ")";
-    add("color", line, match[0], advice, example, end, prop);
+    add("color", line, match[0], advice, example, { end, property: prop, context });
   }
   function css(text, offset = 0) {
     const sheet = postcss.parse(text, { from: file });
@@ -107,7 +118,17 @@ export function scan(file, source) {
       });
     sheet.walkDecls((decl) => {
       if (html && decl.prop.startsWith("--") && decl.parent.selector === ":root") return;
-      declaration(decl.prop, decl.value, offset + decl.source.start.line, offset + decl.source.end.line);
+      const parents = [];
+      for (let parent = decl.parent; parent && parent.type !== "root"; parent = parent.parent) {
+        parents.push(parent.selector ?? "@" + parent.name + " " + parent.params);
+      }
+      declaration(
+        decl.prop,
+        decl.value,
+        offset + decl.source.start.line,
+        offset + decl.source.end.line,
+        parents.reverse(),
+      );
     });
   }
   function dependency(spec, line) {
@@ -140,6 +161,19 @@ export function scan(file, source) {
     if (tree.parseDiagnostics.length) throw new Error("Unable to parse " + file);
     const endLine = (node) => tree.getLineAndCharacterOfPosition(node.getEnd() - 1).line + 1;
     const line = (node) => tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1;
+    function jsxContext(node) {
+      if (!includeContext) return;
+      const context = [];
+      for (let parent = node; parent; parent = parent.parent) {
+        if (ts.isJsxElement(parent)) context.push(parent.openingElement.tagName.getText(tree));
+        else if (ts.isJsxSelfClosingElement(parent)) context.push(parent.tagName.getText(tree));
+        else if (ts.isFunctionDeclaration(parent) || ts.isVariableDeclaration(parent)) {
+          context.push(parent.name?.getText(tree));
+          break;
+        }
+      }
+      return context.reverse();
+    }
     function control(node) {
       const tag = node.tagName.getText(tree);
       if (!/^[a-z]/.test(tag)) return;
@@ -151,7 +185,7 @@ export function scan(file, source) {
         return val && ts.isStringLiteralLike(val) ? val.text : undefined;
       }
       if (literal("role") === "switch") {
-        add("switch", line(attr("role")), 'role="switch"', ...controls.switch);
+        add("switch", line(attr("role")), 'role="switch"', ...controls.switch, { context: jsxContext(node) });
         return;
       }
       if (!["button", "select", "input", "textarea"].includes(tag)) return;
@@ -183,6 +217,7 @@ export function scan(file, source) {
         line(node),
         tag === "input" && type ? '<input type="' + type + '">' : "<" + tag + ">",
         ...controls[choice],
+        { context: jsxContext(node) },
       );
     }
     function visit(node) {
@@ -210,9 +245,9 @@ export function scan(file, source) {
             if (!ts.isPropertyAssignment(entry) || ts.isComputedPropertyName(entry.name)) continue;
             const value = entry.initializer;
             if (ts.isStringLiteralLike(value)) {
-              declaration(entry.name.text, value.text, line(entry), endLine(value));
+              declaration(entry.name.text, value.text, line(entry), endLine(value), jsxContext(node));
             } else if (ts.isNumericLiteral(value)) {
-              declaration(entry.name.text, value.text + "px", line(entry), endLine(value));
+              declaration(entry.name.text, value.text + "px", line(entry), endLine(value), jsxContext(node));
             }
           }
       }

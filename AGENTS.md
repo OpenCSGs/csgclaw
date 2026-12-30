@@ -49,12 +49,19 @@ make release
 - Prefer existing patterns and the standard library before adding dependencies.
 - Format with `make fmt`.
 - Add or update tests when changing CLI, config, API, or runtime behavior.
-- For every frontend surface, follow [web/DESIGN.md](web/DESIGN.md). Before coding, identify affected tasks and consumers, then check public controls and semantic tokens. Before review, run applicable checks and report exceptions and browser evidence.
-- Before changing the Vite web app, read and follow `docs/tech/web/development.md`; it owns frontend structure, source layout, components, styling, state/data flow, accessibility, assets, and verification. This includes changes under `web/packages/app/src`, frontend tests, package/config files, CSS/Tailwind/tokens, public asset paths, routes, i18n text, and generated `web/static-dist` handling.
-- For user-visible frontend changes, also read and follow `docs/tech/web/interaction-design.md` for layout adaptation, icon/copy consistency, localization, field behavior, feedback, and browser verification.
 - Do not change BoxLite sandbox integration or packaging paths unless the task is about sandbox/runtime integration.
 - When changing config fields or defaults, update loader, saver, onboard flow, tests, and docs together.
 - Never hardcode or print real secrets; startup and logs must keep tokens redacted.
+
+## Frontend implementation and review
+
+- For frontend work (including `web/`, desktop web views, standalone entries, review-only requests and frontend MR descriptions), first read and apply [the frontend review checklist](docs/tech/web/frontend-review.zh.md). Use it even if the request does not mention design. For review-only tasks, inspect the diff without editing files.
+- For every frontend surface, follow [web/DESIGN.md](web/DESIGN.md). Before coding, identify affected tasks and consumers, then check public controls and semantic tokens. Before review, run applicable checks and report exceptions and browser evidence.
+- Before changing the Vite web app, read and follow `docs/tech/web/development.md`; it owns frontend structure, source layout, components, styling, state/data flow, accessibility, assets, and verification. This includes changes under `web/packages/app/src`, frontend tests, package/config files, CSS/Tailwind/tokens, public asset paths, routes, i18n text, and generated `web/static-dist` handling.
+- For user-visible frontend changes, also read and follow `docs/tech/web/interaction-design.md` for layout adaptation, icon/copy consistency, localization, field behavior, feedback, and browser verification.
+- Keep UI-only changes separate from API, state, permission, persistence and default behavior changes. Report unexpected behavior changes with file, line, impact and reproduction steps.
+- Before handoff or review, run `pnpm --dir web/packages/app design:check --base main` in Scion (use `--base origin/main` in Git, or the actual target ref). Include the other applicable checks in the checklist. Inspect each new candidate and report exceptions. If the base, tools, browser or backend are unavailable, mark those checks unverified and explain why.
+- Use the checklist's MR template when writing frontend MRs. For reviews, lead with confirmed findings by severity, then list evidence and remaining gaps. A completed scan alone does not establish visual or functional acceptance.
 
 ## Git And PRs
 

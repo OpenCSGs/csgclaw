@@ -40,10 +40,14 @@ Add `design.meta.json` beside a component implementation. Key entries by public 
 
 ## Comparing revisions
 
+Run `pnpm --dir web/packages/app design:check --base main` in Scion, or use `--base origin/main` in Git. Use the actual target ref and refresh it first. This local command compares the merge base with the current working tree, including uncommitted changes and non-ignored new files. Combine with `--summary` or `--json`, never with `--all`. Reports include the target and resolved base. Scion needs access to the repository server. A missing base or failed read is an incomplete scan.
+
+Only changed files still in the inventory are listed. For each scanned path, subtract previous matches by rule, property, value and available CSS selector or JSX ancestry, counting duplicates independently of line numbers. Renamed files are treated as new paths. Review ambiguous duplicates, dynamic styles, theme changes and deleted controls manually. Use the [frontend review checklist and MR template](frontend-review.zh.md) to record results.
+
 The inventory command and scanner share file discovery. The JSON `pages` list counts each source page directory once. Check redirects, aliases, overlays and wrappers against the [coverage register](design-coverage.md). HTML entries are reported separately. The two theme sources and UI Lab examples keep their own manual scope.
 
 For type and radius, each declaration yields at most one candidate, with the first literal and the full line range. React numeric style values use px. Zero, inherited values, relative font percentages, variable fallbacks, calculated geometry and custom property definitions are excluded from these two rules. Manually inspect shorthand fonts, computed JSX, utility classes and CSS functions. Keep native control and color review active.
 
-Run the same scanner on both trees with `--root` and `--json`. Compare file, rule, property, value and surrounding selector or JSX. Check repeated occurrences separately when lines move. Record new findings with the role, consumer, evidence, owner and follow-up issue. Until [#481](https://scion.opencsg.com/OpenCSG/agentichub/requirements/issues/481) is calibrated, findings remain advisory. Scan completion and browser acceptance are separate decisions.
+For a manual cross-check, run the same scanner on both trees with `--root` and `--json`. Compare file, rule, property, value and surrounding selector or JSX. Check repeated occurrences separately when lines move. Record new findings with the role, consumer, evidence, owner and follow-up issue. Until [#481](https://scion.opencsg.com/OpenCSG/agentichub/requirements/issues/481) is calibrated, findings remain advisory. Scan completion and browser acceptance are separate decisions.
 
 The registry type-checks metadata examples together using public imports so that a Field can contain a TextInput. Every referenced theme token must use the library namespace and exist in the theme. Run `design:test` to cover discovery, inventory, rules and registry validation.

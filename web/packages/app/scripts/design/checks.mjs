@@ -182,3 +182,85 @@ test("handles multiline JSX, shared theme references and standalone styles", () 
     ],
   );
 });
+
+function reviewWorkspace(t) {
+  const root = mkdtempSync(join(tmpdir(), "design-review-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(root, "empty-config") };
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"])
+    delete env[key];
+  const git = (...args) =>
+    execFileSync(
+      "git",
+      ["-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgSign=false", ...args],
+      { cwd: root, env, encoding: "utf8" },
+    ).trim();
+  function write(file, source) {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), source);
+  }
+  git("init", "-q", "-b", "main");
+  write(css, ".row { color: #123; }");
+  write(page, "const View = () => <button/>;");
+  write("web/packages/app/public/index.html", "<p></p>");
+  write("web/packages/app/public/old.html", "<p></p>");
+  write("web/packages/csgclaw-ui/src/theme.css", ":root { --text: #333; }");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  git("switch", "-qc", "feature");
+  const report = (...args) =>
+    JSON.parse(
+      execFileSync(process.execPath, ["scripts/design/check.mjs", "--root", root, "--json", "--base", ...args], {
+        encoding: "utf8",
+        stdio: "pipe",
+        env,
+      }),
+    );
+  return { git, write, report };
+}
+
+test("incremental review counts moved and repeated matches across committed, staged and local files", (t) => {
+  const { git, write, report } = reviewWorkspace(t);
+  assert.deepEqual(report("main").files, []);
+  write(css, "\n.row { color: #123; }\n.row { color: #123; }");
+  git("commit", "-qam", "repeat");
+  write(page, "\nconst View = () => <button/>;");
+  git("add", page);
+  write("web/packages/app/src/new file.css", ".new { font-size: 19px }");
+  write("web/packages/csgclaw-ui/src/theme.css", ":root { --text: #999; }");
+  git("rm", "-q", "web/packages/app/public/old.html");
+  const result = report("main");
+  assert.equal(result.mode, "incremental");
+  assert.equal(result.base, git("rev-parse", "main"));
+  assert.equal(result.files.length, 4);
+  assert.equal(result.files.find((f) => f.scope === "theme").manual, "unverified");
+  assert.deepEqual(
+    result.findings.map((f) => [f.rule, f.line]),
+    [
+      ["font-size", 1],
+      ["color", 3],
+    ],
+  );
+});
+
+test("changing selector, JSX owner or literal is reviewable even with equal totals", (t) => {
+  const { write, report } = reviewWorkspace(t);
+  write(css, ".other { color: #123; }");
+  write(page, "const Dialog = () => <button/>;");
+  assert.deepEqual(
+    report("main").findings.map((f) => f.rule),
+    ["color", "native"],
+  );
+  write(css, ".row { color: #456; }");
+  assert.equal(report("main").findings[0].value, "#456");
+});
+
+test("unresolved targets and contradictory modes cannot report a clean incremental scan", (t) => {
+  const { report } = reviewWorkspace(t);
+  for (const args of [["missing"], ["main", "--all"]]) {
+    assert.throws(
+      () => report(...args),
+      (error) => error.status === 2 && error.stderr.includes("Design check incomplete"),
+    );
+  }
+});
