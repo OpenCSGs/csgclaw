@@ -86,6 +86,9 @@ func TestWorkspaceMountReadWrite(t *testing.T) {
 	if drive.Point != want {
 		t.Fatalf("reported mount point %q, want %q", drive.Point, want)
 	}
+	if runtime.GOOS == "windows" && preparePoint(drive.Point) == nil {
+		t.Fatal("accepted a live WinFsp mount for replacement")
+	}
 	reported, err := os.Stat(want)
 	if err != nil {
 		t.Fatal(err)
