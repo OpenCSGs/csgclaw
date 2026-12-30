@@ -867,6 +867,9 @@ func startServerWithConfigPath(ctx context.Context, run *command.Context, cfg co
 		if taskErr != nil {
 			return
 		}
+		if agentTaskSvc != nil {
+			participantBridge.SetScheduledTurnFailedHandler(agentTaskSvc.FailScheduledTurn)
+		}
 		scheduledTaskSvc, taskErr = NewScheduledTaskService(agentTaskSvc)
 	}()
 	go func() {
@@ -1604,6 +1607,7 @@ func newCSGClawAdapterSource(
 		execution.WithDiagnostics(imSvc.Diagnostics()),
 		execution.WithRoomContextProvider(participantBridge.RoomContext),
 		execution.WithWorkerTurnEndHandler(participantBridge.EndWorkerTurn),
+		execution.WithScheduledTurnFailedHandler(participantBridge.ScheduledTurnFailed),
 		execution.WithUnreadUpdates(imSvc.PendingAutonomousNotification, imSvc.AutonomousTaskThread),
 		execution.WithResourceInputProvider(participantBridge.ResourceInput),
 		execution.WithTaskRooms(imSvc.Room),

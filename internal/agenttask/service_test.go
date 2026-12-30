@@ -88,6 +88,38 @@ func TestCreateAgentTaskRemovesNewSessionWhenTaskCreationFails(t *testing.T) {
 	}
 }
 
+func TestFailScheduledTurnChecksIdentityAndTerminalState(t *testing.T) {
+	core := taskcore.NewService()
+	svc := NewService(core, im.NewService(), nil, nil)
+	task, err := svc.CreateAgentTask(t.Context(), CreateInput{ID: "task-scheduled-run-1", AgentID: "agent-dev", Title: "Check", CreatedBy: "scheduler", NewTaskSession: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := "agent-task-" + task.ID + "-created"
+	for _, input := range [][3]string{{"other-room", source, "agent-dev"}, {task.RoomID, source, "agent-other"}, {task.RoomID, "other-message", "agent-dev"}} {
+		if err := svc.FailScheduledTurn(input[0], input[1], input[2], "failed"); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := core.Get(task.ID)
+		if got.Status != taskcore.StatusAssigned {
+			t.Fatalf("unrelated event changed task: %+v", got)
+		}
+	}
+	if _, err := svc.Claim(ClaimInput{TaskID: task.ID, ParticipantID: task.AssignedTo}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Update(UpdateInput{TaskID: task.ID, ActorID: task.AssignedTo, Status: taskcore.StatusCompleted, Result: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.FailScheduledTurn(task.RoomID, source, "agent-dev", "late failure"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := core.Get(task.ID)
+	if got.Status != taskcore.StatusCompleted {
+		t.Fatalf("late failure changed completed task: %+v", got)
+	}
+}
+
 func TestCreateAgentTaskRejectsMissingAgentWhenAgentServiceConfigured(t *testing.T) {
 	core := taskcore.NewService()
 	imSvc := im.NewService()

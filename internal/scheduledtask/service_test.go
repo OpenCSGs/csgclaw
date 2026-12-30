@@ -10,8 +10,50 @@ import (
 	"time"
 
 	"csgclaw/internal/agenttask"
+	"csgclaw/internal/im"
 	"csgclaw/internal/taskcore"
 )
+
+func TestFailedAssignmentTurnAllowsNextMinute(t *testing.T) {
+	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	core := taskcore.NewService()
+	agentTasks := agenttask.NewService(core, im.NewService(), nil, nil)
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewService(store, agentTasks, WithNowFunc(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err := svc.Create(CreateInput{Title: "Check", AgentID: "agent-worker", Prompt: "Check", Recurrence: RecurrenceInterval, ScheduleDetail: &ScheduleDetail{IntervalMinutes: 1}, FirstRunAt: now, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs := svc.TriggerDue(t.Context())
+	if len(runs) != 1 {
+		t.Fatalf("first runs = %+v", runs)
+	}
+	task, ok := core.Get(runs[0].TaskID)
+	if !ok {
+		t.Fatal("generated task missing")
+	}
+	if err := agentTasks.FailScheduledTurn(task.RoomID, "agent-task-"+task.ID+"-created", "agent-worker", "model failed"); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	runs = svc.TriggerDue(t.Context())
+	if len(runs) != 1 || runs[0].TaskID == task.ID {
+		t.Fatalf("next minute runs = %+v", runs)
+	}
+	history := svc.Runs(item.ID)
+	if len(history) != 2 || history[1].Status != StatusFailed || history[1].Error != "model failed" {
+		t.Fatalf("history = %+v", history)
+	}
+	if len(svc.TriggerDue(t.Context())) != 0 {
+		t.Fatal("duplicate run")
+	}
+}
 
 func TestCreateAndTriggerDueAdvancesSchedule(t *testing.T) {
 	now := time.Date(2026, 7, 7, 10, 40, 0, 0, time.Local)

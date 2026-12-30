@@ -44,19 +44,20 @@ type idGenerator func() (agentengine.TurnID, error)
 
 // Adapter converts built-in IM events into runtime-neutral Agent Engine turns.
 type Adapter struct {
-	resourceInput func(context.Context, string, string, *apitypes.ResourceSelection) (string, string, error)
-	room          func(string) (apitypes.Room, bool)
-	diagnostics   *diagnostics.Store
-	engine        Engine
-	attachments   files.Resolver
-	renderer      delivery.Renderer
-	newTurnID     idGenerator
-	work          workOptions
-	roomContext   roomtask.TurnContextProvider
-	workerTurnEnd func(roomtask.WorkerTurnEnd) error
-	unreadUpdates unreadUpdateReader
-	taskThread    func(roomID, sourceID string) string
-	projector     *roomtask.ContextProjector
+	resourceInput       func(context.Context, string, string, *apitypes.ResourceSelection) (string, string, error)
+	room                func(string) (apitypes.Room, bool)
+	diagnostics         *diagnostics.Store
+	engine              Engine
+	attachments         files.Resolver
+	renderer            delivery.Renderer
+	newTurnID           idGenerator
+	work                workOptions
+	roomContext         roomtask.TurnContextProvider
+	workerTurnEnd       func(roomtask.WorkerTurnEnd) error
+	scheduledTurnFailed func(string, string, string, string) error
+	unreadUpdates       unreadUpdateReader
+	taskThread          func(roomID, sourceID string) string
+	projector           *roomtask.ContextProjector
 }
 
 // builtInIMAdmissionPolicy deliberately preserves queued, in-order delivery
@@ -95,6 +96,10 @@ func WithRoomContextProvider(provider roomtask.TurnContextProvider) Option {
 
 func WithWorkerTurnEndHandler(handler func(roomtask.WorkerTurnEnd) error) Option {
 	return func(adapter *Adapter) { adapter.workerTurnEnd = handler }
+}
+
+func WithScheduledTurnFailedHandler(handler func(string, string, string, string) error) Option {
+	return func(adapter *Adapter) { adapter.scheduledTurnFailed = handler }
 }
 
 func WithAttachmentResolver(resolver files.Resolver) Option {
@@ -257,6 +262,19 @@ func (a *Adapter) reset(ctx context.Context, binding channel.Binding, event chan
 
 // Run executes one already-routed and already-deduplicated built-in IM event.
 func (a *Adapter) Run(ctx context.Context, binding channel.Binding, event channel.Event) (outcome channel.Outcome, err error) {
+	requestCtx := ctx
+	defer func() {
+		if a.scheduledTurnFailed == nil || (requestCtx != nil && requestCtx.Err() != nil) || outcome.Result.StopUnconfirmed || outcome.Result.WorkerRecoveryRequired || outcome.Result.Status != agentengine.TurnFailed {
+			return
+		}
+		failure := "Scheduled task execution failed"
+		if outcome.Result.Error != nil && strings.TrimSpace(outcome.Result.Error.Message) != "" {
+			failure = diagnostics.Redact(outcome.Result.Error.Message)
+		}
+		if reportErr := a.scheduledTurnFailed(event.RoomID, event.MessageID, binding.AgentID, failure); reportErr != nil {
+			slog.Warn("failed to record scheduled task failure", "error", reportErr)
+		}
+	}()
 	record := diagnostics.From(ctx)
 	if record == nil {
 		record = a.BeginDiagnostics(binding, event)

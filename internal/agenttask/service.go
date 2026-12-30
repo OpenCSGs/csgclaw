@@ -186,6 +186,36 @@ func (s *Service) List() []taskcore.Task {
 	return out
 }
 
+// FailScheduledTurn records a failed initial assignment turn without changing
+// tasks belonging to other messages, agents, or already completed work.
+func (s *Service) FailScheduledTurn(roomID, sourceID, agentID, failure string) error {
+	if s == nil || s.core == nil || !strings.HasPrefix(sourceID, "agent-task-task-scheduled-run-") || !strings.HasSuffix(sourceID, "-created") {
+		return nil
+	}
+	id := strings.TrimSuffix(strings.TrimPrefix(sourceID, "agent-task-"), "-created")
+	if _, ok := s.core.Get(id); !ok {
+		return nil
+	}
+	return s.core.Mutate(id, func(snapshot *taskcore.Snapshot, _ func() (string, error)) error {
+		task := &snapshot.Root
+		if task.ID != id || task.CreatedBy != "scheduler" || task.RoomID != roomID || task.AssignmentType != taskcore.AssignmentTypeAgent || task.AssignmentID != agent.CanonicalID(agentID) {
+			return nil
+		}
+		if task.Status != taskcore.StatusAssigned && task.Status != taskcore.StatusInProgress && task.Status != taskcore.StatusBlocked {
+			return nil
+		}
+		failure = strings.TrimSpace(failure)
+		if failure == "" {
+			failure = "Scheduled task execution failed"
+		}
+		task.Status = taskcore.StatusFailed
+		task.Error = failure
+		task.UpdatedAt = time.Now().UTC()
+		snapshot.Events = append(snapshot.Events, taskcore.TaskEvent{Type: taskcore.EventTaskFailed, TaskID: id, ActorID: "scheduler", Summary: failure})
+		return nil
+	})
+}
+
 func (s *Service) Claim(input ClaimInput) (taskcore.Task, error) {
 	if s == nil || s.core == nil {
 		return taskcore.Task{}, fmt.Errorf("task core service is not configured")

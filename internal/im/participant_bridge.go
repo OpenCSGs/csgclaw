@@ -14,16 +14,33 @@ import (
 )
 
 type ParticipantBridge struct {
-	resourceInput    func(context.Context, string, string, *apitypes.ResourceSelection) (string, string, error)
-	mu               sync.Mutex
-	roomContext      roomtask.TurnContextProvider
-	resetRoomContext func(string)
-	workerTurnEnd    func(roomtask.WorkerTurnEnd) error
-	subscribers      map[string]map[chan ParticipantEvent]struct{}
-	pending          map[string][]ParticipantEvent
-	inflight         map[string]map[string]ParticipantEvent
-	seen             map[string]map[string]struct{}
-	overflowed       []ParticipantEvent
+	resourceInput       func(context.Context, string, string, *apitypes.ResourceSelection) (string, string, error)
+	mu                  sync.Mutex
+	roomContext         roomtask.TurnContextProvider
+	resetRoomContext    func(string)
+	workerTurnEnd       func(roomtask.WorkerTurnEnd) error
+	scheduledTurnFailed func(string, string, string, string) error
+	subscribers         map[string]map[chan ParticipantEvent]struct{}
+	pending             map[string][]ParticipantEvent
+	inflight            map[string]map[string]ParticipantEvent
+	seen                map[string]map[string]struct{}
+	overflowed          []ParticipantEvent
+}
+
+func (b *ParticipantBridge) SetScheduledTurnFailedHandler(handler func(string, string, string, string) error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.scheduledTurnFailed = handler
+}
+
+func (b *ParticipantBridge) ScheduledTurnFailed(roomID, sourceID, agentID, failure string) error {
+	b.mu.Lock()
+	handler := b.scheduledTurnFailed
+	b.mu.Unlock()
+	if handler != nil {
+		return handler(roomID, sourceID, agentID, failure)
+	}
+	return nil
 }
 
 // SetRoomContextProvider installs a server-owned context reader. Read it when

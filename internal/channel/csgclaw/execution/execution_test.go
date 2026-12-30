@@ -37,6 +37,41 @@ func TestWorkerShutdownAndRequestedStopAreDistinct(t *testing.T) {
 	}
 }
 
+func TestScheduledFailureReportedFromAssignmentTurn(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		result agentengine.TurnResult
+		want   bool
+	}{
+		{"failed", agentengine.TurnResult{Status: agentengine.TurnFailed, Error: &agentengine.TurnError{Message: "model failed"}}, true},
+		{"success", agentengine.TurnResult{Status: agentengine.TurnSucceeded}, false},
+		{"uncertain", agentengine.TurnResult{Status: agentengine.TurnFailed, WorkerRecoveryRequired: true}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			adapter, err := New(&fakeEngine{run: func(context.Context, agentengine.TurnRequest, agentengine.EventSink) agentengine.TurnResult {
+				return tc.result
+			}}, &fakeRenderer{}, WithParticipantWorkReporter(newRecordingWorkReporter()), WithScheduledTurnFailedHandler(func(room, source, agent, failure string) error {
+				got = []string{room, source, agent, failure}
+				return nil
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = adapter.Run(t.Context(), channel.Binding{ID: "binding", ParticipantID: "pt-worker", AgentID: "agent-worker"}, channel.Event{RoomID: "room", MessageID: "agent-task-task-scheduled-run-1-created", Text: "work"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want && !slices.Equal(got, []string{"room", "agent-task-task-scheduled-run-1-created", "agent-worker", "model failed"}) {
+				t.Fatalf("reported = %v", got)
+			}
+			if !tc.want && len(got) != 0 {
+				t.Fatalf("unexpected report = %v", got)
+			}
+		})
+	}
+}
+
 type fakeEngine struct {
 	agentID     string
 	request     agentengine.TurnRequest
@@ -1038,4 +1073,3 @@ func TestUnreadNoticeKeepsTheSharedReplyAndSilenceRule(t *testing.T) {
 		t.Fatalf("notice lost the shared rule sentence: %q", input)
 	}
 }
-
