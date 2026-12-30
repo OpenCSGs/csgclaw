@@ -43,6 +43,7 @@ type Interface struct {
 type Manifest struct {
 	ManualMCP   string            `json:"manual_mcp,omitempty"`
 	Kind        string            `json:"kind,omitempty"`
+	Pinned      bool              `json:"pinned,omitempty"` // Keep visible in the application connector grid before installation.
 	MCP         string            `json:"mcp,omitempty"`
 	CLI         string            `json:"cli,omitempty"`
 	Name        string            `json:"name"`
@@ -73,6 +74,7 @@ type Definition struct {
 	ConfigSchema   map[string]any `json:"config_schema"`
 	AuthMethods    []string       `json:"auth_methods"`
 	OAuthSupported bool           `json:"oauth_supported"`
+	Pinned         bool           `json:"pinned,omitempty"` // Keep visible in the application connector grid before installation.
 }
 
 // Config contains only displayable configuration. Secret headers and environment

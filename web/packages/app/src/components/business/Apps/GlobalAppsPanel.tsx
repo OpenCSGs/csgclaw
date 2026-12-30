@@ -173,12 +173,43 @@ export function GlobalAppsPanel({
   const matchesFeishu =
     availableDefinitions.some((item) => item.kind === "cli" && item.app_id === "feishu") &&
     matches(appName("feishu", t), t("feishuCLIIntro"));
-  const suggestions = availableDefinitions.filter(
+  const hasInstalledApp = (appID: string) => items.some((item) => item.app_id === appID);
+  // CLI connectors have always been visible without a search; newer connectors opt into the same default slot with pinned.
+  const showsByDefault = (item: AppDefinition) => item.kind === "cli" || item.pinned === true;
+  const matchingSuggestions = availableDefinitions.filter(
     (item) =>
       item.app_id !== "feishu" &&
-      (item.kind === "cli" || (query && !items.some((app) => app.app_id === item.app_id))) &&
+      ((showsByDefault(item) && (item.kind === "cli" || !hasInstalledApp(item.app_id))) ||
+        (query !== "" && !hasInstalledApp(item.app_id))) &&
       matches(item.name, appName(item.app_id, t) + " " + appDescription(item, t)),
   );
+  const suggestions = matchingSuggestions.filter((item) => !item.pinned);
+  const pinnedSuggestions = matchingSuggestions.filter((item) => item.pinned === true);
+  const suggestionCard = (item: AppDefinition) => {
+    const title = appName(item.app_id, t, item.name);
+    const summary = appDescription(item, t);
+    return (
+      <button
+        key={item.app_id}
+        type="button"
+        className={`${styles.connectorCard} ${styles.connectorOpen}`}
+        onClick={() => setAdding(item)}
+      >
+        <span className={styles.connectorIcon}>
+          <AppIcon appID={item.app_id} />
+        </span>
+        <span className={styles.connectorCopy}>
+          <span className={styles.connectorTitle} title={title}>
+            {title}
+          </span>
+          <span className={styles.connectorDescription} title={summary}>
+            {summary}
+          </span>
+        </span>
+        <span className={styles.status}>{t("appStatusNeedsConfiguration")}</span>
+      </button>
+    );
+  };
   const filteredItems = items.filter((item) =>
     matches(
       connectorDisplayName(item),
@@ -210,7 +241,7 @@ export function GlobalAppsPanel({
           {t("connectorsLoading")}
         </p>
       ) : null}
-      {loaded && !filteredItems.length && !matchesFeishu && !suggestions.length ? (
+      {loaded && !filteredItems.length && !matchesFeishu && !suggestions.length && !pinnedSuggestions.length ? (
         <p className={styles.hint}>{t(query ? "workspaceSearchNoResults" : "appEmptyTitle")}</p>
       ) : null}
       <div className={styles.applicationGrid}>
@@ -230,24 +261,7 @@ export function GlobalAppsPanel({
             <span className={styles.status}>{t("appStatusNeedsConfiguration")}</span>
           </button>
         ) : null}
-        {loaded &&
-          suggestions.map((item) => (
-            <button
-              key={item.app_id}
-              type="button"
-              className={`${styles.connectorCard} ${styles.connectorOpen}`}
-              onClick={() => setAdding(item)}
-            >
-              <span className={styles.connectorIcon}>
-                <AppIcon appID={item.app_id} />
-              </span>
-              <span className={styles.connectorCopy}>
-                <span className={styles.connectorTitle}>{appName(item.app_id, t, item.name)}</span>
-                <span className={styles.connectorDescription}>{appDescription(item, t)}</span>
-              </span>
-              <span className={styles.status}>{t("appStatusNeedsConfiguration")}</span>
-            </button>
-          ))}
+        {loaded && suggestions.map(suggestionCard)}
         {filteredItems.map((app) => {
           const cardDescription = description(app);
           return (
@@ -279,6 +293,7 @@ export function GlobalAppsPanel({
             </article>
           );
         })}
+        {loaded && pinnedSuggestions.map(suggestionCard)}
       </div>
       {location.state?.missingConnectorId ? (
         <DismissibleAlert

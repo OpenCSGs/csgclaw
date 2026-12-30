@@ -4,7 +4,7 @@ English | [中文](apps.zh.md)
 
 The UI calls these resources **Connectors**; Plugin packaging, CLI commands, and existing API paths remain unchanged.
 
-Manage DingTalk, WeCom, Tencent Meeting, GitHub, GitLab, Feishu and CSGScion in **Resources > Connectors**. Configure llm-wiki through the knowledge picker.
+Manage DingTalk, WeCom, Tencent Meeting, GitHub, GitLab, Feishu, Kling AI and CSGScion in **Resources > Connectors**. Configure llm-wiki through the knowledge picker.
 
 CSGScion connects through the production OpenCSG OAuth authorization-code flow with S256 PKCE. The connector verifies the callback and OpenCSG identity, exchanges the access token with Scion, and stores the Scion-issued credential independently of the workspace login. The temporary OpenCSG grant is revoked after the exchange. Scion must accept the OpenCSG OAuth access token for `ExchangeToken`.
 Each resource has a unique name, service address, and protected credentials or credential references.
@@ -32,9 +32,9 @@ All four CLIs support macOS and Linux on amd64 and arm64, and Windows amd64. Din
 ## Publishing another preset
 
 1. Screen marketplace candidates for ownership, license, auth, actions and platform coverage. Prefer official MCP servers or CLIs. Treat workflow nodes as action references.
-2. Declare metadata and `interface.websiteURL` in `internal/apps/builtin/<id>/plugin.json`. Reference a single-server `mcp.json` or a `cli.json` with pinned HTTPS URLs and SHA-256 per platform. Set a release's optional `binary` basename when the archived executable has a different name.
+2. Declare metadata and `interface.websiteURL` in `internal/apps/builtin/<id>/plugin.json`. Set top-level `"pinned": true` when the connector should stay visible by default in the application connector grid: before installation its card is appended after existing application connector cards in catalog order, and an installed resource replaces it without a duplicate. CLI connectors remain visible in their normal position without this flag. Reference a single-server `mcp.json` or a `cli.json` with HTTPS URLs and SHA-256 per platform. Set a release's optional `binary` basename when the archived executable has a different name.
 3. Use `${CONFIG_DIR}` for CLI state, restrict authorization domains and verify signed-in and signed-out responses. Prefer `un_auth`. A CLI without logout may instead specify `logout_file`, a single filename within its resource configuration directory.
-4. Localize the catalog and test discovery, installation, sign-in, agent binding, read-only invocation, failure recovery and disconnect. Review checksums and command compatibility on upgrades. Saved resources retain version snapshots.
+4. Localize the catalog, add the connector icon to the frontend `AppIcon` mapping and localized names/descriptions to `appName`/`appDescription`, and test discovery, installation, sign-in, agent binding, read-only invocation, failure recovery and disconnect. Review checksums and command compatibility on upgrades. Saved resources retain version snapshots.
 
 ## Add and bind
 

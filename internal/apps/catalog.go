@@ -42,13 +42,13 @@ func (s *Service) Definition(appID string) (Definition, error) {
 			AppID: appID, Kind: KindCLI, Name: pkg.Manifest.Interface.DisplayName,
 			Description: pkg.Manifest.Description, Interface: pkg.Manifest.Interface,
 			Version: pkg.Manifest.Version, AuthMethods: methods, OAuthSupported: appID == scionAppID || len(pkg.CLI.AuthorizationDomains) > 0 && len(pkg.CLI.Auth) > 0,
-			ConfigSchema: schema,
+			ConfigSchema: schema, Pinned: pkg.Manifest.Pinned,
 		}, nil
 	}
 	authMethods := pkg.MCP.AuthMethods
 	return Definition{Kind: KindMCP, AppID: appID, Name: pkg.Manifest.Interface.DisplayName, Description: pkg.Manifest.Description,
 		Version: pkg.Manifest.Version, Interface: pkg.Manifest.Interface, ConfigSchema: configSchema(appID, pkg.MCP.config()),
-		AuthMethods: authMethods, OAuthSupported: supportsOAuth2(authMethods)}, nil
+		AuthMethods: authMethods, OAuthSupported: supportsOAuth2(authMethods), Pinned: pkg.Manifest.Pinned}, nil
 }
 
 func supportsOAuth2(methods []string) bool {

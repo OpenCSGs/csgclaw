@@ -6,6 +6,7 @@ export type AppDefinition = {
   name: string;
   description: string;
   version: string;
+  pinned?: boolean;
   interface: { displayName?: string; shortDescription?: string; logo?: string };
   config_schema: Record<string, unknown>;
   auth_methods: string[];

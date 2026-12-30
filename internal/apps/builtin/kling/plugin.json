@@ -6,6 +6,7 @@
   "homepage": "https://klingai.com",
   "keywords": ["kling", "video", "image", "content-creation"],
   "kind": "mcp",
+  "pinned": true,
   "mcp": "./mcp.json",
   "interface": {
     "displayName": "Kling AI",

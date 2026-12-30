@@ -1,6 +1,7 @@
 package apps
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
 )
@@ -49,5 +50,52 @@ func TestFeishuCatalogUsesCLI(t *testing.T) {
 	}
 	if len(d.ConfigSchema["properties"].(map[string]any)) != 0 {
 		t.Fatal("CLI setup must use official authorization")
+	}
+}
+
+func TestCatalogPinnedApplicationConnector(t *testing.T) {
+	s := newTestService(t, Options{})
+	catalog := s.Catalog()
+	pinned := map[string]bool{}
+	for _, definition := range catalog {
+		pinned[definition.AppID] = definition.Pinned
+	}
+	if !pinned["kling"] {
+		t.Fatalf("kling must be pinned in the application connector catalog: %+v", catalog)
+	}
+	for _, appID := range []string{"gitlab", "llm-wiki", "tencent-meeting"} {
+		if pinned[appID] {
+			t.Fatalf("%s must not be pinned", appID)
+		}
+		definition, err := s.Definition(appID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(definition)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := payload["pinned"]; ok {
+			t.Fatalf("%s must omit pinned from JSON: %s", appID, raw)
+		}
+	}
+	definition, err := s.Definition("kling")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(definition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["pinned"] != true {
+		t.Fatalf("kling JSON must expose pinned=true: %s", raw)
 	}
 }

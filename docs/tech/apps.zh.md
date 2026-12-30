@@ -4,7 +4,7 @@
 
 界面统一使用“连接器（Connector）”；内部 Plugin 包结构、CLI 命令和现有 API 路径保持不变。
 
-在 **资源 > 连接器** 中管理钉钉、企业微信、腾讯会议、GitHub、GitLab、飞书和 CSGScion。llm-wiki 通过知识库入口配置。
+在 **资源 > 连接器** 中管理钉钉、企业微信、腾讯会议、GitHub、GitLab、飞书、可灵 AI 和 CSGScion。llm-wiki 通过知识库入口配置。
 
 CSGScion 使用生产环境 OpenCSG OAuth 授权码和 S256 PKCE 登录。连接器校验回调及 OpenCSG 用户身份，将访问令牌交给 Scion 交换，并独立保存 Scion 签发的凭证。交换结束后撤销临时 OpenCSG 授权。Scion 的 `ExchangeToken` 需要支持该 OAuth 访问令牌。
 每个全局实例有独立名称、服务地址和受保护的凭据或凭据引用，MCP 连接器可以创建多个服务实例。下列 CLI 连接器每种共用一个全局账号。
@@ -31,9 +31,9 @@ CSGScion 使用生产环境 OpenCSG OAuth 授权码和 S256 PKCE 登录。连接
 ## 新连接器上架流程
 
 1. 从市场收集候选，记录维护者、来源、许可证、鉴权、动作和平台范围。优先选官方 MCP 或 CLI。WorkBuddy 的技能说明可映射到 Skills，n8n 节点和 Composio 动作用作能力参考，不能直接作为本地可执行包。
-2. 在 `internal/apps/builtin/<id>/plugin.json` 中填写名称、版本、分类、能力和 `interface.websiteURL`。选择 `mcp.json` 或 `cli.json`。MCP 声明单一服务、默认地址与鉴权。CLI 声明每个平台的 HTTPS 下载地址和摘要。压缩包内程序名与安装名不同的，可在对应 release 指定 `binary` 文件名。
+2. 在 `internal/apps/builtin/<id>/plugin.json` 中填写名称、版本、分类、能力和 `interface.websiteURL`。需要固定显示在「连接器 > 应用连接器」默认列表的内置连接器，在 `plugin.json` 顶层设置 `"pinned": true`：未安装时固定卡片按目录顺序追加在现有应用连接器卡片之后，安装后由已安装卡片取代且不重复；CLI 连接器不设置该字段也保持原有位置默认显示。选择 `mcp.json` 或 `cli.json`。MCP 声明单一服务、默认地址与鉴权。CLI 声明每个平台的 HTTPS 下载地址和摘要。压缩包内程序名与安装名不同的，可在对应 release 指定 `binary` 文件名。
 3. 将 CLI 配置定向至 `${CONFIG_DIR}`，限制授权域名，检查已登录与未登录两种状态。优先使用 `un_auth` 命令。没有退出命令的工具可声明互斥的 `logout_file`，只允许配置目录内的单个文件名。凭据不得进入声明、Skills 或日志。
-4. 补充中英文描述和测试，验证目录发现、首次安装、授权、绑定、只读调用、失败恢复和断开。升级时复核上游发布包、摘要、授权输出与命令兼容性。已保存的资源保留原版本快照。
+4. 补充中英文目录描述，在 `AppIcon` 中添加连接器图标映射，在 `appName`/`appDescription` 中补充本地化名称/描述，并验证目录发现、首次安装、授权、绑定、只读调用、失败恢复和断开。升级时复核上游发布包、摘要、授权输出与命令兼容性。已保存的资源保留原版本快照。
 
 ## 配置资源与添加到 Agent
 

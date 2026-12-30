@@ -716,6 +716,7 @@ const klingDefinition: AppDefinition = {
   ...definition,
   app_id: "kling",
   name: "Kling AI",
+  pinned: true,
   interface: { displayName: "Kling AI", shortDescription: "Generate videos and images with Kling AI" },
   config_schema: {
     type: "object",
@@ -920,4 +921,99 @@ it("requires saving edited settings before reauthorizing Kling AI", async () => 
   expect(reauthorize).toBeDisabled();
   expect(screen.getByText(t("appOAuthSaveFirstHint"))).toBeVisible();
   expect(screen.getByRole("button", { name: "Save configuration" })).toBeEnabled();
+});
+
+it("appends pinned application connectors after existing application cards before installation", async () => {
+  const tencentMeeting: AppDefinition = {
+    ...definition,
+    app_id: "tencent-meeting",
+    kind: "cli",
+    name: "Tencent Meeting",
+    interface: {},
+  };
+  const secondPinned: AppDefinition = {
+    ...definition,
+    app_id: "second-pinned",
+    kind: "mcp",
+    name: "Second Pinned",
+    pinned: true,
+  };
+  const searchOnly: AppDefinition = {
+    ...definition,
+    app_id: "search-only",
+    kind: "mcp",
+    name: "Search Only",
+  };
+  const existingResource = klingResource({
+    installation_id: "gitlab-1",
+    app_id: "gitlab",
+    name: "Company GitLab",
+    status: "connected",
+    config: { transport: "http", url: "https://gitlab.example/mcp", auth_mode: "bearer" },
+    credentials_set: { token: true },
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) =>
+      Response.json({
+        items: String(url).endsWith("catalog")
+          ? [tencentMeeting, klingDefinition, searchOnly, secondPinned]
+          : [existingResource],
+      }),
+    ),
+  );
+  const user = userEvent.setup();
+  render(
+    <MemoryRouter>
+      <GlobalAppsPanel embedded t={t} />
+    </MemoryRouter>,
+  );
+  await screen.findByRole("article");
+  const cardOrder = screen
+    .getAllByRole("button")
+    .map((button) => button.textContent ?? "")
+    .filter((text) =>
+      ["Tencent Meeting", "Company GitLab", "Kling AI", "Second Pinned"].some((name) => text.includes(name)),
+    );
+  expect(cardOrder).toEqual([
+    expect.stringContaining("Tencent Meeting"),
+    expect.stringContaining("Company GitLab"),
+    expect.stringContaining("Kling AI"),
+    expect.stringContaining("Second Pinned"),
+  ]);
+  expect(screen.queryByText("Search Only")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /Kling AI/ }));
+  expect(within(screen.getByRole("dialog")).getByRole("heading", { name: "Add Kling AI" })).toBeVisible();
+});
+
+it("keeps pinned Kling out of the grid once installed while another pinned connector stays visible", async () => {
+  const secondPinned: AppDefinition = {
+    ...definition,
+    app_id: "second-pinned",
+    kind: "mcp",
+    name: "Second Pinned",
+    pinned: true,
+  };
+  const fetch = vi.fn(async (url: string) =>
+    Response.json({
+      items: String(url).endsWith("catalog") ? [klingDefinition, secondPinned] : [klingResource()],
+    }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const view = render(
+    <MemoryRouter>
+      <GlobalAppsPanel embedded t={t} />
+    </MemoryRouter>,
+  );
+  await screen.findByRole("article");
+  expect(screen.getAllByRole("button", { name: /Kling AI/ })).toHaveLength(1);
+  expect(screen.getByRole("button", { name: /Second Pinned/ })).toBeVisible();
+  view.rerender(
+    <MemoryRouter>
+      <GlobalAppsPanel embedded search="unmatched" t={t} />
+    </MemoryRouter>,
+  );
+  expect(screen.queryByText("Kling AI")).not.toBeInTheDocument();
+  expect(screen.queryByText("Second Pinned")).not.toBeInTheDocument();
+  expect(screen.getByText(t("workspaceSearchNoResults"))).toBeVisible();
 });
