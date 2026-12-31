@@ -2,6 +2,7 @@ package apps
 
 import (
 	"context"
+	csgAuth "csgclaw/internal/auth"
 	"errors"
 	"log/slog"
 	"net"
@@ -53,6 +54,8 @@ type oauthFlow struct {
 	hadGrant    bool
 	savedGrant  bool
 	state       string
+	callbackURL string
+	sandbox     bool
 	resultCh    chan oauthCallback
 	urlCh       chan string
 	errCh       chan error
@@ -204,8 +207,10 @@ func (s *Service) cancelOAuthFlow(resourceID string) {
 // callback completes the exchange and connection check asynchronously.
 func (s *Service) StartOAuth(ctx context.Context, resourceID, callbackURL string) (OAuthStartResult, error) {
 	callbackURL = strings.TrimSpace(callbackURL)
-	if !validOAuthCallbackURL(callbackURL) {
-		detail := connectionError("app_oauth_callback_unavailable", "OAuth sign-in requires CSGClaw to be opened via a localhost address on this computer.", 0, false)
+	fixed, sandboxErr := csgAuth.SandboxOAuthCallbackURL()
+	sandbox := sandboxErr == nil && fixed != "" && callbackURL == fixed
+	if sandboxErr != nil || (fixed != "" && !sandbox) || (fixed == "" && !validOAuthCallbackURL(callbackURL)) {
+		detail := connectionError("app_oauth_callback_unavailable", "OAuth callback is unavailable. Check the CSGClaw access address and sandbox configuration.", 0, false)
 		logOAuthFailure(resourceID, "", "start", detail)
 		return OAuthStartResult{}, detail
 	}
@@ -231,6 +236,8 @@ func (s *Service) StartOAuth(ctx context.Context, resourceID, callbackURL string
 	flow := &oauthFlow{
 		resourceID:  resourceID,
 		resourceURL: r.Config.URL,
+		callbackURL: callbackURL,
+		sandbox:     sandbox,
 		version:     r.UpdatedAt,
 		hadGrant:    r.Credentials.OAuth2 != nil && r.Credentials.OAuth2.authorized(),
 		resultCh:    make(chan oauthCallback, 1),
@@ -258,6 +265,17 @@ func (s *Service) StartOAuth(ctx context.Context, resourceID, callbackURL string
 		logOAuthFailure(resourceID, r.AppID, "start", detail)
 		return OAuthStartResult{}, detail
 	}
+}
+
+// MatchesSandboxOAuthState only recognizes an active grant for the trusted gateway.
+func (s *Service) MatchesSandboxOAuthState(state, callbackURL string) bool {
+	if state == "" || callbackURL == "" {
+		return false
+	}
+	s.oauthMu.Lock()
+	defer s.oauthMu.Unlock()
+	flow := s.oauthFlows[state]
+	return flow != nil && flow.sandbox && flow.callbackURL == callbackURL && flow.state == state && time.Now().Before(flow.expiresAt)
 }
 
 // ResolveOAuthCallback validates and claims a browser callback for a pending
@@ -352,11 +370,18 @@ func (s *Service) runOAuthFlow(ctx context.Context, flow *oauthFlow, r record, c
 			if state == "" {
 				return nil, errors.New("missing OAuth state")
 			}
-			if err := s.bindOAuthFlowState(flow, state); err != nil {
+			routedState := state
+			if flow.sandbox {
+				routedState = csgAuth.SandboxOAuthState(state)
+				query := authURL.Query()
+				query.Set("state", routedState)
+				authURL.RawQuery = query.Encode()
+			}
+			if err := s.bindOAuthFlowState(flow, routedState); err != nil {
 				return nil, err
 			}
 			select {
-			case flow.urlCh <- args.URL:
+			case flow.urlCh <- authURL.String():
 			default:
 			}
 			select {
@@ -367,11 +392,11 @@ func (s *Service) runOAuthFlow(ctx context.Context, flow *oauthFlow, r record, c
 					}
 					return nil, connectionError("app_oauth_failed", "Authorization was not completed. Try signing in again.", 0, false)
 				}
-				if res.State != state {
+				if res.State != routedState {
 					return nil, ErrOAuthState
 				}
 				stage = "token_exchange"
-				return &auth.AuthorizationResult{Code: res.Code, State: res.State, Iss: res.Iss}, nil
+				return &auth.AuthorizationResult{Code: res.Code, State: state, Iss: res.Iss}, nil
 			case <-fctx.Done():
 				return nil, fctx.Err()
 			}

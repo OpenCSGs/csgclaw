@@ -1,6 +1,7 @@
 package api
 
 import (
+	"csgclaw/internal/auth"
 	"fmt"
 	"html"
 	"net/http"
@@ -19,7 +20,14 @@ func (h *Handler) handleAppResourceOAuthStart(w http.ResponseWriter, r *http.Req
 		writeCodedAPIError(w, http.StatusServiceUnavailable, "apps_unavailable", "App service is unavailable")
 		return
 	}
-	callbackURL := localRequestCallbackURL(r, appOAuthCallbackPath)
+	callbackURL, err := auth.SandboxOAuthCallbackURL()
+	if err != nil {
+		writeCodedAPIError(w, http.StatusBadGateway, "app_oauth_callback_unavailable", "OAuth callback is unavailable")
+		return
+	}
+	if callbackURL == "" {
+		callbackURL = localRequestCallbackURL(r, appOAuthCallbackPath)
+	}
 	if callbackURL == "" {
 		writeCodedAPIError(w, http.StatusBadRequest, "app_oauth_callback_unavailable", "OAuth sign-in requires CSGClaw to be opened via localhost")
 		return

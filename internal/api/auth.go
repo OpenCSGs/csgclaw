@@ -145,6 +145,10 @@ func (h *Handler) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if fixed, err := auth.SandboxOAuthCallbackURL(); err == nil && fixed != "" {
+			if h.apps != nil && h.apps.MatchesSandboxOAuthState(state, fixed) {
+				h.handleAppResourceOAuthCallback(w, r)
+				return
+			}
 			if svc, err := h.connectorService(); err == nil && svc != nil && svc.MatchesSandboxOAuthState(state, fixed) {
 				h.handleGitHubConnectorOAuthCallback(w, r)
 				return

@@ -66,6 +66,7 @@ func newAPIOAuthFixture(t *testing.T) *httptest.Server {
 }
 
 func TestConnectorOAuthStartAndCallbackAPI(t *testing.T) {
+	t.Setenv("CSGCLAW_NAME", "")
 	fixture := newAPIOAuthFixture(t)
 	mcpURL := fixture.URL + "/mcp/plugin"
 	service, err := apps.NewService("", apps.Options{Packages: fstest.MapFS{
@@ -167,5 +168,42 @@ func TestConnectorOAuthStartAndCallbackAPI(t *testing.T) {
 	h.handleAppResourceOAuthCallback(replayResponse, replayCallback)
 	if replayResponse.Code != http.StatusBadRequest {
 		t.Fatalf("replayed callback status=%d body=%s", replayResponse.Code, replayResponse.Body)
+	}
+
+	t.Setenv("CSGCLAW_NAME", "sandbox-123")
+	t.Setenv("CSGHUB_AIGATEWAY_URL", "https://qa.opencsg.com/aigateway")
+	startRequest = httptest.NewRequest(http.MethodPost, "/api/v1/connectors/resources/"+resource.InstallationID+"/oauth/start", nil)
+	startRequest.SetPathValue("resource_id", resource.InstallationID)
+	startRequest.Host = "sandbox.internal"
+	startResponse = httptest.NewRecorder()
+	h.handleAppResourceOAuthStart(startResponse, startRequest)
+	if startResponse.Code != http.StatusOK || json.NewDecoder(startResponse.Body).Decode(&started) != nil {
+		t.Fatalf("sandbox start status=%d", startResponse.Code)
+	}
+	authURL, err = url.Parse(started.AuthURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query = authURL.Query()
+	if query.Get("redirect_uri") != "https://qa.opencsg.com/aigateway/v1/sandbox-oauth/callback" || !strings.HasPrefix(query.Get("state"), "sandbox-123:") {
+		t.Fatal("incorrect sandbox redirect or state")
+	}
+	declinedValues = url.Values{"state": {query.Get("state")}, "error": {"access_denied"}}
+	declinedCallback = httptest.NewRequest(http.MethodGet, "/oauth/callback?"+declinedValues.Encode(), nil)
+	declinedResponse = httptest.NewRecorder()
+	h.Routes().ServeHTTP(declinedResponse, declinedCallback)
+	if declinedResponse.Code != http.StatusOK || !strings.Contains(declinedResponse.Body.String(), "Authorization was not completed") {
+		t.Fatalf("sandbox callback status=%d body=%s", declinedResponse.Code, declinedResponse.Body)
+	}
+	replayResponse = httptest.NewRecorder()
+	h.Routes().ServeHTTP(replayResponse, declinedCallback)
+	if replayResponse.Code == http.StatusOK {
+		t.Fatal("sandbox callback replay accepted")
+	}
+	t.Setenv("CSGHUB_AIGATEWAY_URL", "http://invalid.example")
+	startResponse = httptest.NewRecorder()
+	h.handleAppResourceOAuthStart(startResponse, startRequest)
+	if startResponse.Code != http.StatusBadGateway || !strings.Contains(startResponse.Body.String(), "app_oauth_callback_unavailable") {
+		t.Fatalf("invalid sandbox configuration status=%d body=%s", startResponse.Code, startResponse.Body)
 	}
 }

@@ -44,6 +44,8 @@
 
 授权请求的 `state` 格式为 `<CSGCLAW_NAME>:<随机 nonce>`。网关校验沙盒归属后，将原始查询参数转发到该沙盒的 `/oauth/callback`。CSGClaw 校验完整 `state`，并使用授权时相同的固定地址交换 Token。未设置沙盒名时继续使用本地回调逻辑。
 
+可灵等 MCP OAuth 连接器也使用这一公网回调，动态注册客户端及交换授权码时发送同一个地址。服务端仍需接受该回调地址；实际可用性须使用目标环境和真实可灵账号验证。
+
 CSGScion 始终向 `https://opencsg.com` 请求授权。生产 OpenCSG 的 `csgclaw` 应用需登记各启用环境实际发送的完整 `redirect_uri`，即使沙盒位于 QA 或 STG。生产沙盒使用 `https://ai.space.opencsg.com` 作为网关时，登记 `https://ai.space.opencsg.com/v1/sandbox-oauth/callback`。核对登记时以目标沙盒「使用 OpenCSG 账号连接」实际发出的 `redirect_uri` 为准。GitHub 连接器需在其 OAuth 应用配置中登记该地址。旧版 SSO 仍使用原有回调流程。
 
 部署时先验证固定回调路由能到达网关，再用真实账号完成连接和断开。未登录时授权入口可能先跳转到登录页，这一步无法验证回调是否已登记。固定回调端点返回 404 时，需确认网关已发布该路由，并检查其是否能把请求转发到归属沙盒。

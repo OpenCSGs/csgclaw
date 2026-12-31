@@ -37,6 +37,7 @@ type fakeKlingOAuthServer struct {
 	issued         int
 	refreshCalls   int
 	registerCalls  int
+	lastRedirect   string
 	invalidGrant   bool
 	failMCP        bool
 	refreshDelay   time.Duration
@@ -171,6 +172,7 @@ func (f *fakeKlingOAuthServer) handleCodeExchange(w http.ResponseWriter, r *http
 	code := r.Form.Get("code")
 	verifier := r.Form.Get("code_verifier")
 	f.mu.Lock()
+	f.lastRedirect = r.Form.Get("redirect_uri")
 	challenge := f.challenges[code]
 	delete(f.challenges, code)
 	f.mu.Unlock()
@@ -187,6 +189,61 @@ func (f *fakeKlingOAuthServer) handleCodeExchange(w http.ResponseWriter, r *http
 	writeJSON(w, http.StatusOK, map[string]any{
 		"access_token": access, "refresh_token": refresh, "token_type": "Bearer", "expires_in": 3600,
 	})
+}
+
+func TestOAuthSandboxCallbackUsesGatewayAndChecksFullState(t *testing.T) {
+	t.Setenv("CSGCLAW_NAME", "sandbox-123")
+	t.Setenv("CSGHUB_AIGATEWAY_URL", "https://qa.opencsg.com/aigateway")
+	const callback = "https://qa.opencsg.com/aigateway/v1/sandbox-oauth/callback"
+	s := newTestService(t, Options{})
+	f := startFakeKlingOAuth(t)
+	resource := newKlingResource(t, s, f)
+	if _, err := s.StartOAuth(context.Background(), resource.InstallationID, "https://evil.example/callback"); err == nil {
+		t.Fatal("untrusted callback accepted")
+	}
+	if _, err := s.StartOAuth(context.Background(), resource.InstallationID, "http://127.0.0.1:53217/api/v1/connectors/oauth/callback"); err == nil {
+		t.Fatal("sandbox accepted a local callback")
+	}
+	result, err := s.StartOAuth(context.Background(), resource.InstallationID, callback)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(result.AuthURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := u.Query()
+	state := query.Get("state")
+	if query.Get("redirect_uri") != callback || !strings.HasPrefix(state, "sandbox-123:") || query.Get("code_challenge_method") != "S256" {
+		t.Fatal("incorrect sandbox authorization parameters")
+	}
+	f.mu.Lock()
+	registered := append([]string(nil), f.clients["client-1"]...)
+	f.challenges["auth-code"] = query.Get("code_challenge")
+	f.mu.Unlock()
+	if len(registered) != 1 || registered[0] != callback {
+		t.Fatalf("incorrect registered callback: %v", registered)
+	}
+	if !s.MatchesSandboxOAuthState(state, callback) || s.MatchesSandboxOAuthState(state+"x", callback) || s.MatchesSandboxOAuthState(state, "https://evil.example/callback") {
+		t.Fatal("sandbox state dispatch accepted an incorrect value")
+	}
+	if err := s.ResolveOAuthCallback(url.Values{"code": {"auth-code"}, "state": {state + "x"}}); !errors.Is(err, ErrOAuthState) {
+		t.Fatal("modified state accepted")
+	}
+	values := url.Values{"code": {"auth-code"}, "state": {state}}
+	if err := s.ResolveOAuthCallback(values); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ResolveOAuthCallback(values); !errors.Is(err, ErrOAuthState) {
+		t.Fatal("replayed state accepted")
+	}
+	waitAppStatus(t, s, "", resource.InstallationID, "connected")
+	f.mu.Lock()
+	exchanged := f.lastRedirect
+	f.mu.Unlock()
+	if exchanged != callback {
+		t.Fatalf("incorrect token exchange callback: %s", exchanged)
+	}
 }
 
 func (f *fakeKlingOAuthServer) handleRefresh(w http.ResponseWriter, r *http.Request) {
