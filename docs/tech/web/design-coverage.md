@@ -12,6 +12,7 @@ Compared the production Web build from `c1b94c52ddd8` before and after the fix i
 | --- | --- |
 | Agent Plaza · LAY-02, TXT-02, LOC-02, FORM-03, FLOW-02–04 | At 1440 × 920 in Chinese dark mode and 1100 × 920 in English light mode, only the hovered or focused card showed its actions. Escape closed the profile. Adding a Scion agent displayed the Added badge on return. Removal cleared it. A failed request kept the error below the buttons and allowed retry. At 960 and 390 px with touch emulation the buttons stayed visible and the tags wrapped as a group. |
 | My agents · LAY-02 | A long name truncated with an ellipsis. The Scion badge went from 66 px across three lines to 26 px on one line at 1440 × 920. |
+| My agents · LAY-02 follow-up on `c1a2420d124f` | In Chromium 143 at 1440 × 920, the Manager and Scion badges shrank from 26 to 18 px to match Team. All three rows measured 63 px in Chinese light and English dark mode. Long names showed an ellipsis, both blue badges stayed on one line, and the Manager availability dot stayed visible. |
 | Scion workspace · LAY-01, FORM-03, FLOW-04 | Opened Activity and Browser, then Files. The tabs previously extended 18 px into the file area. The header now contains both rows. Switched between Issues, Files and Reviews, maximized and restored the panel, then switched tabs by keyboard in both languages. |
 
 ### 2026-12-30 · [Default models, Scion comments and group messages](https://scion.opencsg.com/OpenCSG/agentichub/requirements/issues/415)

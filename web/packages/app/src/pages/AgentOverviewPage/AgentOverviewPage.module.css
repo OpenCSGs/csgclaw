@@ -208,7 +208,7 @@
 .agentStatus[data-available="true"] {
   background: var(--success-text);
 }
-.teamBadge {
+.rowBadge {
   flex-shrink: 0;
   padding: 1px 5px;
   border: 1px solid var(--line);
@@ -216,6 +216,12 @@
   color: var(--muted);
   font-size: var(--type-micro);
   line-height: 14px;
+  white-space: nowrap;
+}
+.rowBadge[data-tone="primary"] {
+  border-color: color-mix(in oklab, var(--primary) 35%, transparent);
+  background: var(--primary-soft);
+  color: var(--accent-text-strong);
 }
 
 .avatar {

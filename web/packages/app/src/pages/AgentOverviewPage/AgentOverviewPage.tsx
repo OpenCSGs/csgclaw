@@ -308,9 +308,9 @@ export function AgentOverviewPage() {
                         <span className={styles.rowName}>
                           <strong>{item.display_name || item.name}</strong>
                           {isManagerAgent(item) ? (
-                            <StatusBadge kind="compact" tone="primary" className="shrink-0">
+                            <span className={styles.rowBadge} data-tone="primary">
                               {t("managerRoleBadge")}
-                            </StatusBadge>
+                            </span>
                           ) : null}
                           <span
                             className={styles.agentStatus}
@@ -397,9 +397,9 @@ export function AgentOverviewPage() {
                         <span className={styles.identity}>
                           <span className={styles.rowName}>
                             <strong title={scionAgentName(item)}>{scionAgentName(item)}</strong>
-                            <StatusBadge kind="tag" tone="primary" className="shrink-0 whitespace-nowrap">
+                            <span className={styles.rowBadge} data-tone="primary">
                               Scion
-                            </StatusBadge>
+                            </span>
                           </span>
                           <small>
                             {t(scionAgentStatus(item))} · {item.created_by}
@@ -434,7 +434,7 @@ export function AgentOverviewPage() {
                       <span className={styles.identity}>
                         <span className={styles.rowName}>
                           <strong>{item.title}</strong>
-                          <span className={styles.teamBadge}>{t("iaAgentsTeamBadge")}</span>
+                          <span className={styles.rowBadge}>{t("iaAgentsTeamBadge")}</span>
                         </span>
                         <small>
                           {t("iaAgentsTeamSummary", {
