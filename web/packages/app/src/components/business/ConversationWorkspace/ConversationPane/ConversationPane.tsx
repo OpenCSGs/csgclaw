@@ -652,9 +652,8 @@ function ConversationPaneContent({
     <ScionContext.Provider value={scionActions}>
       {taskDialog}
       {scionActions?.detail}
-      {conversation.cloud_agent && cloudSendConfirmation ? (
+      {conversation.cloud_agent && conversation.cloud_agent.provider !== "scion" && cloudSendConfirmation ? (
         <CloudPrivacyDialog
-          scion={conversation.cloud_agent.provider === "scion"}
           agentName={usersById.get(conversation.cloud_agent.user_id)?.name || t("agentPlazaCloud")}
           confirmation={cloudSendConfirmation}
           t={t}
@@ -858,7 +857,7 @@ function ConversationPaneContent({
         steerTarget={steerTarget}
         onApplyMention={onApplyMention}
         onApplySlashCandidate={onApplySlashCandidate}
-        onAddAttachments={onAddAttachments}
+        onAddAttachments={conversation.cloud_agent?.provider === "scion" ? undefined : onAddAttachments}
         onComposerCompositionEnd={onComposerCompositionEnd}
         onComposerCompositionStart={onComposerCompositionStart}
         onComposerKeyDown={onComposerKeyDown}

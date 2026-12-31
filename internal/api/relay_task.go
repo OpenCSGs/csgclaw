@@ -185,6 +185,9 @@ func (h *Handler) runCloudTask(roomID string) {
 		} else if err != nil || result.Status != "completed" {
 			code := "execution_failed"
 			if result.Error != nil {
+				if room.CloudAgent.Provider == "scion" {
+					code = result.Error.Code
+				}
 				switch result.Error.Code {
 				case "model_protocol_unsupported", "input_file_unavailable", "file_delivery_failed", "file_delivery_invalid":
 					code = result.Error.Code
@@ -205,7 +208,21 @@ func (h *Handler) runCloudTask(roomID string) {
 			if errors.Is(err, relay.ErrRequestTooLarge) {
 				code = "relay_task_input_too_large"
 			}
+			if errors.Is(err, errScionInvokeDenied) {
+				code = "scion_invoke_denied"
+			}
+			if errors.Is(err, errScionAccountRequired) {
+				code = "scion_account_required"
+			}
 			content = cloudTaskFailureText(room.Locale, code)
+			if room.CloudAgent.Provider == "scion" && result.ID != "" {
+				metadata[scionChatTaskKey] = result.ID
+				label := "Scion 任务编号"
+				if room.Locale == "en" {
+					label = "Scion task ID"
+				}
+				content += "\n\n" + label + " " + result.ID
+			}
 			metadata["relay_error_code"] = code
 			metadata["relay_task_failed"] = true
 		} else {
@@ -234,11 +251,20 @@ func (h *Handler) runCloudTask(roomID string) {
 				content = "(empty response)"
 			}
 		}
+		// A coordinator who sent an explicit remote request needs the reply
+		// in its inbox. Human-initiated chats only publish to the room.
+		mention := ""
+		if room.CloudAgent.Provider == "scion" && !room.IsDirect && message.SenderID == room.CoordinatorID {
+			mention = room.CoordinatorID
+		}
 		var reply im.Message
 		var created bool
 		saveErr := retryCloudTaskWrite(parent, func() error {
 			var err error
-			reply, created, err = h.im.CreateMessageOnce(im.CreateMessageRequest{RoomID: roomID, SenderID: room.CloudAgent.UserID, Content: content, ClientMessageID: "relay-reply:" + message.ID, Metadata: metadata, Locale: room.Locale, Attachments: attachments})
+			reply, created, err = h.im.CreateMessageOnce(im.CreateMessageRequest{
+				RoomID: roomID, SenderID: room.CloudAgent.UserID, MentionID: mention, Content: content,
+				ClientMessageID: "relay-reply:" + message.ID, Metadata: metadata, Locale: room.Locale, Attachments: attachments,
+			})
 			return err
 		})
 		if releaseAttachments != nil {
@@ -251,7 +277,7 @@ func (h *Handler) runCloudTask(roomID string) {
 			return
 		}
 		if created {
-			h.publishMessageCreatedEvent(roomID, reply.SenderID, reply, room.CloudAgent.Provider == "scion")
+			h.publishMessageCreatedEvent(roomID, reply.SenderID, reply, room.CloudAgent.Provider == "scion" && mention == "")
 		}
 	}
 }
@@ -281,6 +307,51 @@ func retryCloudTaskWrite(ctx context.Context, write func() error) error {
 func cloudTaskFailureText(locale, code string) string {
 	var en, zh string
 	switch code {
+	case "scion_config_invalid":
+		en = "The remote Codex runtime rejected its configuration. Ask the publisher to check the runtime configuration."
+		zh = "远端 Codex 启动失败，运行配置包含无法识别的字段。请联系发布者检查配置。"
+	case "scion_model_missing":
+		en = "The publisher has not configured a model for this agent. Ask the publisher to select a model."
+		zh = "发布端尚未为这个智能体配置模型，请联系发布者选择模型。"
+	case "runtime_adapter_unavailable":
+		en = "The remote runtime could not start. Ask the publisher to check its startup logs."
+		zh = "远端运行时启动失败，请联系发布者检查启动日志。"
+	case "agent_unavailable":
+		en = "The worker received the message, but the local agent was unavailable. Ask the publisher to check the agent."
+		zh = "接单程序已收到消息，但发布端智能体暂时不可用。请联系发布者检查运行状态。"
+	case "session_busy":
+		en = "The remote agent is busy. Send again when the current turn finishes."
+		zh = "远端智能体正在处理其他请求，请等它完成后再发送。"
+	case "context_length_exceeded":
+		en = "The message and conversation history exceed the model’s context limit. Shorten the message or start a new chat."
+		zh = "消息和近期对话超出了模型的上下文长度限制，请缩短消息或新建会话。"
+	case "response_timeout":
+		en = "The remote agent did not reply before the response deadline. Ask the publisher to check the model connection."
+		zh = "远端智能体等待模型回复超时，请联系发布者检查模型服务连接。"
+	case "scion_task_timeout":
+		en = "The Scion task timed out before the agent returned a result."
+		zh = "Scion 任务超时，智能体未在规定时间内返回结果。"
+	case "scion_task_expired":
+		en = "The Scion task expired. Check the agent’s availability before sending again."
+		zh = "Scion 任务已过期，请确认智能体可以接单后再发送。"
+	case "scion_empty_reply":
+		en = "The remote task finished without a reply. Ask the publisher to check the model output."
+		zh = "远端任务已结束，但没有返回回复内容。请联系发布者检查模型输出。"
+	case "scion_reply_too_large":
+		en = "The remote reply exceeded the size limit. Ask for a shorter response."
+		zh = "远端回复超过大小限制，请要求智能体缩短回复。"
+	case "scion_exec_failed":
+		en = "The remote worker failed to execute the task (EXEC_FAILED). Ask the publisher to check the task logs."
+		zh = "远端接单程序执行失败（EXEC_FAILED）。请联系发布者按任务编号查看运行日志。"
+	case "scion_task_failed":
+		en = "Scion reported a failed task. Ask the publisher to check the task details."
+		zh = "Scion 报告任务失败，请联系发布者查看任务详情。"
+	case "scion_invoke_denied":
+		en = "Scion denied this request. Check your account’s permission to call this agent."
+		zh = "Scion 拒绝了这次调用，请检查当前账号是否有权调用该智能体。"
+	case "scion_account_required":
+		en = "Reconnect the Scion account used to start this conversation and try again."
+		zh = "请重新连接创建此会话时使用的 Scion 账号，再试一次。"
 	case "relay_task_cancelled":
 		en = "The cloud agent’s turn was stopped."
 		zh = "云端智能体已停止处理这条消息。"

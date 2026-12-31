@@ -6,6 +6,7 @@ import {
   scionAgentAvatar,
   scionAgentName,
   scionAgentStatus,
+  scionChatDisabledReason,
   scionMemberAccess,
 } from "@/models/scion";
 import { scionRoomWork } from "@/models/cloudTasks";
@@ -859,25 +860,25 @@ export function useConversationController({
     });
   }, [agents, handleOpenCSGRuntimeAuthenticationError, managerProfile, rooms, usersById]);
   const cloudTask = activeConversation?.cloud_agent;
-  const cloudAgentOnline =
-    cloudTask && cloudCatalog
-      ? cloudCatalog.some(
-          (agent) =>
-            (cloudTask.provider === "scion"
-              ? agent.scion?.agent_id === cloudTask.agent_id
-              : agent.id === cloudTask.agent_id && agent.connectionID === cloudTask.connection_id) &&
-            agent.status === "online",
-        )
-      : null;
-  const cloudDisabledReason = cloudTask
-    ? cloudAgentOnline === null
-      ? t("cloudChatStatusUnavailable")
-      : cloudAgentOnline
-        ? cloudTask.provider === "scion" || addedCloudAgentIDs?.includes(cloudTask.agent_id)
-          ? ""
-          : t("cloudChatRemoved")
-        : t("cloudChatOffline")
-    : "";
+  const cloudAgent =
+    cloudTask &&
+    cloudCatalog?.find((agent) =>
+      cloudTask.provider === "scion"
+        ? agent.scion?.agent_id === cloudTask.agent_id
+        : agent.id === cloudTask.agent_id && agent.connectionID === cloudTask.connection_id,
+    );
+  const scionBlocked = cloudAgent?.scion ? scionChatDisabledReason(cloudAgent.scion) : "";
+  const cloudAgentOnline = cloudTask && cloudCatalog ? cloudAgent?.status === "online" && !scionBlocked : null;
+  let cloudDisabledReason = "";
+  if (cloudTask) {
+    if (cloudAgentOnline === null || (cloudTask.provider === "scion" && !cloudAgent)) {
+      cloudDisabledReason = t("cloudChatStatusUnavailable");
+    } else if (!cloudAgentOnline) {
+      cloudDisabledReason = t(scionBlocked || "cloudChatOffline");
+    } else if (cloudTask.provider !== "scion" && !addedCloudAgentIDs?.includes(cloudTask.agent_id)) {
+      cloudDisabledReason = t("cloudChatRemoved");
+    }
+  }
   const cloudConsent = useCloudSendConsent(cloudDisabledReason ? "" : activeConversationId);
   const visibleMessages = useMemo(() => {
     if (!activeConversation) {
@@ -1664,7 +1665,12 @@ export function useConversationController({
     }
     if (cloudTask) {
       if (!content && !attachments.length && !canSendResources(content, resource_refs, attachments.length)) return;
-      if (!confirmed && cloudConsent.request(() => void sendMessage(true), attachments.length > 0)) return;
+      if (
+        cloudTask.provider !== "scion" &&
+        !confirmed &&
+        cloudConsent.request(() => void sendMessage(true), attachments.length > 0)
+      )
+        return;
     }
     // A slash command is parsed from the first character, so prepending quotes
     // would turn `/new` into prose. Refuse loudly instead of losing the command.

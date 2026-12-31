@@ -4,6 +4,30 @@
 
 ## Manual verification register
 
+### 2026-12-31 · Scion chat availability
+
+Compared the local `c1a9c54d167e` build with the updated Web build in Chromium 143 at 100% zoom. Used the same direct chat and varied only the registry response in the browser.
+
+| Scenario | Result |
+| --- | --- |
+| Explain why sending is unavailable · LAY-02, TXT-02, LOC-02, FORM-04, FLOW-02–03 | At 1440 × 920 in Chinese light mode and 1100 × 920 in English dark mode the previous composer showed offline for every unavailable state. The updated composer identified busy, paused and offline separately. The editor was disabled in all three states and became editable when a slot opened. No horizontal scrolling. The new task tests cover blocked submission and the direct chat tests cover recovery. |
+
+### 2026-12-31 · Scion group mentions
+
+Compared the local production build at `c1d8c697b8ab` with the updated build in Chromium 143 at 100% zoom. Opened a Scion collaboration room with a remote member using read-only requests.
+
+| Task | Browser result |
+| --- | --- |
+| Check remote member access · LAY-02, TXT-02, LOC-02, FORM-03, FLOW-04 | At 1440 × 920 in Chinese light mode the badge beside the agent's name changed from 暂无 Scion 仓库权限 to 仓库派工不可用. At 1100 × 920 in English dark mode it showed Repo dispatch unavailable. Both labels fit on one line. The conversation and composer remained accessible. |
+
+### 2026-12-31 · [Scion direct chat](https://scion.opencsg.com/OpenCSG/agentichub/requirements/issues/577)
+
+Compared production builds from `c143d9d0c630` before and after the change in Chromium 143 at 100% zoom. Used a local test server with simulated agent, room and message responses.
+
+| Task | Browser result |
+| --- | --- |
+| Start and continue a Scion chat · LAY-02, TXT-02, LOC-02, FORM-03, FLOW-02–04 | At 1440 × 920 in Chinese light mode and 1100 × 920 in English dark mode, the new task and conversation pages showed the agent and the send button without a directory picker or attachment menu. The first message and a follow-up after reloading sent without a dialog. Both replies appeared in the same direct chat. New task opened a fresh draft for the same agent. The room request contained no directory or repository. |
+
 ### 2026-12-31 · [Agent Plaza and Scion workspace](https://scion.opencsg.com/OpenCSG/agentichub/requirements/issues/577)
 
 Compared the production Web build from `c1b94c52ddd8` before and after the fix in Chromium 143 at 100% zoom. Used a local CSGClaw test server with sample catalog and favorite responses, and the Scion room in UI Lab.

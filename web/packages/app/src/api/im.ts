@@ -43,7 +43,7 @@ export type StartThreadPayload = {
 };
 
 export type CreateRoomPayload = {
-  cloud_agent?: { agent_id: string; connection_id: string; provider?: "scion"; repository?: string };
+  cloud_agent?: { agent_id: string; connection_id: string; provider?: "scion" };
   scion_remote_members?: { agent_id: string }[];
   coordinator_id?: string;
   scion_repository?: string;

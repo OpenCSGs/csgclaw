@@ -283,11 +283,13 @@ func (h *Handler) releaseScionRemoteClaim(ctx context.Context, c scionClient, ke
 }
 
 type scionDispatchResult struct {
-	ID         string               `json:"task_id"`
-	State      string               `json:"state"`
-	Output     json.RawMessage      `json:"output"`
-	OutputJSON json.RawMessage      `json:"output_json"`
-	Task       *scionDispatchResult `json:"task"`
+	ID           string               `json:"task_id"`
+	State        string               `json:"state"`
+	ErrorCode    string               `json:"error_code"`
+	ErrorMessage string               `json:"error_message"`
+	Output       json.RawMessage      `json:"output"`
+	OutputJSON   json.RawMessage      `json:"output_json"`
+	Task         *scionDispatchResult `json:"task"`
 }
 
 func (result scionDispatchResult) resolved() scionDispatchResult {
@@ -298,6 +300,9 @@ func (result scionDispatchResult) resolved() scionDispatchResult {
 		}
 		if len(nested.OutputJSON) == 0 {
 			nested.OutputJSON = result.OutputJSON
+		}
+		if nested.ErrorCode == "" {
+			nested.ErrorCode, nested.ErrorMessage = result.ErrorCode, result.ErrorMessage
 		}
 		result = nested
 	}

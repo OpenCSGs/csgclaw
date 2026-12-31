@@ -21,7 +21,6 @@ export function ScionRepositoryPicker({
   onChange,
   onBack,
   onCancel,
-  agentID,
   disabled,
   t,
 }: {
@@ -29,7 +28,6 @@ export function ScionRepositoryPicker({
   openRequest?: { trigger: HTMLButtonElement; revision: number };
   value: string;
   onCancel?: () => void;
-  agentID?: string;
   onBack?: () => void;
   onChange: (value: string) => void;
   disabled: boolean;
@@ -50,7 +48,7 @@ export function ScionRepositoryPicker({
   const [showAll, setShowAll] = useState(false);
   const [prefix, setPrefix] = useState("");
   const [filter, setFilter] = useState("");
-  const repos = useScionRepositories({ enabled: open, filter, agentID });
+  const repos = useScionRepositories({ enabled: open, filter });
   const needsConnection = apiErrorCode(repos.error) === "scion_account_required";
   const connector = useQuery({
     queryKey: ["scion-workspace-connector"],

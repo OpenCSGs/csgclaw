@@ -652,6 +652,16 @@ describe("ConversationPane", () => {
     expect(dock).not.toBeInTheDocument();
   });
 
+  it("keeps Scion direct chat text-only when opening the conversation", () => {
+    renderThreadPane({
+      cloudAgent: { user_id: "user-scion-dev", agent_id: "dev", connection_id: "", provider: "scion" },
+    });
+    expect(screen.queryByLabelText("iaWorkdirTitle")).toBeNull();
+    expect(screen.queryByLabelText("addAttachment")).toBeNull();
+    expect(screen.queryByRole("button", { name: "scionWorkspaceMenu" })).toBeNull();
+    expect(screen.getByRole("button", { name: "taskEntryNew" })).toBeEnabled();
+  });
+
   it("uses the cloud agent name without its identity suffix for both pending and completed replies", () => {
     const job = { id: "cloud-job", sender_id: "u-admin", content: "Hello" };
     const cloudUser = { ...users[1], name: "manager-cloud-c30d6746", role: "cloud" };

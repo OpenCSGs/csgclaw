@@ -26,6 +26,8 @@ func TestScionCallErrorKeepsReasonsPrivate(t *testing.T) {
 	for _, tc := range []struct{ tool, detail, want string }{
 		{"issue_update", "unknown assignee", "Hub profile"},
 		{"issue_create", "PermissionDenied: cannot set assignees", "repository permissions"},
+		{"agent_registry_invoke", "DELEGATION_DENIED", "agent permissions"},
+		{"agent_registry_invoke", "PermissionDenied", "agent permissions"},
 		{"issue_claim", "ALREADY_CLAIMED", "active claim"},
 		{"issue_claim_heartbeat", "CLAIM_LOST", "Stop work"},
 		{"issue_update", "unexpected failure", "Check permission"},

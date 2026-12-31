@@ -6,18 +6,16 @@ export function useScionRepositories({
   enabled,
   subscribed = true,
   filter = "",
-  agentID,
 }: {
   enabled: boolean;
   subscribed?: boolean;
   filter?: string;
-  agentID?: string;
 }) {
   const client = useAppQueryClient();
   return useQuery(
     {
-      queryKey: ["scion-repositories", "workspace", filter, agentID],
-      queryFn: ({ signal }) => scionRepositories(signal, filter, agentID),
+      queryKey: ["scion-repositories", "workspace", filter],
+      queryFn: ({ signal }) => scionRepositories(signal, filter),
       subscribed,
       enabled: subscribed && enabled,
       // The directory menu and the picker share one request, including its failure.

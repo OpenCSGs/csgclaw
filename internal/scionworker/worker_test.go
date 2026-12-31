@@ -38,3 +38,29 @@ func TestScionWorkerProtocol(t *testing.T) {
 		}
 	}
 }
+
+func TestScionWorkerReportsOnlyKnownFailures(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var task Task
+		if err := json.NewDecoder(r.Body).Decode(&task); err != nil {
+			t.Error(err)
+		}
+		http.Error(w, task.Prompt, http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	t.Setenv("CSGCLAW_SCION_WORKER_KEY", "local-key")
+	t.Setenv("CSGCLAW_SCION_WORKER_URL", server.URL)
+	t.Setenv("SCION_TASK_ID", "task-1")
+	t.Setenv("SCION_AGENT_ID", "agent")
+	for _, tc := range []struct{ body, want string }{
+		{"scion_config_invalid", "scion_config_invalid"},
+		{"scion_config_invalid: private", "Scion task could not be executed"},
+		{"private", "Scion task could not be executed"},
+	} {
+		var output bytes.Buffer
+		err := Run(t.Context(), strings.NewReader(`{"prompt":"`+tc.body+`"}`), &output)
+		if err == nil || err.Error() != tc.want || output.Len() != 0 {
+			t.Fatalf("unexpected worker response: %v %q", err, output.String())
+		}
+	}
+}

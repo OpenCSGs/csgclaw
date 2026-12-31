@@ -188,9 +188,8 @@ export function scionArtifact(room: string, task: string, commit: string, diff: 
   });
 }
 
-export function scionRepositories(signal: AbortSignal, prefix = "", agentID?: string) {
+export function scionRepositories(signal: AbortSignal, prefix = "") {
   const params = new URLSearchParams({ prefix });
-  if (agentID) params.set("agent_id", agentID);
   return get<{ repos: string[]; truncated: boolean; owner?: string; last_activity_ms?: Record<string, number> }>(
     "/api/v1/connectors/scion/repositories?" + params,
     { signal, cache: "no-store" },

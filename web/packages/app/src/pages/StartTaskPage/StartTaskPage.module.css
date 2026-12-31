@@ -276,6 +276,11 @@
   flex: 0 0 auto;
   align-self: center;
 }
+.cloudActions,
+[data-compact="all"] .actions.cloudActions {
+  justify-content: flex-end;
+}
+
 .cloudActions .addButton,
 [data-compact="all"] .addButton {
   margin-right: auto;
@@ -396,13 +401,6 @@
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 2px;
-}
-
-.actions .remoteDirectory {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  margin-right: auto;
 }
 
 .quickActions {

@@ -16,6 +16,7 @@ import (
 
 	"csgclaw/internal/apiclient"
 	"csgclaw/internal/apitypes"
+	"csgclaw/internal/scionworker"
 )
 
 // LocalExecutor uses the existing Session API -> Agent Engine -> Runtime path.
@@ -120,6 +121,19 @@ func (e *LocalExecutor) Execute(ctx context.Context, frame Frame) Frame {
 		result.Error = &ProtocolError{Code: "execution_failed", Message: "local Session API execution failed"}
 		var apiError *apiclient.APIError
 		if errors.As(err, &apiError) {
+			if e.ScionWorkspace != "" {
+				code := apiError.Code
+				switch {
+				case code == "runtime_adapter_unavailable" && strings.Contains(apiError.Message, "unknown configuration field"):
+					code = "scion_config_invalid"
+				case apiError.Message == "Scion requires a configured model":
+					code = "scion_model_missing"
+				}
+				if code := scionworker.FailureCode(code); code != "" {
+					result.Error = &ProtocolError{Code: code, Message: "Scion worker execution failed"}
+					return result
+				}
+			}
 			switch apiError.Code {
 			case "resource_not_attached", "resource_disabled", "resource_unavailable", "invalid_resource_reference":
 				result.Error = &ProtocolError{Code: apiError.Code, Message: "The selected resource is unavailable. Remove or reselect it before sending again."}

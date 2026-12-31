@@ -16,6 +16,7 @@ import { MAX_ATTACHMENT_FILE_BYTES } from "@/models/attachments";
 import { composerQuoteMaxChips } from "@/models/composerQuotes";
 import { renderComposerSegments, type ComposerSegment } from "@/models/composer";
 import { resourceSegment } from "@/models/conversationResources";
+import { scionCloudAgent } from "@/models/scion";
 import {
   applyIMEvent,
   RoomTypes,
@@ -582,6 +583,58 @@ describe("useConversationController", () => {
 
     expect(apiMocks.sendMessageRequest).not.toHaveBeenCalled();
     expect(result.current.conversationViewProps.composerError).toMatch(/slash/i);
+  });
+
+  it("sends a Scion follow-up without a confirmation or a saved consent preference", async () => {
+    const agent = scionCloudAgent({
+      agent_id: "remote-dev",
+      canonical_name: "acme/dev",
+      display_name: "Developer",
+      namespace: "acme",
+      created_by: "alice",
+      description: "",
+      favorite: true,
+      capacity: { online_workers: 1, schedulable_slots: 1 },
+      intake: { state: "accepting" },
+      repo_scope_policy: { mode: "no_repo" },
+      version_detail: {},
+    });
+    const room: IMConversation = {
+      ...directConversation,
+      cloud_agent: { provider: "scion", agent_id: "remote-dev", connection_id: "", user_id: "u-demo" },
+    };
+    apiMocks.sendMessageRequest.mockResolvedValueOnce(successfulMessage("Follow-up"));
+    const data = { ...dataWithMessages([]), rooms: [room] };
+    const { result, rerender } = renderConversationController({ data, cloudCatalog: [agent] });
+    for (const [state, workers, reason] of [
+      ["full", 1, "scionChatBusy"],
+      ["accepting", 1, "scionChatBusy"],
+      ["paused", 1, "scionChatPaused"],
+      ["offline", 0, "cloudChatOffline"],
+    ] as const) {
+      const unavailable = scionCloudAgent({
+        ...agent.scion!,
+        intake: { state },
+        capacity: { online_workers: workers, schedulable_slots: 0 },
+      });
+      rerender({ data, cloudCatalog: [unavailable] });
+      expect(result.current.conversationViewProps.composerDisabledReason).toBe(reason);
+    }
+    rerender({ data, cloudCatalog: [agent] });
+    expect(result.current.conversationViewProps.composerDisabledReason).toBe("");
+    const editor = document.createElement("div");
+    editor.textContent = "Follow-up";
+    act(() => {
+      result.current.conversationViewProps.editorRef.current = editor;
+      result.current.conversationViewProps.onSyncComposer();
+    });
+    await act(async () => result.current.conversationViewProps.onSendMessage());
+    expect(result.current.conversationViewProps.cloudSendConfirmation).toBeNull();
+    expect(apiMocks.sendMessageRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ room_id: room.id, content: "Follow-up", attachments: [] }),
+      expect.anything(),
+    );
+    expect(localStorage.getItem(CLOUD_SEND_CONSENT_STORAGE_KEY)).toBeNull();
   });
 
   it("confirms cloud conversation sends and remembers an explicit opt-out", async () => {

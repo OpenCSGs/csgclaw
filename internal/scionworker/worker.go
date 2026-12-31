@@ -20,6 +20,18 @@ const MaxOutput = 512 << 10
 const TaskTokenHeader = "X-Scion-Task-Token"
 const IssueAssignment = "csgclaw.issue.v1"
 
+// scn reports a failed stdio worker's stderr as the task error message.
+// Only these fixed codes may cross that boundary, even for a local HTTP error.
+func FailureCode(code string) string {
+	switch code {
+	case "scion_config_invalid", "scion_model_missing", "scion_empty_reply",
+		"agent_unavailable", "runtime_adapter_unavailable", "session_busy",
+		"model_protocol_unsupported", "context_length_exceeded", "response_timeout":
+		return code
+	}
+	return ""
+}
+
 type Assignment struct {
 	Kind               string   `json:"kind"`
 	Repository         string   `json:"repository"`
@@ -92,6 +104,12 @@ func Run(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
+		if resp.StatusCode == http.StatusInternalServerError {
+			body, err := io.ReadAll(io.LimitReader(resp.Body, 128))
+			if code := FailureCode(strings.TrimSpace(string(body))); err == nil && code != "" {
+				return errors.New(code)
+			}
+		}
 		return fail
 	}
 	result, err := io.ReadAll(io.LimitReader(resp.Body, MaxOutput+1))

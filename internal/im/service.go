@@ -397,7 +397,7 @@ func NewServiceFromPathWithBus(path string, bus *Bus) (*Service, error) {
 	svc := newServiceFromNormalized(state, bus)
 	svc.statePath = path
 	for _, room := range svc.rooms {
-		if (room.ScionRepository != "" || isScionCloudChat(*room)) && requestedWorkspaceDir(room.Configuration) == "" {
+		if room.ScionRepository != "" && requestedWorkspaceDir(room.Configuration) == "" {
 			if err := svc.ensureRoomWorkspace(room); err != nil {
 				return nil, err
 			}
@@ -3474,7 +3474,7 @@ func (s *Service) CreateRoom(req CreateRoomRequest) (Room, error) {
 	} else if (room.IsOnDemand() || room.UsesUnreadNotifications()) && strings.TrimSpace(room.CollaborationGuide) == "" {
 		room.CollaborationGuide = defaultCollaborationGuide(room)
 	}
-	if room.ScionRepository != "" || isScionCloudChat(room) || room.IsOnDemand() || room.UsesUnreadNotifications() {
+	if room.ScionRepository != "" || room.IsOnDemand() || room.UsesUnreadNotifications() {
 		requested := requestedWorkspaceDir(req.Configuration)
 		room.CreationWorkspaceDir = &requested
 	}

@@ -78,7 +78,9 @@ func (h *Handler) roomSceneContext(room im.Room, request roomtask.TurnContextReq
 	}
 	if isScionCoordinator && scionWorkspace && len(room.ScionRemoteMembers) > 0 {
 		scope["scion_remote_tasks"] = room.ScionRemoteTasks
-		coordinatorInstructions += "\nUse room_scion_remote to inspect the existing Epic, dispatch ready issues to remote members by member_id, check status and cancel. Preserve existing assignments and claims. Use the agreed acceptance criteria. Verify the review before closing an issue or starting a dependent issue."
+		coordinatorInstructions += `
+To ask a remote member to respond or carry out a user request with its own tools, use message_send with the exact scion_remote_members[].id as mention_id and text only. CSGClaw appends the room and repository context. Send the actual request once. Do not create a substitute issue for the member. Wait for its reply and verify the reported result before confirming completion.
+For tracked issue assignments, use room_scion_remote operation=inspect to check eligibility, then dispatch agreed ready issues by member_id. Eligibility applies to tracked assignments. Check status and cancel through the same tool. Preserve existing assignments and claims. Verify the review before closing an issue or starting a dependent issue.`
 	}
 	turn := h.sceneEvent(room, request)
 	if notification != nil && len(notification.ScionMentions) > 0 {
@@ -210,6 +212,17 @@ func (h *Handler) sceneEvent(room im.Room, request roomtask.TurnContextRequest) 
 		}
 
 		turn["sender"], turn["created_at"] = sender, message.CreatedAt
+		if room.IsScion() && strings.HasPrefix(message.SenderID, scionChatUserPrefix) && strings.HasPrefix(message.ClientMessageID, "relay-reply:") {
+			taskID := message.Metadata["relay_response_id"]
+			if taskID == nil {
+				taskID = message.Metadata[scionChatTaskKey]
+			}
+			turn["scion_remote_reply"] = map[string]any{
+				"request_message_id": strings.TrimPrefix(message.ClientMessageID, "relay-reply:"),
+				"task_id":            taskID,
+				"error_code":         message.Metadata["relay_error_code"],
+			}
+		}
 		if references := scionReferencesForTurn(message.Content); len(references) > 0 {
 			turn["scion_references"] = references
 		}

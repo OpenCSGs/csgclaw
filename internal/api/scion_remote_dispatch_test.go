@@ -18,11 +18,16 @@ import (
 
 type scionRegistryFixture struct {
 	*testScion
-	calls      int
-	invoked    map[string]any
-	output     string
-	offline    bool
-	ineligible bool
+	calls       int
+	invoked     map[string]any
+	output      string
+	offline     bool
+	ineligible  bool
+	invokeErr   error
+	waitErr     error
+	taskFailure *scionDispatchResult
+	waits       int
+	lookups     int
 }
 
 func (f *scionRegistryFixture) Call(ctx context.Context, name string, args map[string]any, out any) error {
@@ -56,9 +61,29 @@ func (f *scionRegistryFixture) Call(ctx context.Context, name string, args map[s
 	case "agent_registry_invoke":
 		f.calls++
 		f.invoked = args
+		if f.invokeErr != nil {
+			return f.invokeErr
+		}
 		reply = map[string]any{"task_id": "task-1"}
+	case "agent_task_wait":
+		f.waits++
+		if f.waitErr != nil {
+			return f.waitErr
+		}
+		if !slices.Equal(args["task_ids"].([]string), []string{"task-1"}) || args["timeout_ms"] != 15000 {
+			return fmt.Errorf("unexpected task wait")
+		}
+		if f.taskFailure != nil {
+			reply = map[string]any{"tasks": []scionDispatchResult{*f.taskFailure}}
+		} else {
+			reply = map[string]any{"tasks": []map[string]any{{"task_id": "task-1", "state": "completed", "output": f.output}}}
+		}
 	case "agent_task_get":
+		f.lookups++
 		reply = map[string]any{"task": map[string]any{"task_id": "task-1", "state": "completed", "output": f.output}}
+		if f.taskFailure != nil {
+			reply = map[string]any{"task": f.taskFailure}
+		}
 	case "agent_task_cancel":
 		if args["task_id"] != "task-1" {
 			return fmt.Errorf("wrong task")

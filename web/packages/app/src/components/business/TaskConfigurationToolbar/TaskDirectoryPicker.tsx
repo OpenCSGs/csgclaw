@@ -78,11 +78,9 @@ export function TaskDirectoryPicker({
   value,
   savedDriveID,
   repository,
-  scionAgentID,
   onRepositoryChange,
   openScionRequest,
   defaultDirectory,
-  defaultHint,
   cloudDrive,
   scion,
   locked,
@@ -93,11 +91,9 @@ export function TaskDirectoryPicker({
   value: string;
   savedDriveID?: string;
   repository?: string;
-  scionAgentID?: string;
   openScionRequest?: { trigger: HTMLButtonElement; revision: number };
   onRepositoryChange?: (repo: string) => void;
   defaultDirectory: string;
-  defaultHint?: string;
   cloudDrive?: TaskCloudDriveChoice;
   scion?: TaskScionChoice;
   locked: boolean;
@@ -139,7 +135,7 @@ export function TaskDirectoryPicker({
   const [recent, setRecent] = useState<{ connection: string; choices: CloudTaskDirectory[]; error?: unknown }>();
   const [attempt, setAttempt] = useState(0);
   const canChooseWorkspaceRepo = Boolean(onRepositoryChange && !locked);
-  useScionRepositories({ subscribed: canChooseWorkspaceRepo, enabled: open && !disabled, agentID: scionAgentID });
+  useScionRepositories({ subscribed: canChooseWorkspaceRepo, enabled: open && !disabled });
   const clearMissingSelection = useEffectEvent(async (removed: CloudTaskDirectory[]) => {
     if (!locked && removed.some((item) => item.id === cloudDrive?.id && item.directory === value)) {
       await onChoose("");
@@ -174,7 +170,7 @@ export function TaskDirectoryPicker({
   const checking = storedHistory.length > 0 && !checked;
   const effective = value || defaultDirectory;
   const automaticLabel = t("iaWorkdirDefault");
-  const automaticHint = defaultHint ?? t("iaWorkdirDefaultHint");
+  const automaticHint = t("iaWorkdirDefaultHint");
   const selectedDriveID = savedDriveID || cloudDrive?.id;
   const selectedDrive = drive && selectedDriveID && matchesTaskDrive(drive, selectedDriveID) ? drive : undefined;
   const selectedPath = selectedDrive && relativeDriveFolder(selectedDrive.mount_point, value);
@@ -267,7 +263,6 @@ export function TaskDirectoryPicker({
   if (onRepositoryChange && browseRepos)
     return (
       <ScionRepositoryPicker
-        agentID={scionAgentID}
         key={openScionRequest?.revision}
         onEscape={() => {
           if (browseRepos === "quick") openScionRequest?.trigger.focus();

@@ -7,6 +7,7 @@ import { EntityPinRow } from "@/components/business/EntityPinRow";
 import { RoomAvatar, type RoomAvatarMember } from "@/components/business/RoomAvatar";
 import { entityPinKey, partitionPinned, usePinnedEntities } from "@/hooks/workspace/usePinnedEntities";
 import { agentRoleLabel } from "@/models/agents";
+import { scionAgentStatus, scionChatDisabledReason } from "@/models/scion";
 import { agentPlazaSearch, pathForPane, WorkspacePaneTypes } from "@/models/routing";
 import { resolveTeamAvatarMembers, teamMemberIDs } from "@/models/tasks";
 import { classNames } from "@/shared/lib/classNames";
@@ -84,14 +85,24 @@ export function TargetList({
         kind: "cloud",
         id: item.id,
         name: item.name,
-        disabled: item.status !== "online",
-        hint: item.description,
+        disabled: item.scion ? scionAgentStatus(item.scion) !== "scionAvailable" : item.status !== "online",
+        hint: item.scion
+          ? t(scionChatDisabledReason(item.scion) || "scionAvailable")
+          : item.status !== "online"
+            ? t("cloudChatOffline")
+            : item.description,
         icon: <AgentAvatarContent avatar={item.avatar} fallback={item.name.slice(0, 1)} />,
         badge: (
           <>
             <span className={styles.statusDot} data-online={item.status === "online"} aria-hidden="true" />
             {item.scion && "Scion · "}
-            {t(item.status === "online" ? "agentPlazaOnline" : "agentPlazaOffline")}
+            {t(
+              item.scion
+                ? scionAgentStatus(item.scion)
+                : item.status === "online"
+                  ? "agentPlazaOnline"
+                  : "agentPlazaOffline",
+            )}
           </>
         ),
       }),
@@ -148,7 +159,7 @@ export function TargetList({
           type="button"
           data-csg-control="button"
           disabled={row.disabled}
-          title={row.disabled ? t("cloudChatOffline") : row.hint || row.name}
+          title={row.hint || row.name}
           aria-current={active || undefined}
           className={styles.row}
           onClick={() => onChange({ kind: row.kind, id: row.id })}

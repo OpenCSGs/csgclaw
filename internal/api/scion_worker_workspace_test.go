@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -39,6 +41,33 @@ func TestScionWorkerCredential(t *testing.T) {
 	c.secret = "invalid"
 	if _, _, err := issueScionWorkerCredential(t.Context(), c, "agent"); !errors.Is(err, errScionWorkerCredential) || !c.revoked {
 		t.Fatal("invalid credential should be revoked")
+	}
+}
+
+func TestScionWorkerTextChat(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/agents/local" {
+			_, _ = w.Write([]byte(`{"status":"running","runtime":{"name":"codex"}}`))
+			return
+		}
+		var request struct {
+			Input string                `json:"input"`
+			Turn  agentSessionRelayTurn `json:"relay_turn"`
+		}
+		if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&request) != nil ||
+			request.Input != "hello" || request.Turn.ExecutionMode != "read_only" || request.Turn.ScionWorkspace == "" {
+			http.Error(w, "expected an isolated text turn", http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`{"status":"completed","output":[{"content":[{"type":"output_text","text":"hello back"}]}]}`))
+	}))
+	defer server.Close()
+	h := &Handler{internalBaseURL: server.URL}
+	task := scionworker.Task{ID: "task-1", AgentID: "remote-dev", Prompt: "hello"}
+	answer, err := h.executeScionTask(t.Context(), "local", task, "", "")
+	if err != nil || answer != "hello back" {
+		t.Fatalf("text chat: %q, %v", answer, err)
 	}
 }
 

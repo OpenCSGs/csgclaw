@@ -54,6 +54,19 @@ export function scionAgentStatus(agent: ScionRegistryAgent) {
   return "scionAvailable";
 }
 
+export function scionChatDisabledReason(agent: ScionRegistryAgent) {
+  switch (scionAgentStatus(agent)) {
+    case "scionBusy":
+      return "scionChatBusy";
+    case "scionPaused":
+      return "scionChatPaused";
+    case "scionOffline":
+      return "cloudChatOffline";
+    default:
+      return "";
+  }
+}
+
 export function scionAgentName(agent: ScionRegistryAgent) {
   return agent.display_name || agent.canonical_name;
 }

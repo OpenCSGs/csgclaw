@@ -43,7 +43,7 @@ func (h *Handler) prepareRelaySession(r *http.Request, selected agentengine.Agen
 	if mode != relay.ExecutionStandard && (mode != relay.ExecutionReadOnly || selected.Spec.Runtime.Adapter != "codex") {
 		return fmt.Errorf("unsupported relay execution mode")
 	}
-	if input.relayTurn.ScionWorkspace != "" && (mode != relay.ExecutionStandard || selected.Spec.Runtime.Adapter != "codex" || selected.Spec.Runtime.Sandboxed) {
+	if input.relayTurn.ScionWorkspace != "" && (selected.Spec.Runtime.Adapter != "codex" || selected.Spec.Runtime.Sandboxed) {
 		return fmt.Errorf("Scion tasks require a local Codex agent")
 	}
 	local := h.presentEngineAgentForRequest(r, selected)
@@ -92,7 +92,7 @@ func (input agentSessionInput) relayRoomConfiguration() *contract.RoomConfigurat
 		return nil
 	}
 	if workspace := input.relayTurn.ScionWorkspace; workspace != "" {
-		return &contract.RoomConfiguration{RoomID: input.relayRoom.ID, ScionWorkspace: true, Configuration: taskconfig.Config{ExecutionMode: relay.ExecutionStandard, WorkspaceDir: workspace}}
+		return &contract.RoomConfiguration{RoomID: input.relayRoom.ID, ScionWorkspace: true, Configuration: taskconfig.Config{ExecutionMode: input.relayTurn.ExecutionMode, WorkspaceDir: workspace}}
 	}
 	if input.relayTurn.ExecutionMode != relay.ExecutionReadOnly {
 		return nil

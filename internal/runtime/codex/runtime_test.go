@@ -3201,6 +3201,28 @@ func TestConfigureCodexHomeConfigReadOnlyModePinsSafeRootSettings(t *testing.T) 
 	}
 }
 
+func TestScionReadOnlyPermissionsStayOutsideModelProvider(t *testing.T) {
+	profile := agentruntime.Profile{Provider: "api", BaseURL: "https://example.test/v1", ModelID: "demo"}
+	for _, config := range []string{
+		buildScionConfig(profile, ExecutionModeReadOnly),
+		configureCodexHomeConfigWithWorkspaceForPlatformAndExecutionMode("", profile, nil, "/tmp/workspace", false, ExecutionModeReadOnly),
+	} {
+		var parsed struct {
+			DefaultPermissions string                    `toml:"default_permissions"`
+			Permissions        map[string]map[string]any `toml:"permissions"`
+			Providers          map[string]map[string]any `toml:"model_providers"`
+		}
+		if err := toml.Unmarshal([]byte(config), &parsed); err != nil {
+			t.Fatal(err)
+		}
+		proxy := parsed.Providers[codexProxyProviderName]
+		if parsed.DefaultPermissions != readOnlyPermissionsProfile || parsed.Permissions[readOnlyPermissionsProfile] == nil ||
+			proxy["base_url"] != profile.BaseURL || proxy["default_permissions"] != nil || proxy["permissions"] != nil {
+			t.Fatalf("invalid provider or permission scope:\n%s", config)
+		}
+	}
+}
+
 func TestConfigureCodexHomeConfigExecutionModeRoundTripPreservesProjectTable(t *testing.T) {
 	existing := strings.Join([]string{
 		`[projects."/tmp/workspace"]`,

@@ -746,7 +746,7 @@ describe("StartTaskPage task preparation", () => {
       expect(list).not.toHaveBeenCalled();
       const group = path.includes("team=");
       await user.click(screen.getByRole("combobox", { name: group ? "scionRepo" : "iaWorkdirTitle" }));
-      expect(list).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal), "", undefined);
+      expect(list).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal), "");
       if (!group) await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
       expect(fetchAppResources).not.toHaveBeenCalled();
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -1653,38 +1653,70 @@ describe("collaboration repository selection", () => {
 });
 
 describe("cloud task targets", () => {
-  it.each(["", "acme/demo"])("starts a Scion text task with the chosen directory (%s)", async (repository) => {
-    const { create, open } = setup("/new?cloud=scion_remote%3Aremote-dev", "");
+  it("explains a busy Scion agent once and keeps the message unsent", async () => {
+    const { listScionAgents } = await import("@/api/scionRegistry");
+    const registry = await listScionAgents("", new AbortController().signal);
+    vi.mocked(listScionAgents).mockResolvedValueOnce({
+      ...registry,
+      agents: [
+        { ...registry.agents[0], intake: { state: "full" }, capacity: { online_workers: 1, schedulable_slots: 0 } },
+      ],
+    });
+    const { create } = setup("/new?cloud=scion_remote%3Aremote-dev");
+    expect(await screen.findByText("scionChatBusy")).toBeVisible();
+    expect(screen.queryByText("cloudChatOffline")).not.toBeInTheDocument();
+    await userEvent.type(screen.getByRole("textbox", { name: "taskEntryPrompt" }), "Hello{Enter}");
+    expect(screen.getByRole("button", { name: "taskEntryStart" })).toBeDisabled();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { scionRepo: "acme/demo", configuration: {} },
+    { configuration: { workspace_dir: "/previous/path" } },
+    { configuration: { drive_id: "personal-alice" } },
+  ])("starts a text-only Scion chat without restoring a directory from $configuration", async (selection) => {
+    const target = "cloud:scion_remote:remote-dev";
+    const { create, open } = setup("/new?cloud=scion_remote%3Aremote-dev", "", {
+      historyState: { draftSelection: { target, ...selection } },
+    });
     const user = userEvent.setup();
+    vi.mocked(scionRepositories).mockClear();
     vi.mocked(sendMessageRequest).mockResolvedValue({} as never);
-    await screen.findByText("scionChatHint");
-    const directory = screen.getByRole("combobox", { name: "iaWorkdirTitle" });
-    expect(directory).toHaveTextContent("iaWorkdirDefault");
+    await screen.findByRole("button", { name: /iaTargetLabel.*Remote Developer/ });
+    expect(screen.queryByText("iaStartSubtitleDirect")).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "iaWorkdirTitle" })).toBeNull();
     expect(screen.queryByRole("combobox", { name: "scionRepo" })).toBeNull();
     expect(screen.queryByLabelText("addAttachment")).not.toBeInTheDocument();
-    await user.type(screen.getByRole("textbox", { name: "taskEntryPrompt" }), "hello");
-    if (repository) {
-      vi.mocked(scionRepositories).mockResolvedValueOnce({ repos: [repository], truncated: false, owner: "alice" });
-      await user.click(directory);
-      await user.click(screen.getByRole("option", { name: "iaWorkdirCsgScionEntry" }));
-      expect(await screen.findByRole("option", { name: repository })).toBeVisible();
-      expect(scionRepositories).toHaveBeenLastCalledWith(expect.any(AbortSignal), "", "remote-dev");
-      expect(screen.queryByRole("option", { name: "other/project" })).toBeNull();
-      await user.click(screen.getByRole("option", { name: repository }));
-      expect(screen.getByRole("textbox", { name: "taskEntryPrompt" })).toHaveValue("hello");
-    }
-    expect(screen.queryByRole("button", { name: "clearDraft" })).toBeNull();
+    await user.type(screen.getByRole("textbox", { name: "taskEntryPrompt" }), "hello #42");
     await user.click(screen.getByRole("button", { name: "taskEntryStart" }));
-    await user.click(await screen.findByRole("button", { name: "cloudPrivacyContinue" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(open).toHaveBeenCalledWith(room));
-    expect(create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: "free",
-        is_direct: true,
-        member_ids: [],
-        cloud_agent: { provider: "scion", repository, agent_id: "remote-dev", connection_id: "" },
-      }),
+    const request = create.mock.calls[0][0];
+    expect(request).toMatchObject({
+      type: "free",
+      is_direct: true,
+      member_ids: [],
+      configuration: undefined,
+    });
+    expect(request.cloud_agent).toEqual({ provider: "scion", agent_id: "remote-dev", connection_id: "" });
+    expect(request).not.toHaveProperty("scion_repository");
+    expect(scionRepositories).not.toHaveBeenCalled();
+    expect(sendMessageRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ content: "hello #42", attachments: [], resource_refs: [] }),
     );
+  });
+  it("clears the repository when switching from a local task to a Scion agent", async () => {
+    const user = userEvent.setup();
+    setup("/new", "test-model", { historyState: { draftSelection: { scionRepo: "acme/demo" } } });
+    expect(screen.getByLabelText("iaWorkdirTitle")).toHaveTextContent("Scion · acme/demo");
+    await user.click(screen.getByRole("button", { name: /iaTargetLabel/ }));
+    await user.click(await screen.findByText("Remote Developer"));
+    expect(screen.queryByText("iaStartSubtitleDirect")).toBeNull();
+    expect(screen.queryByLabelText("iaWorkdirTitle")).toBeNull();
+    expect(screen.queryByRole("button", { name: "taskQuickScion" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /iaTargetLabel/ }));
+    await user.click(screen.getByText("Worker"));
+    expect(screen.getByLabelText("iaWorkdirTitle")).toHaveTextContent("iaWorkdirDefault");
   });
   it("offers only attachments for a CSGClaw-published cloud agent", async () => {
     const agent = { ...cloudAgentFixture[0], publisher: "CSGClaw", type: "csgclaw", cloudReadAvailable: true };

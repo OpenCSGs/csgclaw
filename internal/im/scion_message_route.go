@@ -35,13 +35,17 @@ func (s *Service) SetScionIssueReplyWriter(write ScionIssueReplyWriter) {
 	s.scionIssueReply = write
 }
 
-// A leading address from an automatic final has the same meaning as the
-// mention_id on message_send. A handle later in quoted material does not.
-func (s *Service) scionAddresseeLocked(room *Room, member, body string) string {
-	if member != "" {
-		return s.resolveUserIDLocked(member)
-	}
+// LeadingMentionID resolves an explicit address before the message is saved.
+// A handle later in quoted material does not address the sender's message.
+func (s *Service) LeadingMentionID(body string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.leadingMentionIDLocked(body)
+}
+
+func (s *Service) leadingMentionIDLocked(body string) string {
 	text := strings.TrimSpace(body)
+	var member string
 	if m := mentionTagPattern.FindStringSubmatch(text); m != nil && strings.HasPrefix(text, m[0]) {
 		member = m[1]
 	} else if handle, ok := strings.CutPrefix(text, "@"); ok {
@@ -53,7 +57,14 @@ func (s *Service) scionAddresseeLocked(room *Room, member, body string) string {
 			return ""
 		})
 	}
-	id := s.resolveUserIDLocked(member)
+	return s.resolveUserIDLocked(member)
+}
+
+func (s *Service) scionAddresseeLocked(room *Room, member, body string) string {
+	if member != "" {
+		return s.resolveUserIDLocked(member)
+	}
+	id := s.leadingMentionIDLocked(body)
 	if containsUserIDInRoom(*room, id) {
 		return id
 	}

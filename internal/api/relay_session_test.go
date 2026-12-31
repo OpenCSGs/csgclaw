@@ -20,10 +20,18 @@ import (
 )
 
 func TestScionRelaySessionUsesEphemeralWorkspace(t *testing.T) {
+	for _, mode := range []string{"standard", "read_only"} {
+		t.Run(mode, func(t *testing.T) {
+			testScionRelaySession(t, mode)
+		})
+	}
+}
+
+func testScionRelaySession(t *testing.T, mode string) {
 	dir := t.TempDir()
 	engine := &fakeSessionEngine{run: func(_ context.Context, _ string, req agentengine.TurnRequest, _ agentengine.EventSink) agentengine.TurnResult {
 		room := req.RoomConfiguration
-		if room == nil || !room.ScionWorkspace || room.Configuration.WorkspaceDir != dir || room.Configuration.ExecutionMode != "standard" {
+		if room == nil || !room.ScionWorkspace || room.Configuration.WorkspaceDir != dir || room.Configuration.ExecutionMode != mode {
 			t.Fatal("missing Scion workspace")
 		}
 		return agentengine.TurnResult{Status: agentengine.TurnSucceeded, Output: "checked", Dispatched: true}
@@ -33,7 +41,7 @@ func TestScionRelaySessionUsesEphemeralWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := performAgentSessionRequest(t, h, "agent-alpha", "relay-fixture", map[string]any{
-		"input": "run checks", "relay_turn": map[string]string{"response_id": "resp_first", "execution_mode": "standard", "scion_workspace": dir},
+		"input": "hello", "relay_turn": map[string]string{"response_id": "resp_first", "execution_mode": mode, "scion_workspace": dir},
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatal(rec.Code, rec.Body.String())

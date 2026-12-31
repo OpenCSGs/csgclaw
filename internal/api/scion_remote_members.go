@@ -19,18 +19,8 @@ func remoteMember(room apitypes.Room, id string) apitypes.ScionRemoteMember {
 	return apitypes.ScionRemoteMember{}
 }
 
-func (h *Handler) scionMemberEligible(ctx context.Context, repo, id string) (bool, error) {
-	c, err := h.connectScion(ctx, apitypes.Room{ScionRepository: repo})
-	if err != nil {
-		return false, err
-	}
-	defer c.Close()
-	agents, err := registryAgents(ctx, c, repo)
-	return slices.ContainsFunc(agents, func(a registryAgent) bool { return a.ID == id }), err
-}
-
-// Only agents added to My agents can join a room. Repository access is
-// checked separately for each invocation and issue assignment.
+// Only agents added to My agents can join a room. Repository eligibility
+// is checked separately for tracked issue assignments.
 func (h *Handler) resolveScionRemoteMembers(ctx context.Context, requested []apitypes.ScionRemoteMember) ([]apitypes.ScionRemoteMember, error) {
 	_, state, err := h.scionRegistryState(ctx)
 	if err != nil {

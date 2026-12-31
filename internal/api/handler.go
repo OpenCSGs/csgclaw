@@ -4432,7 +4432,11 @@ func agentLocalUserSummary(items []apitypes.Participant) (string, string) {
 
 func (h *Handler) resolveCSGClawParticipantMessageRequest(req im.CreateMessageRequest) im.CreateMessageRequest {
 	req.SenderID = h.resolveCSGClawParticipantUserID(req.SenderID)
-	req.MentionID = h.resolveCSGClawParticipantUserID(req.MentionID)
+	// Remote Scion members have no local participant bridge. The room
+	// handler resolves these IDs against its current remote membership.
+	if !strings.HasPrefix(req.MentionID, scionChatUserPrefix) && !strings.HasPrefix(req.MentionID, "scion_remote:") {
+		req.MentionID = h.resolveCSGClawParticipantUserID(req.MentionID)
+	}
 	return req
 }
 

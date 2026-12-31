@@ -26,7 +26,7 @@ func (r *Runtime) runScionConversation(ctx context.Context, h agentruntime.Handl
 	// selected agent's own model route, with the task directory scoped below.
 	profile := ref.Profile.Normalized()
 	profile.Env = nil
-	config := buildProviderConfigBlock(profile)
+	config := buildScionConfig(profile, room.Configuration.ExecutionMode)
 	if config == "" {
 		return resultFromContext(ctx, errors.New("Scion requires a configured model"))
 	}
@@ -48,6 +48,7 @@ func (r *Runtime) runScionConversation(ctx context.Context, h agentruntime.Handl
 		BinaryPath: binary, RuntimeDir: dir, CodexHomeDir: filepath.Join(dir, "codex"),
 		HomeDir: filepath.Join(dir, "home"), StderrPath: filepath.Join(dir, "stderr.log"),
 		WorkspaceDir: workspace, Profile: profile, ToolOptions: ref.RuntimeOptions,
+		ExecutionMode:          room.Configuration.ExecutionMode,
 		UseProfileModelContext: true, ScionWorkspace: true, ScionInstructions: ref.Instructions,
 	}
 	for _, name := range []string{spec.CodexHomeDir, spec.HomeDir} {
@@ -65,8 +66,21 @@ func (r *Runtime) runScionConversation(ctx context.Context, h agentruntime.Handl
 	manager := newAppServerManager(managerDeps{EventSink: events, OpenFile: os.OpenFile, ReadFile: os.ReadFile, WriteFile: os.WriteFile})
 	defer manager.Close()
 	if _, err := manager.Start(ctx, spec); err != nil {
-		return resultFromContext(ctx, err)
+		result := resultFromContext(ctx, err)
+		if result.Error != nil && result.Error.Code == contract.ErrorRuntimeFailed {
+			result.Error.Code = contract.ErrorRuntimeAdapterUnavailable
+		}
+		return result
 	}
 	local := New(Dependencies{Manager: manager, EventSink: events})
 	return NewConversationAdapter(spec.RuntimeID, local).Run(ctx, request, sink)
+}
+
+func buildScionConfig(profile agentruntime.Profile, mode string) string {
+	provider := buildProviderConfigBlock(profile)
+	if provider == "" {
+		return ""
+	}
+	// TOML keeps subsequent keys in the provider table until the next header.
+	return buildPermissionsConfigBlock(mode) + provider
 }

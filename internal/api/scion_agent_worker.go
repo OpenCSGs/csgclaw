@@ -132,7 +132,11 @@ func (h *Handler) launchScionWorker(exe, id string, p apps.ScionPublication, tok
 		result, err := h.executeScionTask(r.Context(), id, task, exe, r.Header.Get(scionworker.TaskTokenHeader))
 		if err != nil {
 			slog.Warn("Scion task failed", "agent_id", id, "task_id", task.ID, "error", err)
-			http.Error(w, "execution failed", 500)
+			code := scionworker.FailureCode(err.Error())
+			if code == "" {
+				code = "execution failed"
+			}
+			http.Error(w, code, http.StatusInternalServerError)
 			return
 		}
 		_, _ = io.WriteString(w, result)
@@ -207,17 +211,34 @@ func (h *Handler) executeScionTask(ctx context.Context, id string, task scionwor
 	if err != nil {
 		return "", err
 	}
-	executor := relay.LocalExecutor{Client: apiclient.New(h.internalBaseURL, h.serverAccessToken, nil), AgentID: id, Scope: "scion/" + task.AgentID, Personal: &relay.PersonalSettings{ExecutionMode: relay.ExecutionStandard}, ScionWorkspace: workspace}
+	// The temporary directory isolates the runtime. Only repository tasks need file tools.
+	mode := relay.ExecutionReadOnly
+	if task.Repo != "" {
+		mode = relay.ExecutionStandard
+	}
+	executor := relay.LocalExecutor{
+		Client: apiclient.New(h.internalBaseURL, h.serverAccessToken, nil), AgentID: id,
+		Scope: "scion/" + task.AgentID, Personal: &relay.PersonalSettings{ExecutionMode: mode},
+		ScionWorkspace: workspace,
+	}
 	if !executor.Ready(ctx) {
-		return "", fail
+		return "", errors.New("agent_unavailable")
 	}
 	input, err := json.Marshal(task.Prompt)
 	if err != nil {
 		return "", fail
 	}
 	result := executor.Execute(ctx, relay.Frame{SessionID: task.ID, ResponseID: task.ID, Input: input, CallerDevice: "CSGScion"})
-	if result.Type != "response.completed" || result.OutputText == "" || len(result.OutputText) > scionworker.MaxOutput {
+	if result.Error != nil {
+		if code := scionworker.FailureCode(result.Error.Code); code != "" {
+			return "", errors.New(code)
+		}
+	}
+	if result.Type != "response.completed" || len(result.OutputText) > scionworker.MaxOutput {
 		return "", fail
+	}
+	if strings.TrimSpace(result.OutputText) == "" {
+		return "", errors.New("scion_empty_reply")
 	}
 	if assignment == nil {
 		return result.OutputText, nil

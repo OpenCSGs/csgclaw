@@ -15,7 +15,6 @@ import (
 	"csgclaw/internal/im"
 	"csgclaw/internal/relay"
 	"csgclaw/internal/scionworker"
-	"csgclaw/internal/taskconfig"
 )
 
 const (
@@ -27,46 +26,38 @@ const (
 
 func (h *Handler) prepareScionChat(ctx context.Context, req *apitypes.CreateRoomRequest) error {
 	ref := req.CloudAgent
-	if h.im == nil || h.relayContext == nil || !agentSessionIDPattern.MatchString(ref.AgentID) || ref.Repository != "" && !scionRepoPath.MatchString(ref.Repository) {
+	if h.im == nil || h.relayContext == nil || !agentSessionIDPattern.MatchString(ref.AgentID) {
 		return errors.New("invalid Scion chat target")
 	}
-	var local *taskconfig.Config
-	if req.Configuration != nil && req.Configuration.WorkspaceDir != "" {
-		if ref.Repository != "" || req.Configuration.DriveID != "" {
-			return errors.New("choose one working directory")
-		}
-		path, err := taskconfig.ValidateWorkspaceDir(req.Configuration.WorkspaceDir)
-		if err != nil {
-			return err
-		}
-		local = &taskconfig.Config{WorkspaceDir: path}
+	if ref.Repository != "" || req.ScionRepository != "" || req.ScionBranch != "" ||
+		req.Configuration != nil && (req.Configuration.WorkspaceDir != "" || req.Configuration.DriveID != "" || req.Configuration.ScionRepository != "") {
+		return errors.New("Scion direct chats do not accept a repository or working directory")
 	}
 	_, account, err := h.activeScionAccount(ctx)
 	if err != nil {
 		return err
 	}
-	c, err := h.connectScion(ctx, apitypes.Room{ScionRepository: ref.Repository})
+	c, err := h.connectScion(ctx, apitypes.Room{})
 	if err != nil {
 		return err
 	}
 	defer c.Close()
-	agents, err := registryAgents(ctx, c, ref.Repository)
+	agents, err := registryAgents(ctx, c, "")
 	if err != nil {
 		return err
 	}
 	for _, a := range agents {
-		if a.ID != ref.AgentID || !a.available() || ref.Repository != "" && a.Scope.Mode == "no_repo" {
+		if a.ID != ref.AgentID || !a.available() {
 			continue
 		}
 		user, err := h.ensureScionChatUser(a.ID, a.DisplayName, a.Description)
 		if err != nil {
 			return err
 		}
-		prepareCloudRoom(req, apitypes.CloudAgentReference{Provider: "scion", AgentID: a.ID, Repository: ref.Repository, Owner: account.Subject}, user)
-		req.Configuration = local
+		prepareCloudRoom(req, apitypes.CloudAgentReference{Provider: "scion", AgentID: a.ID, Owner: account.Subject}, user)
 		return nil
 	}
-	return errors.New("Scion agent unavailable for this repository")
+	return errors.New("Scion agent unavailable")
 }
 
 func (h *Handler) ensureScionChatUser(id, name, description string) (im.User, error) {
@@ -81,10 +72,18 @@ func (h *Handler) ensureScionChatUser(id, name, description string) (im.User, er
 	return h.ensureCloudChatUser(uid, name, suffix, description, "")
 }
 
-// A group message is an explicit invocation only when the current user
-// addresses a registered room member. Ordinary messages stay in the room.
+// A user or the authenticated room coordinator can explicitly address an
+// invited remote member. Resolve the address before IM expands display names.
 func (h *Handler) handleScionMention(w http.ResponseWriter, r *http.Request, room im.Room, req im.CreateMessageRequest, hasReferences bool) bool {
 	ids := im.MentionTagUserIDs(req.Content)
+	if id, ok := strings.CutPrefix(req.MentionID, "scion_remote:"); ok {
+		req.MentionID = scionChatUserPrefix + id
+	}
+	if req.MentionID == "" && len(ids) == 0 && strings.HasPrefix(strings.TrimSpace(req.Content), "@") {
+		if id := h.im.LeadingMentionID(req.Content); strings.HasPrefix(id, scionChatUserPrefix) {
+			req.MentionID = id
+		}
+	}
 	if req.MentionID != "" && !slices.Contains(ids, req.MentionID) {
 		ids = append(ids, req.MentionID)
 	}
@@ -98,15 +97,26 @@ func (h *Handler) handleScionMention(w http.ResponseWriter, r *http.Request, roo
 	if target == "" {
 		return false
 	}
-	if !scionRegistryUser(w, r) {
-		return true
-	}
 	if len(ids) != 1 || hasReferences || len(req.Attachments) > 0 || req.RelatesTo != nil || req.ResolveAttachments != nil || strings.TrimSpace(req.Content) == "" {
 		http.Error(w, "address one Scion member with a text message", 400)
 		return true
 	}
 	sender := h.im.ResolveUserID(req.SenderID)
-	if sender != h.im.CurrentUserID() || !slices.Contains(room.Members, sender) || !h.acceptsScionRemoteMembers(room) {
+	caller := appRequestAgentID(r)
+	if caller == "" {
+		if !scionRegistryUser(w, r) {
+			return true
+		}
+		if sender != h.im.CurrentUserID() {
+			http.Error(w, "current user required", 403)
+			return true
+		}
+	} else if h.svc == nil || h.connectorReadOnlyAgent(caller) || sender != h.im.ResolveUserID(room.CoordinatorID) ||
+		!h.participantBridgeTargetForRoomMember(h.agentPlatformParticipant(caller)).matches(room.CoordinatorID) {
+		http.Error(w, "only the room coordinator can address a remote Scion member on behalf of the user", 403)
+		return true
+	}
+	if !slices.Contains(room.Members, sender) || !h.acceptsScionRemoteMembers(room) {
 		http.Error(w, "active Scion membership required", 403)
 		return true
 	}
@@ -119,7 +129,8 @@ func (h *Handler) handleScionMention(w http.ResponseWriter, r *http.Request, roo
 	defer h.cloudTaskMu.Unlock()
 	live, ok := h.im.RoomHeader(room.ID)
 	member := remoteMember(live, "scion_remote:"+target)
-	if !ok || live.Archived || member.AgentID != target || live.ScionRepository != room.ScionRepository || !slices.Contains(live.Members, sender) {
+	if !ok || live.Archived || member.AgentID != target || live.ScionRepository != room.ScionRepository ||
+		live.CoordinatorID != room.CoordinatorID || !slices.Contains(live.Members, sender) {
 		http.Error(w, "Scion member unavailable", 409)
 		return true
 	}
@@ -127,8 +138,13 @@ func (h *Handler) handleScionMention(w http.ResponseWriter, r *http.Request, roo
 		scionRegistryError(w, err)
 		return true
 	}
-	req.SenderID = sender
+	req.SenderID, req.MentionID = sender, scionChatUserPrefix+target
 	req.Metadata = map[string]any{scionChatTargetKey: member.AgentID, scionChatOwnerKey: account.Subject}
+	if caller != "" {
+		if source := h.scionCoordinatorRequest(room.ID, caller); source != "" {
+			req.Metadata[im.ScionRequestKey] = source
+		}
+	}
 	message, created, err := h.im.CreateMessageOnce(req)
 	if err != nil {
 		writeAPIError(w, err, 400)
@@ -140,6 +156,27 @@ func (h *Handler) handleScionMention(w http.ResponseWriter, r *http.Request, roo
 	h.startCloudTaskLocked(room.ID)
 	writeJSON(w, http.StatusCreated, relayViewerFor(r).message(message))
 	return true
+}
+
+// Bind the originating human request at send time. An ambiguous or missing
+// turn must not pull in unrelated messages from the room.
+func (h *Handler) scionCoordinatorRequest(roomID, caller string) string {
+	reader, ok := h.participantWork.(participantWorkReader)
+	if !ok {
+		return ""
+	}
+	var source string
+	for _, work := range reader.ActiveWorkForParticipant(h.agentPlatformParticipant(caller)) {
+		if work.RoomID != roomID || work.Kind != apitypes.ParticipantWorkKindAgentTurn || work.RequestID == "" {
+			continue
+		}
+		if source != "" && source != work.RequestID {
+			return ""
+		}
+		source = work.RequestID
+	}
+	request, _ := h.im.ScionRequester(roomID, source)
+	return request
 }
 
 func scionChatPendingFor(room im.Room, id string) bool {
@@ -170,7 +207,7 @@ func pendingScionMention(room im.Room) (im.Message, *apitypes.CloudAgentReferenc
 			continue
 		}
 		if remoteMember(room, "scion_remote:"+id).AgentID == id {
-			return m, &apitypes.CloudAgentReference{Provider: "scion", AgentID: id, UserID: scionChatUserPrefix + id, Repository: room.ScionRepository, Owner: owner}, true
+			return m, &apitypes.CloudAgentReference{Provider: "scion", AgentID: id, UserID: scionChatUserPrefix + id, Owner: owner}, true
 		}
 	}
 	return im.Message{}, nil, false
@@ -188,7 +225,8 @@ func scionChatPrompt(room im.Room, message im.Message) string {
 	}
 	var turns []string
 	remaining := 16 << 10
-	for i := slices.IndexFunc(room.Messages, func(m im.Message) bool { return m.ID == message.ID }) - 1; i >= 0; i-- {
+	index := slices.IndexFunc(room.Messages, func(m im.Message) bool { return m.ID == message.ID })
+	for i := index - 1; i >= 0; i-- {
 		prior := room.Messages[i]
 		if prior.SenderID != message.SenderID || prior.Kind == im.MessageKindEvent || !room.IsDirect && prior.Metadata[scionChatTargetKey] != ref.AgentID {
 			continue
@@ -204,11 +242,37 @@ func scionChatPrompt(room im.Room, message im.Message) string {
 		remaining -= len(pair) + 1
 		turns = append(turns, string(pair))
 	}
-	if len(turns) == 0 {
-		return message.Content
+	prompt := message.Content
+	if len(turns) > 0 {
+		slices.Reverse(turns)
+		prompt = "Use these previous messages for context. Answer only the current request.\n[" + strings.Join(turns, ",") + "]\nCurrent message:\n" + prompt
 	}
-	slices.Reverse(turns)
-	return "Use these previous messages for context. Answer only the current request.\n[" + strings.Join(turns, ",") + "]\nCurrent message:\n" + message.Content
+	if room.IsDirect {
+		return prompt
+	}
+	// External workers may only receive input.prompt. Keep the collaboration
+	// context with the request, separate from any task-scoped repository grant.
+	senderRole := "user"
+	if message.SenderID == room.CoordinatorID {
+		senderRole = "coordinator"
+	}
+	fields := map[string]string{
+		"room_id": room.ID, "room_title": room.Title, "sender_role": senderRole, "repository": room.ScionRepository,
+	}
+	if room.ScionBranch != "" {
+		fields["branch"] = room.ScionBranch
+	}
+	if source, _ := message.Metadata[im.ScionRequestKey].(string); source != "" && senderRole == "coordinator" && index > 0 {
+		for _, prior := range room.Messages[:index] {
+			if prior.ID == source && !prior.Pending && prior.Kind == im.MessageKindMessage {
+				fields["original_request"] = scionCommentExcerpt(prior.Content, 4096)
+				break
+			}
+		}
+	}
+	details, _ := json.Marshal(fields)
+	return prompt + "\n\n[CSGClaw Scion collaboration context]\n" + string(details) +
+		"\nUse the repository as context for this request. Use only the tools and permissions available in your own runtime. Verify any requested operation and report the result or blocker in your reply."
 }
 
 func (h *Handler) awaitScionChat(ctx context.Context, room im.Room, message im.Message) (relay.Response, error) {
@@ -219,28 +283,27 @@ func (h *Handler) awaitScionChat(ctx context.Context, room im.Room, message im.M
 	}
 	id, _ := message.Metadata[scionChatTaskKey].(string)
 	if id == "" {
-		// A group mention may be a chat-only participant. Bind the invocation
-		// to the repository only after checking the current eligibility.
+		// Only older repository-bound direct chats have a repository on their
+		// agent reference. Group mentions use the account endpoint.
 		repo := ref.Repository
-		if !room.IsDirect && repo != "" {
-			eligible, err := h.scionMemberEligible(ctx, repo, ref.AgentID)
-			if err != nil {
-				return relay.Response{}, err
-			}
-			if !eligible {
-				repo = ""
-			}
-		}
 		c, err := h.connectScion(ctx, apitypes.Room{ScionRepository: repo})
 		if err != nil {
 			return relay.Response{}, err
 		}
-		args := map[string]any{"agent": ref.AgentID, "async_mode": true, "idempotency_key": scionKey(room.ID, message.ID, 1), "max_action": "read", "prompt": scionChatPrompt(room, message), "timeout_ms": 1800000}
+		args := map[string]any{"agent": ref.AgentID, "async_mode": true, "idempotency_key": scionKey(room.ID, message.ID, 1), "prompt": scionChatPrompt(room, message), "timeout_ms": 1800000}
+		// Scion rejects a repository action limit on account-level invocations.
+		if repo != "" {
+			args["max_action"] = "read"
+		}
 		var dispatched scionDispatchResult
 		err = c.Call(ctx, "agent_registry_invoke", args, &dispatched)
 		c.Close()
 		if err != nil {
-			return relay.Response{}, err
+			if errors.Is(err, errScionInvokeDenied) {
+				return relay.Response{}, err
+			}
+			// A lost response can also leave the caller without a task ID.
+			return relay.Response{}, errCloudTaskResultUnavailable
 		}
 		id = dispatched.taskID()
 		if !agentSessionIDPattern.MatchString(id) {
@@ -262,20 +325,25 @@ func (h *Handler) awaitScionChat(ctx context.Context, room im.Room, message im.M
 		deadline = time.Now().Add(time.Hour)
 	}
 	for {
-		result, err := h.scionChatStatus(ctx, id)
+		started := time.Now()
+		result, err := h.scionChatStatus(ctx, id, ref.Repository == "")
 		if err == nil {
 			switch result.State {
 			case "cancelled", "canceled":
 				return relay.Response{Status: "cancelled"}, nil
 			case "failed", "timed_out", "timeout", "expired":
-				return relay.Response{}, errors.New("Scion chat failed")
+				return relay.Response{ID: id, Status: "failed", Error: &relay.ProtocolError{Code: result.chatFailureCode()}}, nil
 			case "completed", "succeeded", "success":
 				raw := result.Output
 				if len(raw) == 0 || string(raw) == "null" {
 					raw = result.OutputJSON
 				}
 				if len(raw) > scionworker.MaxOutput || len(raw) == 0 || string(raw) == "null" {
-					return relay.Response{}, errCloudTaskResultUnavailable
+					code := "scion_empty_reply"
+					if len(raw) > scionworker.MaxOutput {
+						code = "scion_reply_too_large"
+					}
+					return relay.Response{ID: id, Status: "failed", Error: &relay.ProtocolError{Code: code}}, nil
 				}
 				text := scionChatText(raw)
 				return relay.Response{ID: id, Status: "completed", Output: []relay.Output{{Content: []relay.Content{{Type: "output_text", Text: text}}}}}, nil
@@ -287,9 +355,29 @@ func (h *Handler) awaitScionChat(ctx context.Context, room im.Room, message im.M
 		select {
 		case <-ctx.Done():
 			return relay.Response{}, ctx.Err()
-		case <-time.After(2 * time.Second):
+		case <-time.After(2*time.Second - time.Since(started)):
 		}
 	}
+}
+
+// Treat remote diagnostics as untrusted. Only known codes select local copy.
+func (result scionDispatchResult) chatFailureCode() string {
+	switch result.State {
+	case "timed_out", "timeout":
+		return "scion_task_timeout"
+	case "expired":
+		return "scion_task_expired"
+	}
+	switch result.ErrorCode {
+	case "EXEC_FAILED":
+		if code := scionworker.FailureCode(result.ErrorMessage); code != "" {
+			return code
+		}
+		return "scion_exec_failed"
+	case "DELEGATION_DENIED", "PERMISSION_DENIED":
+		return "scion_invoke_denied"
+	}
+	return "scion_task_failed"
 }
 
 // The stdio worker wraps plain text in an output object. Other registered
@@ -308,12 +396,39 @@ func scionChatText(raw json.RawMessage) string {
 	return string(raw)
 }
 
-func (h *Handler) scionChatStatus(ctx context.Context, id string) (scionDispatchResult, error) {
+func (h *Handler) scionChatStatus(ctx context.Context, id string, wait bool) (scionDispatchResult, error) {
 	c, err := h.connectScion(ctx, apitypes.Room{})
 	if err != nil {
 		return scionDispatchResult{}, err
 	}
 	defer c.Close()
+	if wait {
+		// Leave time for the MCP transport to return the result before its HTTP timeout.
+		var batch struct {
+			Tasks []scionDispatchResult `json:"tasks"`
+		}
+		err := c.Call(ctx, "agent_task_wait", map[string]any{"task_ids": []string{id}, "timeout_ms": 15000}, &batch)
+		if err == nil && len(batch.Tasks) == 1 && batch.Tasks[0].ID == id {
+			task := batch.Tasks[0]
+			if task.State != "failed" || task.ErrorCode != "" {
+				return task, nil
+			}
+			// Some wait responses omit failure details. Preserve the known
+			// terminal outcome even if the detailed lookup is unavailable.
+			var detail scionDispatchResult
+			if err := c.Call(ctx, "agent_task_get", map[string]any{"task_id": id}, &detail); err == nil {
+				detail = detail.resolved()
+				if detail.ID == id && detail.State == "failed" {
+					return detail, nil
+				}
+			}
+			return task, nil
+		}
+		if ctx.Err() != nil {
+			return scionDispatchResult{}, ctx.Err()
+		}
+		// Older endpoints only support status lookup. Never submit the message again.
+	}
 	var result scionDispatchResult
 	if err := c.Call(ctx, "agent_task_get", map[string]any{"task_id": id}, &result); err != nil {
 		return scionDispatchResult{}, err

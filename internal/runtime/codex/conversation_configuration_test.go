@@ -16,6 +16,21 @@ import (
 	"time"
 )
 
+func TestScionTextChatDisablesFileTools(t *testing.T) {
+	spec := SessionSpec{ScionWorkspace: true, ExecutionMode: ExecutionModeReadOnly, WorkspaceDir: t.TempDir()}
+	thread := appServerThreadStartParams(spec, true)
+	turn := appServerTurnStartParams(spec, "thread", "hello")
+	if thread["permissions"] != readOnlyPermissionsProfile || thread["dynamicTools"] != nil ||
+		turn["permissions"] != readOnlyPermissionsProfile || turn["sandboxPolicy"] != nil {
+		t.Fatal("a Scion chat received file access")
+	}
+	opts := strings.Join(appServerOverrides(spec), " ")
+	if !strings.Contains(opts, "--disable shell_tool") || !strings.Contains(opts, "--disable unified_exec") ||
+		strings.Contains(opts, "workspace-write") || !strings.Contains(threadDeveloperInstructions(spec), "no repository") {
+		t.Fatal("a Scion chat received repository task settings")
+	}
+}
+
 func TestScionConversationUsesWritableSandbox(t *testing.T) {
 	t.Setenv("SCION_TASK_TOKEN", "private")
 	spec := SessionSpec{ScionWorkspace: true, WorkspaceDir: t.TempDir(), HomeDir: t.TempDir(), Profile: agentruntime.Profile{Env: map[string]string{agentAccessTokenEnv: "private"}}}

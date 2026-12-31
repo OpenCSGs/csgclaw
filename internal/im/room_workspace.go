@@ -46,7 +46,7 @@ func sameCollaborationCreation(room Room, req CreateRoomRequest) bool {
 	if savedDrive != requestedDrive || savedDrive != "" && requestedWorkspaceDir(room.Configuration) != requestedWorkspaceDir(req.Configuration) {
 		return false
 	}
-	if room.ScionRepository == "" && !isScionCloudChat(room) && !room.IsOnDemand() && !room.UsesUnreadNotifications() {
+	if room.ScionRepository == "" && !room.IsOnDemand() && !room.UsesUnreadNotifications() {
 		return true
 	}
 	requested := requestedWorkspaceDir(req.Configuration)
@@ -75,15 +75,11 @@ func (s *Service) RoomForCreationRequest(creatorID, requestID string) (Room, boo
 	return Room{}, false
 }
 
-func isScionCloudChat(room Room) bool {
-	return room.CloudAgent != nil && room.CloudAgent.Provider == "scion"
-}
-
 // Shared outputs belong to the room, not to any member's private workspace.
 // Keep these files when deleting the conversation or removing a member.
-// Scion uses the same local room root for staging, including in a direct chat.
+// A repository-bound Scion room uses the same local root for staging.
 func (s *Service) ensureRoomWorkspace(room *Room) error {
-	if (room.ScionRepository == "" && !isScionCloudChat(*room) && !room.IsOnDemand() && !room.UsesUnreadNotifications()) || s.statePath == "" {
+	if (room.ScionRepository == "" && !room.IsOnDemand() && !room.UsesUnreadNotifications()) || s.statePath == "" {
 		return nil
 	}
 	if room.Configuration != nil && room.Configuration.WorkspaceDir != "" {

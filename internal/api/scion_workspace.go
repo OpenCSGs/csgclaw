@@ -144,6 +144,8 @@ func (c scionSession) Call(ctx context.Context, name string, args map[string]any
 	return nil
 }
 
+var errScionInvokeDenied = errors.New("Scion denied the agent invocation. Check the calling identity's agent permissions")
+
 // MCP errors can echo credentials, lease handles and repository text. Only
 // return locally defined guidance to the caller, never the upstream payload.
 func scionCallError(name string, result *mcp.CallToolResult, err error) error {
@@ -165,7 +167,12 @@ func scionCallError(name string, result *mcp.CallToolResult, err error) error {
 	}
 	details = strings.ToLower(details)
 	switch {
+	case name == "agent_registry_invoke" && strings.Contains(details, "delegation_denied"):
+		return errScionInvokeDenied
 	case strings.Contains(details, "permission_denied"), strings.Contains(details, "permissiondenied"), strings.Contains(details, "permission denied"):
+		if name == "agent_registry_invoke" {
+			return errScionInvokeDenied
+		}
 		return fmt.Errorf("Scion %s failed. Check the calling identity's repository permissions", name)
 	case (name == "issue_update" || name == "issue_create") && strings.Contains(details, "assignee"):
 		return fmt.Errorf("Scion %s rejected the assignee. Check the target's Hub profile and repository access", name)

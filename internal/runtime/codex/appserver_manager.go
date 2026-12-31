@@ -1243,12 +1243,12 @@ func appServerThreadStartParams(spec SessionSpec, publishFiles bool) map[string]
 	if config := appServerThreadConfig(spec); len(config) > 0 {
 		params["config"] = config
 	}
-	if spec.ScionWorkspace {
-		params["approvalPolicy"] = "never"
-		params["sandbox"] = "workspace-write"
-	} else if spec.ExecutionMode == ExecutionModeReadOnly {
+	if spec.ExecutionMode == ExecutionModeReadOnly {
 		params["approvalPolicy"] = "never"
 		params["permissions"] = readOnlyPermissionsProfile
+	} else if spec.ScionWorkspace {
+		params["approvalPolicy"] = "never"
+		params["sandbox"] = "workspace-write"
 	}
 	return params
 }
@@ -1309,12 +1309,12 @@ func appServerThreadResumeParams(spec SessionSpec, threadID string) map[string]a
 	if config := appServerThreadConfig(spec); len(config) > 0 {
 		params["config"] = config
 	}
-	if spec.ScionWorkspace {
-		params["approvalPolicy"] = "never"
-		params["sandbox"] = "workspace-write"
-	} else if spec.ExecutionMode == ExecutionModeReadOnly {
+	if spec.ExecutionMode == ExecutionModeReadOnly {
 		params["approvalPolicy"] = "never"
 		params["permissions"] = readOnlyPermissionsProfile
+	} else if spec.ScionWorkspace {
+		params["approvalPolicy"] = "never"
+		params["sandbox"] = "workspace-write"
 	}
 	return params
 }
@@ -1329,6 +1329,9 @@ func threadDeveloperInstructionsForPlatform(spec SessionSpec, platform string) s
 		memory = "Use supplied memory only for relevant preferences and recall."
 	}
 	if spec.ScionWorkspace {
+		if spec.ExecutionMode == ExecutionModeReadOnly {
+			return spec.ScionInstructions + "\nAnswer using the conversation alone. This chat has no repository, local files or external tools. Explain that limitation when asked to inspect or change them."
+		}
 		return spec.ScionInstructions + "\nWork only in this task workspace. Edit the requested files and run relevant local checks. Report the changes and actual check results. Do not publish files or request external access."
 	}
 	instructions := runtimeinstructions.StandingInstructions(spec.AgentID, spec.AgentName, spec.Profile.Env["CSGCLAW_CLI"]) + "\n\n" + appServerDeveloperInstructions
@@ -1368,12 +1371,12 @@ func appServerTurnStartParamsWithInput(spec SessionSpec, threadID string, input 
 		params["clientUserMessageId"] = clientUserMessageID
 	}
 	applyTurnModelParams(params, turnModelFromProfile(spec.Profile))
-	if spec.ScionWorkspace {
-		params["approvalPolicy"] = "never"
-		params["sandboxPolicy"] = map[string]any{"type": "workspaceWrite", "writableRoots": []string{spec.WorkspaceDir}, "networkAccess": false, "excludeTmpdirEnvVar": true, "excludeSlashTmp": true}
-	} else if spec.ExecutionMode == ExecutionModeReadOnly {
+	if spec.ExecutionMode == ExecutionModeReadOnly {
 		params["approvalPolicy"] = "never"
 		params["permissions"] = readOnlyPermissionsProfile
+	} else if spec.ScionWorkspace {
+		params["approvalPolicy"] = "never"
+		params["sandboxPolicy"] = map[string]any{"type": "workspaceWrite", "writableRoots": []string{spec.WorkspaceDir}, "networkAccess": false, "excludeTmpdirEnvVar": true, "excludeSlashTmp": true}
 	}
 	return params
 }
@@ -1404,7 +1407,9 @@ func appServerOverrides(spec SessionSpec) []string {
 		"--config", `project_doc_max_bytes=0`,
 		"--config", `shell_environment_policy.inherit="none"`,
 	}
-	if spec.ScionWorkspace {
+	if spec.ExecutionMode == ExecutionModeReadOnly {
+		overrides = append(overrides, "--disable", "shell_tool", "--disable", "unified_exec", "--config", `default_permissions="csgclaw-read-only"`)
+	} else if spec.ScionWorkspace {
 		overrides = append(overrides, "--config", `sandbox_mode="workspace-write"`,
 			"--config", "sandbox_workspace_write.network_access=false",
 			"--config", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
@@ -1412,8 +1417,6 @@ func appServerOverrides(spec SessionSpec) []string {
 			"--config", "allow_login_shell=false",
 			"--config", "shell_environment_policy.set.PATH="+tomlQuotedKey(os.Getenv("PATH")),
 			"--config", "shell_environment_policy.set.HOME="+tomlQuotedKey(spec.HomeDir))
-	} else {
-		overrides = append(overrides, "--disable", "shell_tool", "--disable", "unified_exec", "--config", `default_permissions="csgclaw-read-only"`)
 	}
 	if workspaceDir := spec.WorkspaceDir; workspaceDir != "" {
 		overrides = append(overrides,

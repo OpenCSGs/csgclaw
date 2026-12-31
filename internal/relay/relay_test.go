@@ -511,3 +511,19 @@ func TestLocalExecutorReportsUnsupportedModelWithoutLeakingUpstream(t *testing.T
 		t.Fatal("credential leaked")
 	}
 }
+
+func TestScionLocalExecutorClassifiesStartupFailure(t *testing.T) {
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeTestJSON(w, 503, map[string]any{"error": map[string]string{
+			"code": "runtime_adapter_unavailable", "message": "unknown configuration field model_providers.proxy.default_permissions: private",
+		}})
+	}))
+	defer local.Close()
+	executor := LocalExecutor{Client: apiclient.New(local.URL, "local-test", local.Client()), AgentID: "local",
+		Personal: &PersonalSettings{ExecutionMode: ExecutionReadOnly}, ScionWorkspace: t.TempDir()}
+	result := executor.Execute(t.Context(), Frame{ResponseID: "resp_test", SessionID: "sess_test", Input: textInput("hello")})
+	if result.Type != "response.failed" || result.Error == nil || result.Error.Code != "scion_config_invalid" ||
+		strings.Contains(result.Error.Message, "private") {
+		t.Fatalf("unexpected startup failure: %+v", result)
+	}
+}
