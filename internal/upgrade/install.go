@@ -35,6 +35,8 @@ type AutoUpgradeSupport struct {
 	InstallRoot string
 }
 
+// InstallPrepared moves the prepared bundle into place. The caller must
+// prepare it on the installation filesystem and clean up its work directory.
 func (c Client) InstallPrepared(prepared PreparedBundle) (InstalledBundle, error) {
 	if strings.TrimSpace(prepared.BundleDir) == "" {
 		return InstalledBundle{}, fmt.Errorf("prepared bundle dir is required")
@@ -308,73 +310,19 @@ func installBundle(bundleDir, installRoot string) error {
 		return fmt.Errorf("%w: invalid current bundle: %v", ErrNotOfficialBundle, err)
 	}
 
-	parentDir := filepath.Dir(installRoot)
-	baseName := filepath.Base(installRoot)
-
-	stagingParent, err := os.MkdirTemp(parentDir, baseName+".upgrade-*")
-	if err != nil {
-		return fmt.Errorf("create staging dir: %w", err)
-	}
-	stagingRoot := filepath.Join(stagingParent, baseName)
-	cleanupStaging := true
-	defer func() {
-		if cleanupStaging {
-			_ = removeAll(stagingParent)
-		}
-	}()
-
-	if err := copyDir(bundleDir, stagingRoot); err != nil {
-		return err
-	}
-
-	backupRoot := filepath.Join(parentDir, baseName+".backup."+rand.Text())
+	backupRoot := installRoot + ".backup." + rand.Text()
 	if err := renamePath(installRoot, backupRoot); err != nil {
 		return fmt.Errorf("backup current bundle: %w", err)
 	}
 
-	if err := renamePath(stagingRoot, installRoot); err != nil {
+	if err := renamePath(bundleDir, installRoot); err != nil {
 		if rollbackErr := renamePath(backupRoot, installRoot); rollbackErr != nil {
 			return fmt.Errorf("install new bundle: %v; rollback failed: %w", err, rollbackErr)
 		}
 		return fmt.Errorf("install new bundle: %w", err)
 	}
 
-	cleanupStaging = false
-	_ = removeAll(stagingParent)
 	_ = removeAll(backupRoot)
-	return nil
-}
-
-func copyDir(srcDir, dstDir string) error {
-	entries, err := readDir(srcDir)
-	if err != nil {
-		return fmt.Errorf("read %s: %w", srcDir, err)
-	}
-	if err := mkdirAll(dstDir, 0o755); err != nil {
-		return fmt.Errorf("mkdir %s: %w", dstDir, err)
-	}
-
-	for _, entry := range entries {
-		srcPath := filepath.Join(srcDir, entry.Name())
-		dstPath := filepath.Join(dstDir, entry.Name())
-
-		info, err := entry.Info()
-		if err != nil {
-			return fmt.Errorf("stat %s: %w", srcPath, err)
-		}
-		switch {
-		case info.IsDir():
-			if err := copyDir(srcPath, dstPath); err != nil {
-				return err
-			}
-		case info.Mode().IsRegular():
-			if err := copyFile(srcPath, dstPath, info.Mode()); err != nil {
-				return err
-			}
-		default:
-			return fmt.Errorf("bundle entry %s has unsupported mode %s", srcPath, info.Mode())
-		}
-	}
 	return nil
 }
 

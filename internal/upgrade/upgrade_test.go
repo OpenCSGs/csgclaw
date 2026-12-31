@@ -1049,6 +1049,9 @@ func TestClientInstallPreparedRollsBackOnRenameFailure(t *testing.T) {
 	renamePath = func(oldPath, newPath string) error {
 		renameCount++
 		if renameCount == 2 {
+			if oldPath != preparedRoot || newPath != installRoot {
+				t.Errorf("rename %q to %q, want %q to %q", oldPath, newPath, preparedRoot, installRoot)
+			}
 			return fmt.Errorf("boom")
 		}
 		return originalRename(oldPath, newPath)

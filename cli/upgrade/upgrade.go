@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -91,18 +92,22 @@ func (c cmd) Run(ctx context.Context, run *command.Context, args []string, globa
 		_ = applyArtifacts.ClearStatus()
 		return renderResult(globals.Output, run.Stdout, result)
 	}
-	if support := client.AutoUpgradeSupport(appversion.Current()); !support.Supported {
+	support := client.AutoUpgradeSupport(appversion.Current())
+	if !support.Supported {
 		return fail(upgrade.ErrNotOfficialBundle)
 	}
 	if result.Asset == nil {
 		return fail(fmt.Errorf("matched release asset is required for installation"))
 	}
 
-	prepared, err := client.PrepareRelease(ctx, *result.Asset, "")
+	// Keep the archive and extracted bundle beside the installation so the
+	// validated directory can be renamed into place on the same filesystem.
+	prepared, err := client.PrepareRelease(ctx, *result.Asset, filepath.Dir(support.InstallRoot))
 	if err != nil {
 		return fail(err)
 	}
 	defer os.RemoveAll(prepared.WorkDir)
+	_ = os.Remove(prepared.ArchivePath)
 
 	var stopped upgrade.RestartResult
 	if currentGOOS == "windows" && !*noRestart {

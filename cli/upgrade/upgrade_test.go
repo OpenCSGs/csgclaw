@@ -67,6 +67,26 @@ func TestRunNoRestartInstallsBundle(t *testing.T) {
 	}
 	t.Cleanup(func() { newUpgradeClient = originalClientFactory })
 
+	originalInstall := installPrepared
+	var workDir string
+	installPrepared = func(client internalupgrade.Client, prepared internalupgrade.PreparedBundle) (internalupgrade.InstalledBundle, error) {
+		workDir = prepared.WorkDir
+		if got, want := filepath.Dir(workDir), filepath.Dir(installRoot); got != want {
+			t.Fatalf("upgrade work directory parent = %q, want %q", got, want)
+		}
+		if filepath.Dir(prepared.ArchivePath) != workDir {
+			t.Fatalf("archive %q outside upgrade work directory %q", prepared.ArchivePath, workDir)
+		}
+		if rel, err := filepath.Rel(workDir, prepared.BundleDir); err != nil || !filepath.IsLocal(rel) {
+			t.Fatalf("extracted bundle %q outside upgrade work directory %q", prepared.BundleDir, workDir)
+		}
+		if _, err := os.Stat(prepared.ArchivePath); !os.IsNotExist(err) {
+			t.Fatalf("archive should be removed before installation, stat error = %v", err)
+		}
+		return originalInstall(client, prepared)
+	}
+	t.Cleanup(func() { installPrepared = originalInstall })
+
 	var stdout bytes.Buffer
 	err := NewCmd().Run(context.Background(), &command.Context{
 		Program: "csgclaw",
@@ -88,6 +108,9 @@ func TestRunNoRestartInstallsBundle(t *testing.T) {
 		}
 	}
 	assertFileContent(t, filepath.Join(installRoot, "README.md"), "new")
+	if _, err := os.Stat(workDir); !os.IsNotExist(err) {
+		t.Fatalf("upgrade work directory should be removed, stat error = %v", err)
+	}
 }
 
 func TestRunUsesCSGHubServerRestartWhenNoDaemonPIDExists(t *testing.T) {
@@ -348,7 +371,9 @@ func TestRunWindowsRestartsStoppedDaemonWhenInstallFails(t *testing.T) {
 		}
 		return nil
 	}
-	installPrepared = func(internalupgrade.Client, internalupgrade.PreparedBundle) (internalupgrade.InstalledBundle, error) {
+	var workDir string
+	installPrepared = func(_ internalupgrade.Client, prepared internalupgrade.PreparedBundle) (internalupgrade.InstalledBundle, error) {
+		workDir = prepared.WorkDir
 		return internalupgrade.InstalledBundle{}, errors.New("install exploded")
 	}
 	t.Cleanup(func() {
@@ -406,6 +431,10 @@ func TestRunWindowsRestartsStoppedDaemonWhenInstallFails(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "install exploded") {
 		t.Fatalf("Run() error = %v, want install failure", err)
 	}
+	if _, err := os.Stat(workDir); !os.IsNotExist(err) {
+		t.Fatalf("upgrade work directory should be removed on failure, stat error = %v", err)
+	}
+	assertFileContent(t, filepath.Join(installRoot, "README.md"), "old")
 	if stopCalls != 1 {
 		t.Fatalf("stop calls = %d, want 1", stopCalls)
 	}
