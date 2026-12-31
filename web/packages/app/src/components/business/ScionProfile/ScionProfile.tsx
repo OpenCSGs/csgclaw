@@ -55,7 +55,7 @@ export function ScionFavorite({
   });
   return (
     <>
-      {mutation.isError && <InlineError>{t("scionRegistryFailed")}</InlineError>}
+      {mutation.isError && <InlineError role="alert">{t("scionRegistryFailed")}</InlineError>}
       {onRemove ? (
         <DropdownMenuRoot>
           <DropdownMenuTrigger asChild>

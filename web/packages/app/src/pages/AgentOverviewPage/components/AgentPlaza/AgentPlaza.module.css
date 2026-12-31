@@ -83,7 +83,7 @@
   min-width: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-rows: var(--space-10) var(--space-6) calc(var(--description-lines) * var(--text-sm-line-height)) auto;
+  grid-template-rows: var(--space-10) auto calc(var(--description-lines) * var(--text-sm-line-height)) auto;
   row-gap: var(--space-3);
   align-items: center;
   padding: var(--space-4);
@@ -132,6 +132,7 @@
   z-index: 1;
   grid-area: 4 / 1;
   justify-self: start;
+  align-self: start;
 }
 
 .card header {
@@ -174,6 +175,7 @@
 .tags {
   grid-column: 1 / -1;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1-5);
   min-width: 0;
@@ -252,11 +254,24 @@
   align-items: center;
   gap: var(--space-2);
 }
+.card footer:has([role="alert"]) {
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+}
 .card footer [role="alert"] {
-  position: absolute;
-  inset-inline: 0;
-  bottom: 100%;
-  background: var(--panel);
+  order: 1;
+  flex-basis: 100%;
+}
+@media (hover: hover) and (pointer: fine) {
+  .card:not(:hover, :focus-within) footer:not(:has([aria-busy="true"], [role="alert"])) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .card footer {
+    transition: opacity 120ms ease;
+  }
 }
 @media (max-width: 600px) {
   .page {

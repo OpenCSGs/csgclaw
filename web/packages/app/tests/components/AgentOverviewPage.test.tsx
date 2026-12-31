@@ -1255,6 +1255,34 @@ describe("cloud agent plaza", () => {
     expect(search).toHaveValue("合同");
   });
 
+  it("shows the added badge only for Scion agents in My agents", async () => {
+    const agent = {
+      agent_id: "remote-dev",
+      canonical_name: "team/dev",
+      display_name: "Developer",
+      created_by: "bob",
+      namespace: "team",
+      description: "",
+      favorite: true,
+      capacity: { online_workers: 1, schedulable_slots: 2 },
+      intake: { state: "accepting" },
+      repo_scope_policy: { mode: "namespace_all" },
+      version_detail: {},
+    };
+    vi.mocked(listScionAgents).mockResolvedValue({
+      owner: "alice",
+      agents: [agent, { ...agent, agent_id: "remote-qa", display_name: "QA", favorite: false }],
+    });
+    render(<Page route="/agents?tab=plaza" username="alice" />);
+    const added = within((await screen.findByRole("heading", { name: "Developer" })).closest("article")!);
+    const available = within(screen.getByRole("heading", { name: "QA" }).closest("article")!);
+    expect(added.getByText("已添加")).toBeVisible();
+    expect(added.getByText("槽位 × 2")).toBeVisible();
+    expect(added.getByRole("button", { name: "查看智能体" })).toBeEnabled();
+    expect(available.queryByText("已添加")).not.toBeInTheDocument();
+    expect(available.getByRole("button", { name: "添加" })).toBeEnabled();
+  });
+
   it("keeps the community order and labels only recommended agents", async () => {
     const base = cloudAgentFixture[0];
     vi.mocked(fetchRelayCatalog).mockResolvedValue([

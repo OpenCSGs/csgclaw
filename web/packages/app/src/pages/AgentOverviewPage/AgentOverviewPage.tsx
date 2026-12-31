@@ -396,8 +396,8 @@ export function AgentOverviewPage() {
                         </span>
                         <span className={styles.identity}>
                           <span className={styles.rowName}>
-                            <strong>{scionAgentName(item)}</strong>
-                            <StatusBadge kind="tag" tone="primary">
+                            <strong title={scionAgentName(item)}>{scionAgentName(item)}</strong>
+                            <StatusBadge kind="tag" tone="primary" className="shrink-0 whitespace-nowrap">
                               Scion
                             </StatusBadge>
                           </span>

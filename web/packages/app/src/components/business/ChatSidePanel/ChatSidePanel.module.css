@@ -710,6 +710,7 @@
   flex: 1;
 }
 .chat-side-panel[data-room-tools] .chat-side-header[data-with-documents] {
+  height: auto;
   flex-wrap: wrap;
   padding-block: var(--space-2) 0;
 }

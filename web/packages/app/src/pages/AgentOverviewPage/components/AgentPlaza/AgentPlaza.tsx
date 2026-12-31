@@ -194,16 +194,14 @@ function AgentPlazaCard({
             </StatusBadge>
           </>
         ) : (
-          <>
-            <StatusBadge kind="tag" className={styles.tag}>
-              {t(agent.visibility === "public" ? "agentPlazaVisibilityPublic" : "agentPlazaVisibilityPrivate")}
-            </StatusBadge>
-            {added && (
-              <StatusBadge kind="tag" tone="positive" className={styles.tag}>
-                {t("agentPlazaAdded")}
-              </StatusBadge>
-            )}
-          </>
+          <StatusBadge kind="tag" className={styles.tag}>
+            {t(agent.visibility === "public" ? "agentPlazaVisibilityPublic" : "agentPlazaVisibilityPrivate")}
+          </StatusBadge>
+        )}
+        {added && (
+          <StatusBadge kind="tag" tone="positive" className={styles.tag}>
+            {t("agentPlazaAdded")}
+          </StatusBadge>
         )}
       </div>
       <AgentCardDescription description={agent.description} name={agent.name} t={t} />
