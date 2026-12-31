@@ -4,7 +4,10 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -128,6 +131,63 @@ func TestAutonomousCoalescedTurnCanReadAndAckConfirmedTaskTopic(t *testing.T) {
 		if err := h.scopeAppPlatformRoomConversation("agent-dev", tool, conversation, first.ID, map[string]any{"thread_root_id": first.ID}); err == nil {
 			t.Fatalf("%s accepted a topic without a confirmed task", tool)
 		}
+	}
+}
+
+func TestAutonomousRequestStopWithoutLeaseGuardsAndPausesRoom(t *testing.T) {
+	h := newAppTaskTestHandler(t)
+	h.serverNoAuth = true
+	room, source := createAutonomousTaskFixture(t, h)
+	metadata := map[string]any{"csgclaw": map[string]any{
+		"delivery_kind": "activity",
+		"request_id":    source.ID,
+		"turn_progress": map[string]any{
+			"id": "turn", "revision": float64(1), "status": "running",
+			"capabilities": []any{"turn_stop_v1"},
+			"started_at":   "2026-12-29T11:59:00Z", "updated_at": "2026-12-29T11:59:30Z", "items": []any{},
+		},
+	}}
+	if _, err := h.im.DeliverMessage(im.DeliverMessageRequest{
+		RoomID: room.ID, SenderID: "agent-dev", MessageID: "autonomous-progress-no-lease",
+		Content: "partial", Metadata: metadata,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	request := roomtask.TurnContextRequest{RoomID: room.ID, ParticipantID: "pt-dev", SourceID: source.ID, VideoFeedback: true}
+	control := &roomStopControl{requestStopped: true}
+	control.requestStopHook = func() {
+		current, _ := h.im.Room(room.ID)
+		if current.AutonomousState != nil && current.AutonomousState.Paused {
+			t.Error("room paused before turn cancellation completed")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		defer cancel()
+		queued := request
+		queued.Context = ctx
+		feedback, err := h.roomExecutionContext(queued)
+		if err != nil || !feedback.Skip || ctx.Err() == nil {
+			t.Errorf("feedback while request-scoped Stop is in progress: %+v, %v (context: %v)", feedback, err, ctx.Err())
+		}
+	}
+	h.participantWork = control
+	stopped := performParticipantWorkRequest(t, h, http.MethodPost, "/api/v1/channels/csgclaw/work:stop", map[string]any{
+		"room_id": room.ID, "request_id": source.ID,
+	})
+	if stopped.Code != http.StatusAccepted {
+		t.Fatalf("request-scoped autonomous stop status = %d, body=%s", stopped.Code, stopped.Body.String())
+	}
+	if !control.requestStopCalled {
+		t.Fatal("runtime controller did not receive request-scoped autonomous stop")
+	}
+	current, _ := h.im.Room(room.ID)
+	if current.AutonomousState == nil || !current.AutonomousState.Paused {
+		t.Fatalf("autonomous room was not paused after stop: %+v", current.AutonomousState)
+	}
+	feedback, err := h.roomExecutionContext(roomtask.TurnContextRequest{
+		RoomID: room.ID, ParticipantID: "pt-dev", SourceID: source.ID, VideoFeedback: true,
+	})
+	if err != nil || !feedback.Skip {
+		t.Fatalf("feedback after request-scoped autonomous stop: %+v, %v", feedback, err)
 	}
 }
 
@@ -296,5 +356,330 @@ func TestAutonomousVideoFeedbackWaitsForStopToSavePause(t *testing.T) {
 	feedback, err := h.roomExecutionContext(request)
 	if err != nil || !feedback.Skip {
 		t.Fatalf("feedback after Stop: %+v, %v", feedback, err)
+	}
+}
+
+func TestAutonomousRequestStopPauseFailureKeepsGuardAndReturnsAccepted(t *testing.T) {
+	h := newAppTaskTestHandler(t)
+	h.serverNoAuth = true
+	path := filepath.Join(t.TempDir(), "im", "state.json")
+	if err := im.SaveBootstrap(path, h.im.Bootstrap()); err != nil {
+		t.Fatal(err)
+	}
+	persisted, err := im.NewServiceFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.im = persisted
+	room, source := createAutonomousTaskFixture(t, h)
+	metadata := map[string]any{"csgclaw": map[string]any{
+		"delivery_kind": "activity",
+		"request_id":    source.ID,
+		"turn_progress": map[string]any{
+			"id": "turn", "revision": float64(1), "status": "running",
+			"capabilities": []any{"turn_stop_v1"},
+			"started_at":   "2026-12-29T11:59:00Z", "updated_at": "2026-12-29T11:59:30Z", "items": []any{},
+		},
+	}}
+	if _, err := h.im.DeliverMessage(im.DeliverMessageRequest{
+		RoomID: room.ID, SenderID: "agent-dev", MessageID: "autonomous-progress-pause-failure",
+		Content: "partial", Metadata: metadata,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	control := &roomStopControl{requestStopped: true}
+	h.participantWork = control
+
+	sessionsDir := filepath.Join(filepath.Dir(path), "sessions")
+	if err := os.RemoveAll(sessionsDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sessionsDir, []byte("blocked"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stopBody := map[string]any{"room_id": room.ID, "request_id": source.ID}
+	first := performParticipantWorkRequest(t, h, http.MethodPost, "/api/v1/channels/csgclaw/work:stop", stopBody)
+	if first.Code != http.StatusAccepted {
+		t.Fatalf("stop with failing room pause status = %d, body=%s; want 202", first.Code, first.Body.String())
+	}
+	h.autonomousStopsMu.Lock()
+	guard := h.autonomousStops[room.ID]
+	h.autonomousStopsMu.Unlock()
+	if guard == nil || guard.count != 0 || !guard.pauseFailed {
+		t.Fatalf("pending guard after failed room pause = %+v, want retained with count 0 and pauseFailed", guard)
+	}
+	select {
+	case <-guard.done:
+		t.Fatal("pending guard was released even though the room pause failed")
+	default:
+	}
+	current, _ := h.im.Room(room.ID)
+	if current.AutonomousState != nil && current.AutonomousState.Paused {
+		t.Fatalf("room unexpectedly paused after save failure: %+v", current.AutonomousState)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	feedback, err := h.roomExecutionContext(roomtask.TurnContextRequest{
+		RoomID: room.ID, ParticipantID: "pt-dev", SourceID: source.ID, VideoFeedback: true, Context: ctx,
+	})
+	if err != nil || !feedback.Skip || ctx.Err() == nil {
+		t.Fatalf("feedback while pause guard retained: %+v, %v, ctx=%v", feedback, err, ctx.Err())
+	}
+
+	if err := os.Remove(sessionsDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(sessionsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	second := performParticipantWorkRequest(t, h, http.MethodPost, "/api/v1/channels/csgclaw/work:stop", stopBody)
+	if second.Code != http.StatusAccepted {
+		t.Fatalf("retry stop after restoring persistence status = %d, body=%s; want 202", second.Code, second.Body.String())
+	}
+	current, _ = h.im.Room(room.ID)
+	if current.AutonomousState == nil || !current.AutonomousState.Paused {
+		t.Fatalf("room not paused after retry: %+v", current.AutonomousState)
+	}
+	h.autonomousStopsMu.Lock()
+	_, stillPending := h.autonomousStops[room.ID]
+	h.autonomousStopsMu.Unlock()
+	if stillPending {
+		t.Fatal("pending guard was not cleared after successful room pause")
+	}
+	feedback, err = h.roomExecutionContext(roomtask.TurnContextRequest{
+		RoomID: room.ID, ParticipantID: "pt-dev", SourceID: source.ID, VideoFeedback: true,
+	})
+	if err != nil || !feedback.Skip {
+		t.Fatalf("feedback after persisted room pause: %+v, %v", feedback, err)
+	}
+}
+
+func TestStickyAutonomousStopClearsWhenRoomResumes(t *testing.T) {
+	h := newAppTaskTestHandler(t)
+	h.serverNoAuth = true
+	path := filepath.Join(t.TempDir(), "im", "state.json")
+	if err := im.SaveBootstrap(path, h.im.Bootstrap()); err != nil {
+		t.Fatal(err)
+	}
+	persisted, err := im.NewServiceFromPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.im = persisted
+	room, source := createAutonomousTaskFixture(t, h)
+	metadata := map[string]any{"csgclaw": map[string]any{
+		"delivery_kind": "activity",
+		"request_id":    source.ID,
+		"turn_progress": map[string]any{
+			"id": "turn", "revision": float64(1), "status": "running",
+			"capabilities": []any{"turn_stop_v1"},
+			"started_at":   "2026-12-29T11:59:00Z", "updated_at": "2026-12-29T11:59:30Z", "items": []any{},
+		},
+	}}
+	if _, err := h.im.DeliverMessage(im.DeliverMessageRequest{
+		RoomID: room.ID, SenderID: "agent-dev", MessageID: "autonomous-progress-resume",
+		Content: "partial", Metadata: metadata,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.participantWork = &roomStopControl{requestStopped: true}
+	sessionsDir := filepath.Join(filepath.Dir(path), "sessions")
+	if err := os.RemoveAll(sessionsDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sessionsDir, []byte("blocked"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stopBody := map[string]any{"room_id": room.ID, "request_id": source.ID}
+	first := performParticipantWorkRequest(t, h, http.MethodPost, "/api/v1/channels/csgclaw/work:stop", stopBody)
+	if first.Code != http.StatusAccepted {
+		t.Fatalf("stop with failing room pause status = %d, body=%s; want 202", first.Code, first.Body.String())
+	}
+	h.autonomousStopsMu.Lock()
+	guard := h.autonomousStops[room.ID]
+	h.autonomousStopsMu.Unlock()
+	if guard == nil || !guard.pauseFailed || guard.count != 0 {
+		t.Fatalf("pending guard after failed pause = %+v, want sticky guard", guard)
+	}
+	if err := os.Remove(sessionsDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(sessionsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	next, err := h.im.CreateMessage(im.CreateMessageRequest{RoomID: room.ID, SenderID: "admin", Content: "New human request resumes the room"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.im.AdmitAutonomousNotification(room.ID, next.ID, "pt-dev"); err != nil {
+		t.Fatalf("admit new human request: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	feedback, err := h.roomExecutionContext(roomtask.TurnContextRequest{
+		RoomID: room.ID, ParticipantID: "pt-dev", SourceID: next.ID, VideoFeedback: true, Context: ctx,
+	})
+	if err != nil || ctx.Err() != nil {
+		t.Fatalf("feedback after room resumed was still blocked by stale guard: %+v, %v, ctx=%v", feedback, err, ctx.Err())
+	}
+	h.autonomousStopsMu.Lock()
+	_, stillPending := h.autonomousStops[room.ID]
+	h.autonomousStopsMu.Unlock()
+	if stillPending {
+		t.Fatal("stale pause guard survived room resume")
+	}
+	select {
+	case <-guard.done:
+	default:
+		t.Fatal("stale pause guard done channel was not closed after room resume")
+	}
+}
+
+func TestStickyAutonomousStopClearsWhenRoomMissing(t *testing.T) {
+	h := newAppTaskTestHandler(t)
+	room, _ := createAutonomousTaskFixture(t, h)
+	release := h.beginAutonomousStop(room.ID)
+	h.autonomousStopsMu.Lock()
+	guard := h.autonomousStops[room.ID]
+	h.autonomousStopsMu.Unlock()
+	h.retainAutonomousStop(room.ID)
+	release()
+	if err := h.im.DeleteRoom(room.ID); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if _, ok := h.roomForExecution(roomtask.TurnContextRequest{RoomID: room.ID, VideoFeedback: true, Context: ctx}); ok || ctx.Err() != nil {
+		t.Fatalf("roomForExecution on deleted room = ok:%v ctx:%v; want immediate false", ok, ctx.Err())
+	}
+	h.autonomousStopsMu.Lock()
+	_, stillPending := h.autonomousStops[room.ID]
+	h.autonomousStopsMu.Unlock()
+	if stillPending {
+		t.Fatal("sticky guard survived room deletion")
+	}
+	select {
+	case <-guard.done:
+	default:
+		t.Fatal("sticky guard done channel was not closed after room deletion")
+	}
+}
+
+func TestClearStickyAutonomousStopForRoomClosesDone(t *testing.T) {
+	h := newAppTaskTestHandler(t)
+	room, _ := createAutonomousTaskFixture(t, h)
+	release := h.beginAutonomousStop(room.ID)
+	h.autonomousStopsMu.Lock()
+	guard := h.autonomousStops[room.ID]
+	h.autonomousStopsMu.Unlock()
+	h.retainAutonomousStop(room.ID)
+	release()
+	h.clearStickyAutonomousStopForRoom(room.ID)
+	h.autonomousStopsMu.Lock()
+	_, stillPending := h.autonomousStops[room.ID]
+	h.autonomousStopsMu.Unlock()
+	if stillPending {
+		t.Fatal("sticky guard survived room deletion cleanup")
+	}
+	select {
+	case <-guard.done:
+	default:
+		t.Fatal("sticky guard done channel was not closed by room deletion cleanup")
+	}
+}
+
+func TestCommitAutonomousStopPauseClearsStickyGuardWhenRoomMissing(t *testing.T) {
+	h := newAppTaskTestHandler(t)
+	room, source := createAutonomousTaskFixture(t, h)
+	release := h.beginAutonomousStop(room.ID)
+	h.autonomousStopsMu.Lock()
+	guard := h.autonomousStops[room.ID]
+	h.autonomousStopsMu.Unlock()
+	h.retainAutonomousStop(room.ID)
+	if err := h.im.DeleteRoom(room.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.commitAutonomousStopPause(room.ID, source.ID, release); err != nil {
+		t.Fatalf("commit pause for missing room: %v", err)
+	}
+	h.autonomousStopsMu.Lock()
+	_, stillPending := h.autonomousStops[room.ID]
+	h.autonomousStopsMu.Unlock()
+	if stillPending {
+		t.Fatal("sticky guard survived after room disappeared")
+	}
+	select {
+	case <-guard.done:
+	default:
+		t.Fatal("sticky guard done channel was not closed after room disappeared")
+	}
+}
+
+func TestAutonomousConcurrentRequestStopIsIdempotent(t *testing.T) {
+	h := newAppTaskTestHandler(t)
+	h.serverNoAuth = true
+	room, source := createAutonomousTaskFixture(t, h)
+	metadata := map[string]any{"csgclaw": map[string]any{
+		"delivery_kind": "activity",
+		"request_id":    source.ID,
+		"turn_progress": map[string]any{
+			"id": "turn", "revision": float64(1), "status": "running",
+			"capabilities": []any{"turn_stop_v1"},
+			"started_at":   "2026-12-29T11:59:00Z", "updated_at": "2026-12-29T11:59:30Z", "items": []any{},
+		},
+	}}
+	if _, err := h.im.DeliverMessage(im.DeliverMessageRequest{
+		RoomID: room.ID, SenderID: "agent-dev", MessageID: "autonomous-progress-concurrent-stop",
+		Content: "partial", Metadata: metadata,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	control := &roomStopControl{requestStopped: true}
+	control.requestStopHook = func() {
+		entered <- struct{}{}
+		<-release
+	}
+	h.participantWork = control
+	router := h.Routes()
+	body := `{"room_id":"` + room.ID + `","request_id":"` + source.ID + `"}`
+	statuses := make(chan int, 2)
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/channels/csgclaw/work:stop", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			statuses <- rec.Code
+		}()
+	}
+	for range 2 {
+		select {
+		case <-entered:
+		case <-time.After(time.Second):
+			t.Fatal("concurrent stop did not reach runtime controller")
+		}
+	}
+	close(release)
+	wg.Wait()
+	close(statuses)
+	for code := range statuses {
+		if code != http.StatusAccepted {
+			t.Fatalf("concurrent stop status = %d, want 202", code)
+		}
+	}
+	current, _ := h.im.Room(room.ID)
+	if current.AutonomousState == nil || !current.AutonomousState.Paused {
+		t.Fatalf("autonomous room not paused after concurrent stops: %+v", current.AutonomousState)
+	}
+	h.autonomousStopsMu.Lock()
+	pending := len(h.autonomousStops)
+	h.autonomousStopsMu.Unlock()
+	if pending != 0 {
+		t.Fatalf("pending autonomous stops after completion = %d, want 0", pending)
 	}
 }

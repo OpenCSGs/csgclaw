@@ -35,6 +35,7 @@ export type TurnProgress = {
   runtime_exit?: { reason: string; status?: string; pid?: number; version?: string; at: string };
   model_request?: ModelRequestStatus;
   model_retries?: ModelRetry[];
+  capabilities?: string[];
 };
 export type ModelRetry = {
   request_id?: string;
@@ -100,6 +101,9 @@ export function parseTurnProgress(message: unknown): TurnProgress | null {
     typeof progress.status !== "string" ||
     typeof progress.started_at !== "string" ||
     !Array.isArray(progress.items) ||
+    (progress.capabilities !== undefined &&
+      (!Array.isArray(progress.capabilities) ||
+        !progress.capabilities.every((capability) => typeof capability === "string"))) ||
     !progress.items.every((item) => {
       const value = record(item);
       if (!value || typeof value.id !== "string" || !["commentary", "reasoning", "tool"].includes(String(value.kind)))
@@ -125,6 +129,12 @@ export function newerProgressMessage<T>(previous: T, incoming: T): T {
 }
 export function progressActive(progress: TurnProgress): boolean {
   return progress.status === "running" || progress.status === "waiting";
+}
+
+// Mirrors the work-lease capability gate: a persisted snapshot that never
+// advertised stop support must not render an actionable stop control.
+export function progressStoppable(progress: TurnProgress): boolean {
+  return progress.capabilities?.includes("turn_stop_v1") === true;
 }
 
 export function turnProgressFailed(progress: TurnProgress): boolean {
@@ -214,7 +224,7 @@ export function progressToolStatus(rawStatus: string, exitCode?: number | null):
   return status;
 }
 export function failedProgressTool(status: string): boolean {
-  return ["failed", "error", "declined", "blocked", "timeout"].includes(status);
+  return ["failed", "error", "declined", "blocked", "timeout", "interrupted"].includes(status);
 }
 export function terminalTool(status = ""): boolean {
   return (

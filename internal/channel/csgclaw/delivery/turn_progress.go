@@ -62,7 +62,7 @@ type progressText struct {
 
 func newProgressState(store turnProgressStore, turn channel.TurnContext) *progressState {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	return &progressState{store: store, turn: turn, tools: map[string]int{}, textItems: map[string]*progressText{}, snapshot: activity.TurnProgress{ID: string(turn.TurnID), Status: "running", StartedAt: now, UpdatedAt: now, Items: []activity.ProgressItem{}}}
+	return &progressState{store: store, turn: turn, tools: map[string]int{}, textItems: map[string]*progressText{}, snapshot: activity.TurnProgress{ID: string(turn.TurnID), Status: "running", StartedAt: now, UpdatedAt: now, Capabilities: append([]string(nil), turn.Capabilities...), Items: []activity.ProgressItem{}}}
 }
 
 func (r *TranscriptRenderer) Start(ctx context.Context, turn channel.TurnContext) error {

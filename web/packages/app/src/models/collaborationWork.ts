@@ -1,4 +1,5 @@
 import type { ConversationWorkingParticipant } from "@/components/business/ConversationPane/types";
+import { localizeAPIError } from "@/shared/i18n";
 import {
   isEventMessage,
   isToolCallMessage,
@@ -77,7 +78,12 @@ export function collaborationWork(
 export function collaborationWorkSummary(work: CollaborationWork, t?: TranslateFn): { label: string; detail: string } {
   if (work.remote) return { label: work.remote.label, detail: "" };
   const { progress, participant } = work;
-  if (participant?.stopError) return { label: "collaborationWorkStopFailed", detail: participant.stopError };
+  if (participant?.stopError) {
+    return {
+      label: "collaborationWorkStopFailed",
+      detail: t ? localizeAPIError(participant.stopError, t, "turn_stop_request_failed") : participant.stopError,
+    };
+  }
   if (participant?.stopping || participant?.stopSending) return { label: "conversationWorkingStopping", detail: "" };
   if (participant?.contextUsage?.compacting) return { label: "contextCompacting", detail: "" };
   if (progress && !progressActive(progress))

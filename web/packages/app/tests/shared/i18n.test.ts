@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { apiErrorFromText } from "@/api/client";
 import {
   createTranslator,
@@ -6,6 +8,12 @@ import {
   localizeTemplateSourceTag,
 } from "@/shared/i18n";
 import { messages } from "@/shared/i18n/messages";
+
+function leafKeys(value: unknown, prefix = ""): string[] {
+  if (typeof value === "string") return [prefix];
+  if (!value || typeof value !== "object") return [];
+  return Object.entries(value).flatMap(([key, child]) => leafKeys(child, prefix ? `${prefix}.${key}` : key));
+}
 
 describe("i18n messages", () => {
   it.each(["zh", "en"])("localizes model refresh and progress controls in %s", (locale) => {
@@ -158,6 +166,17 @@ describe("i18n messages", () => {
     expect(localizeAPIError({ status: 500, message: "服务暂时不可用" }, createTranslator("zh"))).toBe("服务暂时不可用");
   });
 
+  it.each([
+    ["zh", "turn_stop_request_failed", "停止请求未成功，请重试。"],
+    ["en", "turn_stop_request_failed", "Could not request the turn to stop. Try again."],
+    ["zh", "runtime did not confirm turn stop before the control timeout", "运行时没有在控制超时前确认停止，当前回合可能仍在运行。"],
+    ["en", "runtime did not confirm turn stop before the control timeout", "runtime did not confirm turn stop before the control timeout"],
+    ["zh", "runtime did not confirm turn stop before the lease was retired", "运行时没有在租约退休前确认停止，当前回合可能仍在运行。"],
+    ["en", "runtime did not confirm turn stop before the lease was retired", "runtime did not confirm turn stop before the lease was retired"],
+  ] as const)("localizes participant work error %s: %s", (locale, raw, expected) => {
+    expect(localizeAPIError(raw, createTranslator(locale), "turn_stop_request_failed")).toBe(expected);
+  });
+
   it("localizes unavailable Docker errors without exposing platform diagnostics", () => {
     const error = {
       status: 503,
@@ -296,6 +315,43 @@ describe("agent operation diagnostics", () => {
     expect(formatted).toContain("HTTP 503 · docker_unavailable");
     expect(formatted).toContain("connect: connection refused");
   });
+});
+
+it("keeps zh and en message keys aligned", () => {
+  const zh = new Set(leafKeys(messages.zh));
+  const en = new Set(leafKeys(messages.en));
+  expect([...zh].filter((key) => !en.has(key))).toEqual([]);
+  expect([...en].filter((key) => !zh.has(key))).toEqual([]);
+});
+
+// A merged change once dropped the TurnProgress history labels from both
+// locales (#459), leaving raw keys on screen. Keep literal keys in that
+// feature directory resolvable so a merge cannot silently strand them again.
+it("ships every literal translation key used by TurnProgress", () => {
+  const sourceRoot = resolve(process.cwd(), "src/components/business/TurnProgress");
+  const collected = new Set<string>();
+  const walk = (directory: string) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (entry.name === "node_modules") continue;
+      const target = join(directory, entry.name);
+      if (entry.isDirectory()) {
+        walk(target);
+        continue;
+      }
+      if (!/\.(ts|tsx)$/.test(entry.name) || /\.test\.(ts|tsx)$/.test(entry.name)) continue;
+      const source = readFileSync(target, "utf8");
+      for (const match of source.matchAll(/(?<![\w$.])t\(\s*["']([A-Za-z][A-Za-z0-9_]*)["']\s*[),]/g)) {
+        collected.add(match[1]);
+      }
+    }
+  };
+  walk(sourceRoot);
+  const zh = new Set(leafKeys(messages.zh));
+  const en = new Set(leafKeys(messages.en));
+  const missing = [...collected].filter((key) => !zh.has(key) || !en.has(key)).sort();
+  expect(missing).toEqual([]);
+  expect(zh.has("progressShowAll") && zh.has("progressShowLatest")).toBe(true);
+  expect(en.has("progressShowAll") && en.has("progressShowLatest")).toBe(true);
 });
 
 it("keeps implementation service names out of user-facing copy", () => {

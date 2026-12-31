@@ -258,6 +258,7 @@ func (a *Adapter) reset(ctx context.Context, binding channel.Binding, event chan
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	turn.Capabilities = a.turnCapabilities(ctx, turn)
 	ctx, finishWork, _ := a.startWork(ctx, turn)
 	defer func() { finishWork(outcome.Result) }()
 	if err := a.Reset(ctx, turn.AgentID, turn.ConversationKey); err != nil {
@@ -415,6 +416,7 @@ func (a *Adapter) Run(ctx context.Context, binding channel.Binding, event channe
 	}
 	record.Capture("channel.turn", turn)
 	parentCtx := ctx
+	turn.Capabilities = a.turnCapabilities(ctx, turn)
 	ctx, finishWork, observeWork := a.startWork(ctx, turn)
 	startedAt := time.Now()
 	defer func() {

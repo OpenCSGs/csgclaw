@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -192,10 +193,22 @@ func TestRelaySessionCanStopFromPublishingWorkspace(t *testing.T) {
 	for {
 		select {
 		case event := <-events:
-			if event.Work.Reason != apitypes.ParticipantWorkReasonStatusUpdated {
+			// Stop as soon as the initial lease exists; do not wait for the
+			// first status PATCH. The initial lease must already advertise
+			// turn_stop_v1 and be stoppable.
+			if event.Work.Reason != apitypes.ParticipantWorkReasonStarted {
 				continue
 			}
 			work := event.Work
+			advertised := false
+			for _, capability := range work.Capabilities {
+				if capability == apitypes.ParticipantWorkCapabilityTurnStopV1 {
+					advertised = true
+				}
+			}
+			if !advertised {
+				t.Fatalf("initial Relay lease capabilities = %v, want turn_stop_v1", work.Capabilities)
+			}
 			response, err := registry.RequestStop(t.Context(), work.ParticipantID, apitypes.ParticipantWorkStopRequest{
 				RoomID: work.RoomID, RequestID: work.RequestID, LeaseID: work.LeaseID,
 			})
@@ -214,6 +227,163 @@ func TestRelaySessionCanStopFromPublishingWorkspace(t *testing.T) {
 			return
 		case <-timer.C:
 			t.Fatal("missing stoppable Relay work status")
+		}
+	}
+}
+
+type failingRelayStatusRegistry struct {
+	*worklease.Registry
+	failParticipantID string
+}
+
+func (r *failingRelayStatusRegistry) UpdateStatus(ctx context.Context, participantID, leaseID string, request apitypes.ParticipantWorkStatusPatchRequest) (apitypes.ParticipantWorkUpdate, bool, error) {
+	if participantID == r.failParticipantID {
+		return apitypes.ParticipantWorkUpdate{}, false, worklease.ErrUnavailable
+	}
+	return r.Registry.UpdateStatus(ctx, participantID, leaseID, request)
+}
+
+func TestRelayWorkStatusFailureKeepsOtherParticipantsStoppable(t *testing.T) {
+	h, messages, _, _ := newAgentSessionTestHandler(t, nil, &fakeSessionEngine{}, "")
+	workerA, _, err := messages.EnsureAgentUser(im.EnsureAgentUserRequest{ID: "user-worker-a", Name: "Worker A", Role: "worker", SkipDirectRoom: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	workerB, _, err := messages.EnsureAgentUser(im.EnsureAgentUserRequest{ID: "user-worker-b", Name: "Worker B", Role: "worker", SkipDirectRoom: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	participants := participant.NewService(participant.NewMemoryStore([]apitypes.Participant{
+		{
+			ID: "pt-worker", Channel: participant.ChannelCSGClaw, Type: participant.TypeAgent,
+			ChannelUserRef: workerA.ID, LifecycleStatus: participant.LifecycleStatusActive,
+		},
+		{
+			ID: "pt-second", Channel: participant.ChannelCSGClaw, Type: participant.TypeAgent,
+			ChannelUserRef: workerB.ID, LifecycleStatus: participant.LifecycleStatusActive,
+		},
+	}))
+	bus := worklease.NewBus()
+	controlBus := worklease.NewControlBus()
+	registry := worklease.NewRegistry(participants, messages, bus, worklease.WithControlBus(controlBus))
+	wrapped := &failingRelayStatusRegistry{Registry: registry, failParticipantID: "pt-second"}
+	h.SetParticipantWorkService(wrapped, bus, controlBus)
+	room, err := messages.CreateRoom(im.CreateRoomRequest{
+		CreatorID: im.AdminUserID, MemberIDs: []string{workerA.ID, workerB.ID}, Title: "relay isolation",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := agentSessionInput{relayRoom: &room, relayParticipantIDs: []string{"pt-worker", "pt-second"}}
+	finish := h.reportRelayWork(context.Background(), agentSessionTurn{agentID: "agent-alpha"}, input, "request-relay-isolation")
+	active := registry.ActiveWork(room.ID)
+	if len(active) != 1 || active[0].ParticipantID != "pt-worker" {
+		t.Fatalf("active Relay leases = %+v, want only pt-worker after pt-second status failure", active)
+	}
+	if got := registry.ActiveCount(room.ID, "pt-second"); got != 0 {
+		t.Fatalf("failed participant active leases = %d, want 0", got)
+	}
+	finish(false)
+	if active := registry.ActiveWork(room.ID); len(active) != 0 {
+		t.Fatalf("active Relay leases after finish = %+v, want none", active)
+	}
+}
+
+func TestRelaySessionRotatesLeaseAfterRenewMissAndKeepsStopBound(t *testing.T) {
+	previousRenewEvery := relayWorkRenewEvery
+	relayWorkRenewEvery = 5 * time.Millisecond
+	t.Cleanup(func() { relayWorkRenewEvery = previousRenewEvery })
+
+	engine := &fakeSessionEngine{run: func(ctx context.Context, _ string, _ agentengine.TurnRequest, _ agentengine.EventSink) agentengine.TurnResult {
+		select {
+		case <-ctx.Done():
+			return agentengine.TurnResult{Status: agentengine.TurnCanceled, Dispatched: true}
+		case <-time.After(4 * time.Second):
+			return agentengine.TurnResult{Status: agentengine.TurnSucceeded, Output: "Stop was not delivered"}
+		}
+	}}
+	h, messages, _, _ := newAgentSessionTestHandler(t, []agent.Agent{sessionCodexAgent("agent-alpha", "Alpha")}, engine, "")
+	user, _, err := messages.EnsureAgentUser(im.EnsureAgentUserRequest{ID: "agent-alpha", Name: "Alpha", Role: "worker", SkipDirectRoom: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	participants := participant.NewService(participant.NewMemoryStore([]apitypes.Participant{{
+		ID: "pt-alpha", AgentID: "agent-alpha", Channel: participant.ChannelCSGClaw, Type: participant.TypeAgent,
+		ChannelUserRef: user.ID, LifecycleStatus: participant.LifecycleStatusActive,
+	}}))
+	h.SetParticipantService(participants)
+	bus := worklease.NewBus()
+	events, unsubscribe := bus.Subscribe()
+	defer unsubscribe()
+	controlBus := worklease.NewControlBus()
+	var clockMu sync.Mutex
+	now := time.Now().UTC()
+	clock := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	registry := worklease.NewRegistry(participants, messages, bus, worklease.WithControlBus(controlBus), worklease.WithClock(clock))
+	h.SetParticipantWorkService(registry, bus, controlBus)
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		done <- performAgentSessionRequest(t, h, "agent-alpha", "relay-rotate-test", map[string]any{
+			"input": "remote input", "relay_turn": map[string]string{"response_id": "resp_rotate", "execution_mode": "standard"},
+		})
+	}()
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case event := <-events:
+			if event.Work.Reason != apitypes.ParticipantWorkReasonStatusUpdated || event.Work.State != apitypes.ParticipantWorkStateWorking {
+				continue
+			}
+			firstLease := event.Work.LeaseID
+			clockMu.Lock()
+			now = now.Add(16 * time.Second)
+			expiredAt := now
+			clockMu.Unlock()
+			registry.Sweep(expiredAt)
+			clockMu.Lock()
+			now = now.Add(worklease.ExpiredLeaseRetention + time.Second)
+			cleanupAt := now
+			clockMu.Unlock()
+			registry.Sweep(cleanupAt)
+
+			var rotated apitypes.ParticipantWorkUpdate
+		waitingRotated:
+			for {
+				select {
+				case next := <-events:
+					if next.Work.LeaseID != firstLease &&
+						next.Work.State == apitypes.ParticipantWorkStateWorking &&
+						next.Work.Reason == apitypes.ParticipantWorkReasonStarted {
+						rotated = next.Work
+						break waitingRotated
+					}
+				case <-timer.C:
+					t.Fatal("missing rotated Relay work lease")
+				}
+			}
+			response, err := registry.RequestStop(t.Context(), rotated.ParticipantID, apitypes.ParticipantWorkStopRequest{
+				RoomID: rotated.RoomID, RequestID: rotated.RequestID, LeaseID: rotated.LeaseID,
+			})
+			if err != nil || !response.Accepted {
+				t.Fatalf("could not stop rotated Relay turn: %+v %v", response, err)
+			}
+			select {
+			case rec := <-done:
+				var result agentSessionResponse
+				if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || rec.Code != http.StatusOK || result.Status != "cancelled" {
+					t.Fatalf("Rotated Relay turn did not return cancellation: %d %s", rec.Code, rec.Body)
+				}
+			case <-timer.C:
+				t.Fatal("Rotated Relay turn failed to stop")
+			}
+			return
+		case <-timer.C:
+			t.Fatal("missing initial Relay work status")
 		}
 	}
 }

@@ -36,8 +36,18 @@ describe("message turn controls", () => {
     expect(screen.getByRole("button", { name: "停止 manager 的当前请求" })).toBeDisabled();
     expect(screen.getByRole("status")).toHaveTextContent(t("conversationWorkingStopping"));
   });
-  it("keeps stop errors visible and permits retry", () => {
-    render(
+  it("localizes the stable stop failure code and hides unknown English diagnostics in Chinese", () => {
+    const { rerender } = render(
+      <WorkingTurnControls
+        participant={{ ...participant, stopError: "turn_stop_request_failed" }}
+        t={t}
+        onStop={vi.fn()}
+        placement="message"
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("停止请求未成功，请重试。");
+    expect(screen.getByRole("button", { name: "停止 manager 的当前请求" })).toBeEnabled();
+    rerender(
       <WorkingTurnControls
         participant={{ ...participant, stopError: "Please retry" }}
         t={t}
@@ -45,7 +55,7 @@ describe("message turn controls", () => {
         placement="message"
       />,
     );
-    expect(screen.getByRole("alert")).toHaveTextContent("Please retry");
-    expect(screen.getByRole("button", { name: "停止 manager 的当前请求" })).toBeEnabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("停止请求未成功，请重试。");
+    expect(screen.queryByText("Please retry")).toBeNull();
   });
 });

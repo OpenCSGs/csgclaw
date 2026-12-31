@@ -54,6 +54,47 @@ describe("participantWorkReducer", () => {
     expect(activeParticipantWorkForRoom(state, "room-1")["pt-worker"]).toBeUndefined();
   });
 
+  it("recovers an expired lease only when renewal advances the closed revision", () => {
+    let state = participantWorkReducer(createParticipantWorkState(), {
+      now,
+      type: "workEvent",
+      work: work({ capabilities: ["turn_stop_v1"] }),
+    });
+    state = participantWorkReducer(state, {
+      now: now + 1_000,
+      type: "workEvent",
+      work: work({ capabilities: ["turn_stop_v1"], reason: "expired", revision: 2, state: "idle" }),
+    });
+    expect(activeParticipantWorkForRoom(state, "room-1")["pt-worker"]).toBeUndefined();
+
+    state = participantWorkReducer(state, {
+      now: now + 2_000,
+      type: "workEvent",
+      work: work({
+        capabilities: ["turn_stop_v1"],
+        expires_at: "2026-07-14T12:00:20Z",
+        reason: "renewed",
+        revision: 2,
+      }),
+    });
+    expect(activeParticipantWorkForRoom(state, "room-1")["pt-worker"]).toBeUndefined();
+
+    state = participantWorkReducer(state, {
+      now: now + 3_000,
+      type: "workEvent",
+      work: work({
+        capabilities: ["turn_stop_v1"],
+        expires_at: "2026-07-14T12:00:20Z",
+        reason: "renewed",
+        revision: 3,
+      }),
+    });
+    const recovered = activeParticipantWorkForRoom(state, "room-1")["pt-worker"]?.["lease-1"];
+    expect(recovered?.revision).toBe(3);
+    expect(recovered?.capabilities).toEqual(["turn_stop_v1"]);
+    expect(state.closedByLease["pt-worker\u0000lease-1"]).toBeUndefined();
+  });
+
   it.each([18, 10000, 10001, 0, -1, Infinity, NaN])("normalizes the sampled rate %s", (rate) => {
     const state = participantWorkReducer(createParticipantWorkState(), {
       now,
@@ -126,6 +167,38 @@ describe("participantWorkReducer", () => {
     expect(active?.expiresAt).toBe(now + skew + 5000);
     expect(active?.outputRateExpiresAt).toBeUndefined();
     expect(workLeaseForRequest(receive(5800), "room-1", "pt-worker", "message-1")).toBeNull();
+  });
+
+  it("keeps the lease when its status payload is unrecognized", () => {
+    const state = participantWorkReducer(createParticipantWorkState(), {
+      now,
+      type: "workEvent",
+      work: work({
+        status: {
+          phase: "thinking",
+          stage: "thinking",
+          sequence: 1,
+          thinking: { format: "unexpected_format", text: "checking", truncated: false },
+        } as unknown as ParticipantWorkUpdate["status"],
+      }),
+    });
+    const lease = activeParticipantWorkForRoom(state, "room-1")["pt-worker"]?.["lease-1"];
+    expect(lease?.revision).toBe(1);
+    expect(lease?.status).toBeUndefined();
+
+    const renewed = participantWorkReducer(state, {
+      now: now + 5000,
+      type: "workEvent",
+      work: work({
+        expires_at: "2026-07-14T12:00:20Z",
+        reason: "renewed",
+        revision: 2,
+        status: { phase: "working", stage: "generating_reply", sequence: 2 },
+      }),
+    });
+    expect(activeParticipantWorkForRoom(renewed, "room-1")["pt-worker"]?.["lease-1"]?.status?.stage).toBe(
+      "generating_reply",
+    );
   });
 
   it("keeps the rate in a thinking lease status", () => {

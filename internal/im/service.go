@@ -385,14 +385,17 @@ func NewServiceFromPathWithBus(path string, bus *Bus) (*Service, error) {
 	if err := sessionAttachmentStore(path).recoverPendingBatches(); err != nil {
 		return nil, fmt.Errorf("recover session attachments: %w", err)
 	}
-	recoveredCompactions := false
+	updated := false
 	for i := range state.Rooms {
-		interruptSavedTurnProgress(state.Rooms[i].Messages)
-		recoveredCompactions = interruptSavedCompactions(state.Rooms[i].Messages) || recoveredCompactions
+		if interruptSavedTurnProgress(state.Rooms[i].Messages) {
+			updated = true
+		}
+		if interruptSavedCompactions(state.Rooms[i].Messages) {
+			updated = true
+		}
 	}
 	svc := newServiceFromNormalized(state, bus)
 	svc.statePath = path
-	updated := recoveredCompactions
 	for _, room := range svc.rooms {
 		if (room.ScionRepository != "" || isScionCloudChat(*room)) && requestedWorkspaceDir(room.Configuration) == "" {
 			if err := svc.ensureRoomWorkspace(room); err != nil {
@@ -2971,6 +2974,15 @@ func (s *Service) DeliverMessageContext(ctx context.Context, req DeliverMessageR
 			}
 			replaceIndex = idx
 			break
+		}
+	}
+	if replaceIndex >= 0 {
+		previous := room.Messages[replaceIndex]
+		// A terminal snapshot is authoritative for this turn id. A delayed
+		// streaming snapshot must not resurrect it as active after a stop was
+		// reconciled or recovery marked the turn interrupted.
+		if preserveTerminalTurnProgress(previous, message) {
+			return s.presentMessageLocked(*room, previous, ""), nil
 		}
 	}
 	attachments, err := s.storeMessageAttachmentsLocked(roomID, message.ID, senderID, prepared)

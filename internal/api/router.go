@@ -435,6 +435,7 @@ func (h *Handler) registerChannelRoutes(router chi.Router) {
 			r.Post("/queue/{message_id}/send", h.sendParticipantQueueItemNow)
 			r.Delete("/queue/{message_id}", h.deleteParticipantQueueItem)
 		})
+		r.Post("/{channel}/work:stop", h.stopParticipantWorkByRequest)
 		r.Post("/{channel}/activities/{activity_action}", h.handleChannelActivityAction)
 
 		// CSGClaw channel IM routes.

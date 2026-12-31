@@ -476,6 +476,16 @@ func (s *checkpointStore) DeliverTurnProgress(_ context.Context, _ channel.TurnC
 	return nil
 }
 
+func TestProgressCarriesStopCapabilityIntoSnapshots(t *testing.T) {
+	p := newProgressState(&checkpointStore{}, channel.TurnContext{
+		TurnID:       "turn",
+		Capabilities: []string{"turn_stop_v1"},
+	})
+	if !slices.Equal(p.snapshot.Capabilities, []string{"turn_stop_v1"}) {
+		t.Fatalf("snapshot capabilities = %v", p.snapshot.Capabilities)
+	}
+}
+
 func TestProgressCoalescesDiskWritesAcrossToolAndUsageUpdates(t *testing.T) {
 	store := &checkpointStore{}
 	p := newProgressState(store, channel.TurnContext{TurnID: "turn"})

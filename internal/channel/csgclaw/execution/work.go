@@ -88,6 +88,26 @@ func (a *Adapter) steerCapable(ctx context.Context, agentID string) bool {
 	return err == nil && agent.Status.RuntimeKind == agentruntime.KindCodex
 }
 
+func (a *Adapter) turnCapabilities(ctx context.Context, turn channel.TurnContext) []string {
+	if a == nil || a.work.reporter == nil {
+		return nil
+	}
+	if _, ok := a.work.reporter.(worklease.ParticipantWorkStatusReporter); !ok {
+		return nil
+	}
+	capabilities := []string{
+		apitypes.ParticipantWorkCapabilityThinkingStatusV1,
+		apitypes.ParticipantWorkCapabilityStageV1,
+	}
+	if a.work.turnControls != nil {
+		capabilities = append(capabilities, apitypes.ParticipantWorkCapabilityTurnStopV1)
+	}
+	if a.steerCapable(ctx, turn.AgentID) {
+		capabilities = append(capabilities, apitypes.ParticipantWorkCapabilitySteerV1)
+	}
+	return capabilities
+}
+
 func (a *Adapter) startWork(ctx context.Context, turn channel.TurnContext) (
 	context.Context,
 	func(agentengine.TurnResult) bool,
@@ -101,6 +121,18 @@ func (a *Adapter) startWork(ctx context.Context, turn channel.TurnContext) (
 	}
 
 	turnCtx, cancelTurn := context.WithCancel(ctx)
+	statusReporter, reportsStatus := a.work.reporter.(worklease.ParticipantWorkStatusReporter)
+	var capabilities []string
+	if reportsStatus {
+		// Callers compute turn.Capabilities before startWork so the progress
+		// snapshot and this lease advertise the same capability set even if
+		// runtime steerability changes between the two calls. Fall back only
+		// when startWork is invoked directly without a precomputed snapshot.
+		capabilities = append([]string(nil), turn.Capabilities...)
+		if len(capabilities) == 0 {
+			capabilities = a.turnCapabilities(ctx, turn)
+		}
+	}
 	lease := worklease.ParticipantWorkLease{
 		ParticipantID: strings.TrimSpace(turn.ParticipantID),
 		LeaseID:       worklease.NewID(),
@@ -110,6 +142,7 @@ func (a *Adapter) startWork(ctx context.Context, turn channel.TurnContext) (
 		TaskID:        strings.TrimSpace(turn.TaskID),
 		TaskAttempt:   turn.TaskAttempt,
 		Kind:          apitypes.ParticipantWorkKindAgentTurn,
+		Capabilities:  append([]string(nil), capabilities...),
 		TTLSeconds:    a.work.ttlSeconds,
 		TTLExplicit:   true,
 	}
@@ -120,6 +153,12 @@ func (a *Adapter) startWork(ctx context.Context, turn channel.TurnContext) (
 			return a.Cancel(stopCtx, turn.AgentID, turn.ConversationKey, turn.TurnID)
 		},
 	}
+	if reportsStatus {
+		active.statusReporter = statusReporter
+		active.capabilities = append([]string(nil), capabilities...)
+		active.statusSequence = 1
+		active.statusStage = apitypes.ParticipantWorkStagePreparingReply
+	}
 	unregister := func() {}
 	advertiseStop := a.work.turnControls != nil
 	if advertiseStop {
@@ -127,23 +166,6 @@ func (a *Adapter) startWork(ctx context.Context, turn channel.TurnContext) (
 		if unregister == nil {
 			unregister = func() {}
 		}
-	}
-
-	statusReporter, reportsStatus := a.work.reporter.(worklease.ParticipantWorkStatusReporter)
-	if reportsStatus {
-		active.statusReporter = statusReporter
-		active.capabilities = []string{
-			apitypes.ParticipantWorkCapabilityThinkingStatusV1,
-			apitypes.ParticipantWorkCapabilityStageV1,
-		}
-		if advertiseStop {
-			active.capabilities = append(active.capabilities, apitypes.ParticipantWorkCapabilityTurnStopV1)
-		}
-		if a.steerCapable(ctx, turn.AgentID) {
-			active.capabilities = append(active.capabilities, apitypes.ParticipantWorkCapabilitySteerV1)
-		}
-		active.statusSequence = 1
-		active.statusStage = apitypes.ParticipantWorkStagePreparingReply
 	}
 
 	closed := false
@@ -167,14 +189,14 @@ func (a *Adapter) startWork(ctx context.Context, turn channel.TurnContext) (
 	if closed {
 		close(renewDone)
 	} else {
-		go renewWorkLease(renewCtx, renewDone, a.work.reporter, lease, a.work.renewEvery)
+		go renewWorkLease(renewCtx, renewDone, a.work.reporter, active, a.work.renewEvery)
 	}
 
 	var once sync.Once
 	var stopped bool
 	return turnCtx, func(result agentengine.TurnResult) bool {
 		once.Do(func() {
-			stopping := active.finish()
+			stopping, currentLease := active.finish()
 			unregister()
 			cancelRenew()
 			cancelTurn()
@@ -189,16 +211,33 @@ func (a *Adapter) startWork(ctx context.Context, turn channel.TurnContext) (
 					outcome = apitypes.ParticipantWorkOutcomeStopTimedOut
 				}
 			}
+			if outcome != apitypes.ParticipantWorkOutcomeReleased {
+				// A stop can reach the registered controller without first
+				// recording stop_requested on the current lease, for example when it
+				// lands during a lease rotation. Make sure the finishing lease owns a
+				// stop request before Finish(stopped) validates it. RequestStop records
+				// the intent before contacting the controller, so a controller error
+				// here still leaves the durable marker in place.
+				if controller, ok := a.work.reporter.(worklease.ParticipantWorkController); ok {
+					stopCtx, cancelStop := context.WithTimeout(context.WithoutCancel(ctx), a.work.finishTimeout)
+					if _, stopErr := controller.RequestStop(stopCtx, currentLease.ParticipantID, apitypes.ParticipantWorkStopRequest{
+						LeaseID: currentLease.LeaseID, RoomID: currentLease.RoomID, RequestID: currentLease.RequestID,
+					}); stopErr != nil {
+						logWorkFailure("mark stop before finish", currentLease, stopErr)
+					}
+					cancelStop()
+				}
+			}
 			finishCtx, cancelFinish := context.WithTimeout(context.WithoutCancel(ctx), a.work.finishTimeout)
 			defer cancelFinish()
 			var err error
 			if finisher, ok := a.work.reporter.(worklease.ParticipantWorkFinisher); ok {
-				err = finisher.Finish(finishCtx, lease.ParticipantID, lease.LeaseID, outcome)
+				err = finisher.Finish(finishCtx, currentLease.ParticipantID, currentLease.LeaseID, outcome)
 			} else {
-				err = a.work.reporter.Stop(finishCtx, lease.ParticipantID, lease.LeaseID)
+				err = a.work.reporter.Stop(finishCtx, currentLease.ParticipantID, currentLease.LeaseID)
 			}
 			if err != nil {
-				logWorkFailure("finish", lease, err)
+				logWorkFailure("finish", currentLease, err)
 			}
 		})
 		return stopped
@@ -351,11 +390,11 @@ func renewWorkLease(
 	ctx context.Context,
 	done chan<- struct{},
 	reporter worklease.ParticipantWorkReporter,
-	lease worklease.ParticipantWorkLease,
+	active *activeWorkTurn,
 	every time.Duration,
 ) {
 	defer close(done)
-	if every <= 0 {
+	if every <= 0 || active == nil || reporter == nil {
 		return
 	}
 	ticker := time.NewTicker(every)
@@ -365,13 +404,129 @@ func renewWorkLease(
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if _, err := reporter.StartOrRenew(ctx, lease); err != nil {
+			lease := active.currentLease()
+			if lease.LeaseID == "" {
+				return
+			}
+			if _, err := worklease.RenewLease(ctx, reporter, lease); err != nil {
 				logWorkFailure("renew", lease, err)
 				if errors.Is(err, worklease.ErrClosed) {
 					return
 				}
+				if errors.Is(err, worklease.ErrLeaseNotFound) {
+					if !active.rotateLease(ctx, reporter, lease) {
+						return
+					}
+				}
 			}
 		}
+	}
+}
+
+// rotateLease replaces an expired/cleaned lease ID with a fresh one. The old
+// ID is never revived at revision 1; clients see a new lease record and the
+// controller remains registered against the same live turn throughout.
+func (t *activeWorkTurn) rotateLease(
+	ctx context.Context,
+	reporter worklease.ParticipantWorkReporter,
+	previous worklease.ParticipantWorkLease,
+) bool {
+	if t == nil || reporter == nil {
+		return false
+	}
+	t.mu.Lock()
+	if t.finished {
+		t.mu.Unlock()
+		return false
+	}
+	if t.lease.LeaseID != previous.LeaseID {
+		t.mu.Unlock()
+		return true
+	}
+	next := t.lease
+	next.LeaseID = worklease.NewID()
+	next.Capabilities = append([]string(nil), t.capabilities...)
+	t.lease = next
+	statusReporter := t.statusReporter
+	t.mu.Unlock()
+
+	if _, err := reporter.StartOrRenew(ctx, next); err != nil {
+		logWorkFailure("start replacement", next, err)
+		return !errors.Is(err, worklease.ErrClosed)
+	}
+	if statusReporter != nil {
+		t.publishCurrentStatus(ctx, statusReporter, next)
+	}
+	t.mu.Lock()
+	stopping := t.stopping
+	t.mu.Unlock()
+	if stopping {
+		// A rotation replaces the lease ID that carried stop_requested. Mark
+		// the replacement as stop-requested before the runtime finishes, so
+		// Finish(stopped) still has an owning stop record. Read stopping again
+		// after StartOrRenew: a stop may arrive while the replacement lease is
+		// being created and must not be lost.
+		if controller, ok := reporter.(worklease.ParticipantWorkController); ok {
+			stopCtx, cancelStop := context.WithTimeout(context.WithoutCancel(ctx), defaultWorkFinishTimeout)
+			defer cancelStop()
+			if _, err := controller.RequestStop(stopCtx, next.ParticipantID, apitypes.ParticipantWorkStopRequest{
+				LeaseID: next.LeaseID, RoomID: next.RoomID, RequestID: next.RequestID,
+			}); err != nil {
+				logWorkFailure("mark replacement stop", next, err)
+			}
+		}
+	}
+	return true
+}
+
+func (t *activeWorkTurn) currentLease() worklease.ParticipantWorkLease {
+	if t == nil {
+		return worklease.ParticipantWorkLease{}
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.lease
+}
+
+func (t *activeWorkTurn) publishCurrentStatus(
+	ctx context.Context,
+	reporter worklease.ParticipantWorkStatusReporter,
+	lease worklease.ParticipantWorkLease,
+) {
+	if t == nil || reporter == nil {
+		return
+	}
+	t.mu.Lock()
+	if t.finished || t.statusReporter == nil {
+		t.mu.Unlock()
+		return
+	}
+	request := apitypes.ParticipantWorkStatusPatchRequest{
+		Phase: apitypes.ParticipantWorkPhaseWorking,
+		Stage: t.statusStage,
+	}
+	if request.Stage == apitypes.ParticipantWorkStagePreparingReply {
+		request.Phase = apitypes.ParticipantWorkPhaseThinking
+	}
+	if request.Stage == apitypes.ParticipantWorkStageThinking {
+		request.Phase = apitypes.ParticipantWorkPhaseThinking
+		request.Thinking = &apitypes.ParticipantThinkingStatus{
+			Format:    apitypes.ParticipantThinkingFormatPlainText,
+			Text:      t.thinking,
+			Truncated: t.truncated,
+		}
+	}
+	if request.Stage == apitypes.ParticipantWorkStageGeneratingReply || request.Stage == apitypes.ParticipantWorkStageThinking {
+		request.OutputTokensPerSecond = t.outputRate.rate
+		request.OutputRateSampledAt = t.outputRate.at
+	}
+	t.statusSequence++
+	request.Sequence = t.statusSequence
+	request.Capabilities = append([]string(nil), t.capabilities...)
+	t.mu.Unlock()
+
+	if _, _, err := reporter.UpdateStatus(ctx, lease.ParticipantID, lease.LeaseID, request); err != nil {
+		logWorkFailure("republish runtime status", lease, err)
 	}
 }
 
@@ -382,11 +537,11 @@ func (t *activeWorkTurn) StopTurn(ctx context.Context, ref agentruntime.TurnRef)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if t == nil || !sameWorkTurn(t.lease, ref) {
+	if t == nil {
 		return agentruntime.ErrTurnNotFound
 	}
 	t.mu.Lock()
-	if t.finished {
+	if t.finished || !sameWorkTurn(t.lease, ref) {
 		t.mu.Unlock()
 		return agentruntime.ErrTurnNotFound
 	}
@@ -406,19 +561,43 @@ func (t *activeWorkTurn) StopTurn(ctx context.Context, ref agentruntime.TurnRef)
 	return nil
 }
 
-func (t *activeWorkTurn) finish() bool {
+func (t *activeWorkTurn) TurnRefForRequest(roomID, requestID, threadRootID string) (agentruntime.TurnRef, bool) {
 	if t == nil {
-		return false
+		return agentruntime.TurnRef{}, false
+	}
+	t.mu.Lock()
+	finished := t.finished
+	lease := t.lease
+	t.mu.Unlock()
+	if finished ||
+		strings.TrimSpace(lease.RoomID) != strings.TrimSpace(roomID) ||
+		strings.TrimSpace(lease.RequestID) != strings.TrimSpace(requestID) ||
+		strings.TrimSpace(lease.ThreadRootID) != strings.TrimSpace(threadRootID) {
+		return agentruntime.TurnRef{}, false
+	}
+	return agentruntime.TurnRef{
+		ParticipantID: strings.TrimSpace(lease.ParticipantID),
+		LeaseID:       strings.TrimSpace(lease.LeaseID),
+		RoomID:        strings.TrimSpace(lease.RoomID),
+		ThreadRootID:  strings.TrimSpace(lease.ThreadRootID),
+		RequestID:     strings.TrimSpace(lease.RequestID),
+	}, true
+}
+
+func (t *activeWorkTurn) finish() (bool, worklease.ParticipantWorkLease) {
+	if t == nil {
+		return false, worklease.ParticipantWorkLease{}
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.finished = true
-	return t.stopping
+	return t.stopping, t.lease
 }
 
 func sameWorkTurn(lease worklease.ParticipantWorkLease, ref agentruntime.TurnRef) bool {
 	return strings.TrimSpace(lease.ParticipantID) == strings.TrimSpace(ref.ParticipantID) &&
 		strings.TrimSpace(lease.RoomID) == strings.TrimSpace(ref.RoomID) &&
+		strings.TrimSpace(lease.ThreadRootID) == strings.TrimSpace(ref.ThreadRootID) &&
 		strings.TrimSpace(lease.LeaseID) == strings.TrimSpace(ref.LeaseID) &&
 		strings.TrimSpace(lease.RequestID) == strings.TrimSpace(ref.RequestID)
 }

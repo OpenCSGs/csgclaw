@@ -227,6 +227,23 @@ func (h *Handler) roomForExecution(request roomtask.TurnContextRequest) (im.Room
 			h.autonomousStopsMu.Unlock()
 			return room, ok
 		}
+		if stop.pauseFailed && stop.count == 0 {
+			room, ok := h.im.RoomHeader(request.RoomID)
+			if autonomousRoomStopState(room, ok) != stop.roomState {
+				// The pause guard only covers the state left by the failed pause.
+				// A deleted room, a persisted pause, or a newer human admission
+				// that resumed the room makes the sticky guard obsolete.
+				h.clearStickyAutonomousStopLocked(request.RoomID, stop)
+				h.autonomousStopsMu.Unlock()
+				return room, ok
+			}
+			h.autonomousStopsMu.Unlock()
+			select {
+			case <-stop.done:
+			case <-ctx.Done():
+			}
+			continue
+		}
 		h.autonomousStopsMu.Unlock()
 		// Read the pause state after Stop has returned and any pause is saved.
 		select {

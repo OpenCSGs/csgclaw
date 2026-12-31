@@ -78,6 +78,9 @@ type TurnContext struct {
 	SourceMessageID   string
 	ConversationKey   agentengine.ConversationKey
 	TurnID            agentengine.TurnID
+	// Capabilities mirrors the work lease capabilities advertised by this
+	// runtime so persisted progress can gate UI controls before a click.
+	Capabilities []string
 }
 
 type turnContextKey struct{}

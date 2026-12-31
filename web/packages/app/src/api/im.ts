@@ -266,6 +266,13 @@ export function createUserRequest(payload: CreateUserPayload): Promise<IMUser> {
   return post("api/v1/channels/csgclaw/users", payload);
 }
 
+export type StopParticipantWorkByRequestPayload = {
+  request_id: string;
+  room_id: string;
+  sender_id?: string;
+  thread_root_id?: string;
+};
+
 export function stopParticipantWorkRequest(
   participantID: ParticipantWorkUpdate["participant_id"],
   payload: StopParticipantWorkPayload,
@@ -273,6 +280,16 @@ export function stopParticipantWorkRequest(
 ): Promise<StopParticipantWorkResponse> {
   const query = scope === "all" ? "?stop_all=true" : "";
   return post(`api/v1/channels/csgclaw/participants/${encodeURIComponent(participantID)}/work:stop${query}`, payload);
+}
+
+// Fallback for a browser that no longer holds the lease it was rendering: the
+// server resolves the one live lease for this room turn from the message that
+// started it. When the lease is already gone, the server reconciles the
+// persisted running snapshot and answers 204 (no body).
+export function stopParticipantWorkByRequestRequest(
+  payload: StopParticipantWorkByRequestPayload,
+): Promise<StopParticipantWorkResponse | undefined> {
+  return post("api/v1/channels/csgclaw/work:stop", payload);
 }
 
 export function retryImageGenerationRequest(

@@ -17,6 +17,7 @@ type TurnRef struct {
 	RegistryEpoch string
 	ParticipantID string
 	RoomID        string
+	ThreadRootID  string
 	LeaseID       string
 	RequestID     string
 	RequestedAt   time.Time

@@ -22,6 +22,9 @@ type TurnProgress struct {
 	RuntimeExit   *diagnostics.ProcessExit        `json:"runtime_exit,omitempty"`
 	ModelRequest  *diagnostics.ModelRequestStatus `json:"model_request,omitempty"`
 	ModelRetries  []ModelRetry                    `json:"model_retries,omitempty"`
+	// Capabilities lets the browser gate persisted-progress controls (such as
+	// stop) without probing the server and getting a late 409.
+	Capabilities []string `json:"capabilities,omitempty"`
 	// ErrorCode is passed to the presentation store; its public form lives in message metadata.
 	ErrorCode string `json:"-"`
 	ExitCode  *int   `json:"-"`

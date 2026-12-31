@@ -925,9 +925,22 @@ export function useConversationController({
     locate,
   } = history;
   const selectedMessageCount = selectedConversation?.messages?.length ?? 0;
+  const selectedMessages = selectedConversation?.messages;
+  // Thread replies live in activeThreadView rather than the room transcript.
+  // Include the open thread so a lease-less thread turn can still be stopped.
+  const selectedThreadMessages = useMemo(() => {
+    if (!activeThreadView?.root) return [];
+    return [activeThreadView.root, ...(activeThreadView.replies ?? [])];
+  }, [activeThreadView]);
+  const selectedFallbackMessages = useMemo(
+    () => (selectedThreadMessages.length ? [...(selectedMessages ?? []), ...selectedThreadMessages] : selectedMessages),
+    [selectedMessages, selectedThreadMessages],
+  );
   const authoritativeWorkingParticipants = useMemo(
-    () => workingParticipantsForRoom(selectedConversationID),
-    [selectedConversationID, workingParticipantsForRoom],
+    // Messages let a running turn stay stoppable when its lease never reached
+    // this browser.
+    () => workingParticipantsForRoom(selectedConversationID, selectedFallbackMessages),
+    [selectedConversationID, selectedFallbackMessages, workingParticipantsForRoom],
   );
   const workingParticipants = authoritativeWorkingParticipants;
   // Pending rows are keyed by participant, not by the room. Include the room's

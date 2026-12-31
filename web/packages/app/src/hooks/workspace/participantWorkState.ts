@@ -343,10 +343,9 @@ function normalizeWorkEvent(work: ParticipantWorkUpdate): ParticipantWorkUpdate 
   const capabilities = Array.isArray(work.capabilities)
     ? work.capabilities.filter((value) => knownParticipantWorkCapabilities[value] === true)
     : undefined;
+  // An unrecognized status payload must not take the whole lease (and its stop
+  // control) down with it: keep the lease and drop only what cannot be rendered.
   const status = normalizeParticipantWorkStatus(work.status);
-  if (work.status && !status) {
-    return null;
-  }
   const stopRequestedAt = String(work.stop_requested_at || "").trim();
   if (stopRequestedAt && !Number.isFinite(Date.parse(stopRequestedAt))) {
     return null;

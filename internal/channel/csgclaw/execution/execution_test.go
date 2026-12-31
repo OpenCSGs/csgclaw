@@ -354,14 +354,17 @@ type failingRenderer struct {
 }
 
 type recordingWorkReporter struct {
-	mu           sync.Mutex
-	starts       []worklease.ParticipantWorkLease
-	statuses     []apitypes.ParticipantWorkStatusPatchRequest
-	finishes     []string
-	controller   agentruntime.TurnController
-	unregisters  int
-	firstStarted chan struct{}
-	startOnce    sync.Once
+	mu             sync.Mutex
+	starts         []worklease.ParticipantWorkLease
+	statuses       []apitypes.ParticipantWorkStatusPatchRequest
+	statusLeaseIDs []string
+	finishes       []string
+	finishedLeases []string
+	stopRequests   []apitypes.ParticipantWorkStopRequest
+	controller     agentruntime.TurnController
+	unregisters    int
+	firstStarted   chan struct{}
+	startOnce      sync.Once
 }
 
 func newRecordingWorkReporter() *recordingWorkReporter {
@@ -383,20 +386,32 @@ func (r *recordingWorkReporter) Stop(context.Context, string, string) error {
 	return nil
 }
 
-func (r *recordingWorkReporter) Finish(_ context.Context, _, _ string, outcome string) error {
+func (r *recordingWorkReporter) Finish(_ context.Context, _, leaseID, outcome string) error {
 	r.mu.Lock()
 	r.finishes = append(r.finishes, outcome)
+	r.finishedLeases = append(r.finishedLeases, leaseID)
 	r.mu.Unlock()
 	return nil
 }
 
+func (r *recordingWorkReporter) RequestStop(_ context.Context, participantID string, request apitypes.ParticipantWorkStopRequest) (apitypes.ParticipantWorkStopResponse, error) {
+	r.mu.Lock()
+	r.stopRequests = append(r.stopRequests, request)
+	r.mu.Unlock()
+	return apitypes.ParticipantWorkStopResponse{
+		Accepted: true, ParticipantID: participantID, LeaseID: request.LeaseID,
+		RoomID: request.RoomID, RequestID: request.RequestID,
+	}, nil
+}
+
 func (r *recordingWorkReporter) UpdateStatus(
 	_ context.Context,
-	_, _ string,
+	_, leaseID string,
 	request apitypes.ParticipantWorkStatusPatchRequest,
 ) (apitypes.ParticipantWorkUpdate, bool, error) {
 	r.mu.Lock()
 	r.statuses = append(r.statuses, request)
+	r.statusLeaseIDs = append(r.statusLeaseIDs, leaseID)
 	r.mu.Unlock()
 	return apitypes.ParticipantWorkUpdate{}, true, nil
 }
@@ -709,6 +724,12 @@ func TestAdapterRunReportsParticipantWorkLeaseLifecycle(t *testing.T) {
 		!lease.TTLExplicit || lease.TTLSeconds != defaultWorkLeaseTTL || !worklease.ValidID(lease.LeaseID) {
 		t.Fatalf("lease = %+v", lease)
 	}
+	if len(lease.Capabilities) != 3 ||
+		lease.Capabilities[0] != apitypes.ParticipantWorkCapabilityThinkingStatusV1 ||
+		lease.Capabilities[1] != apitypes.ParticipantWorkCapabilityStageV1 ||
+		lease.Capabilities[2] != apitypes.ParticipantWorkCapabilityTurnStopV1 {
+		t.Fatalf("lease capabilities = %#v", lease.Capabilities)
+	}
 	if len(statuses) != 1 || statuses[0].Sequence != 1 || statuses[0].Phase != apitypes.ParticipantWorkPhaseThinking ||
 		statuses[0].Stage != apitypes.ParticipantWorkStagePreparingReply || len(statuses[0].Capabilities) != 3 ||
 		statuses[0].Capabilities[0] != apitypes.ParticipantWorkCapabilityThinkingStatusV1 ||
@@ -898,6 +919,194 @@ func TestAdapterRenewsParticipantWorkLeaseUntilTurnCompletes(t *testing.T) {
 	_, _, finishes, _, _ := reporter.snapshot()
 	if len(finishes) != 1 || finishes[0] != apitypes.ParticipantWorkOutcomeReleased {
 		t.Fatalf("finish outcomes = %#v", finishes)
+	}
+}
+
+type rotatingWorkReporter struct {
+	*recordingWorkReporter
+	mu         sync.Mutex
+	renewals   int
+	rotated    chan struct{}
+	rotateOnce sync.Once
+}
+
+func (r *rotatingWorkReporter) Renew(_ context.Context, lease worklease.ParticipantWorkLease) (apitypes.ParticipantWorkUpdate, error) {
+	r.mu.Lock()
+	r.renewals++
+	renewal := r.renewals
+	r.mu.Unlock()
+	if renewal == 1 {
+		return apitypes.ParticipantWorkUpdate{}, worklease.ErrLeaseNotFound
+	}
+	return apitypes.ParticipantWorkUpdate{LeaseID: lease.LeaseID, Revision: 2}, nil
+}
+
+func (r *rotatingWorkReporter) StartOrRenew(ctx context.Context, lease worklease.ParticipantWorkLease) (apitypes.ParticipantWorkUpdate, error) {
+	update, err := r.recordingWorkReporter.StartOrRenew(ctx, lease)
+	if err == nil {
+		starts, _, _, _, _ := r.recordingWorkReporter.snapshot()
+		if len(starts) > 1 {
+			r.rotateOnce.Do(func() { close(r.rotated) })
+		}
+	}
+	return update, err
+}
+
+func TestAdapterRotatesLeaseAfterExplicitRenewMissAndKeepsStopBound(t *testing.T) {
+	base := newRecordingWorkReporter()
+	reporter := &rotatingWorkReporter{recordingWorkReporter: base, rotated: make(chan struct{})}
+	engineStarted := make(chan struct{})
+	engine := &fakeEngine{run: func(ctx context.Context, _ agentengine.TurnRequest, _ agentengine.EventSink) agentengine.TurnResult {
+		close(engineStarted)
+		<-ctx.Done()
+		return agentengine.TurnResult{Status: agentengine.TurnCanceled}
+	}}
+	adapter, err := New(
+		engine,
+		&fakeRenderer{},
+		WithParticipantWorkReporter(reporter),
+		WithTurnControllerRegistrar(reporter),
+		WithTurnIDGenerator(func() (agentengine.TurnID, error) { return "turn-rotate", nil }),
+	)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	adapter.work.renewEvery = 5 * time.Millisecond
+
+	result := make(chan channel.Outcome, 1)
+	go func() {
+		outcome, _ := adapter.Run(context.Background(), channel.Binding{
+			ParticipantID: "pt-worker", AgentID: "agent-worker",
+		}, channel.Event{MessageID: "message-rotate", RoomID: "room-rotate", Text: "keep working"})
+		result <- outcome
+	}()
+	select {
+	case <-engineStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Engine turn")
+	}
+	select {
+	case <-reporter.rotated:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for lease rotation")
+	}
+
+	starts, _, _, controller, _ := base.snapshot()
+	if len(starts) < 2 || controller == nil {
+		t.Fatalf("starts = %#v controller = %T", starts, controller)
+	}
+	oldLease, newLease := starts[0], starts[1]
+	if oldLease.LeaseID == newLease.LeaseID || !worklease.ValidID(newLease.LeaseID) {
+		t.Fatalf("lease rotation reused id: old=%s new=%s", oldLease.LeaseID, newLease.LeaseID)
+	}
+	if len(newLease.Capabilities) != 3 ||
+		newLease.Capabilities[2] != apitypes.ParticipantWorkCapabilityTurnStopV1 {
+		t.Fatalf("replacement capabilities = %#v", newLease.Capabilities)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		base.mu.Lock()
+		statusLeaseIDs := append([]string(nil), base.statusLeaseIDs...)
+		base.mu.Unlock()
+		if slices.Contains(statusLeaseIDs, newLease.LeaseID) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("replacement status not republished: %#v", statusLeaseIDs)
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	if err := controller.StopTurn(context.Background(), agentruntime.TurnRef{
+		ParticipantID: oldLease.ParticipantID, RoomID: oldLease.RoomID, LeaseID: oldLease.LeaseID, RequestID: oldLease.RequestID,
+	}); !errors.Is(err, agentruntime.ErrTurnNotFound) {
+		t.Fatalf("old lease ref stop error = %v, want turn not found", err)
+	}
+	if err := controller.StopTurn(context.Background(), agentruntime.TurnRef{
+		ParticipantID: newLease.ParticipantID, RoomID: newLease.RoomID, LeaseID: newLease.LeaseID, RequestID: newLease.RequestID,
+	}); err != nil {
+		t.Fatalf("replacement lease stop error = %v", err)
+	}
+	select {
+	case outcome := <-result:
+		if outcome.Result.Status != agentengine.TurnCanceled {
+			t.Fatalf("result = %+v", outcome.Result)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("rotated turn did not stop")
+	}
+	_, _, finishes, _, unregisters := base.snapshot()
+	if len(finishes) != 1 || finishes[0] != apitypes.ParticipantWorkOutcomeStopped || unregisters != 1 {
+		t.Fatalf("finishes = %#v unregisters = %d", finishes, unregisters)
+	}
+	base.mu.Lock()
+	finishedLeaseIDs := append([]string(nil), base.finishedLeases...)
+	base.mu.Unlock()
+	if len(finishedLeaseIDs) != 1 || finishedLeaseIDs[0] != newLease.LeaseID {
+		t.Fatalf("finished leases = %#v, want %s", finishedLeaseIDs, newLease.LeaseID)
+	}
+}
+
+func TestAdapterStopBeforeFinishRecordsStopOnCurrentLease(t *testing.T) {
+	base := newRecordingWorkReporter()
+	engineStarted := make(chan struct{})
+	engine := &fakeEngine{run: func(ctx context.Context, _ agentengine.TurnRequest, _ agentengine.EventSink) agentengine.TurnResult {
+		close(engineStarted)
+		<-ctx.Done()
+		return agentengine.TurnResult{Status: agentengine.TurnCanceled}
+	}}
+	adapter, err := New(
+		engine,
+		&fakeRenderer{},
+		WithParticipantWorkReporter(base),
+		WithTurnControllerRegistrar(base),
+		WithTurnIDGenerator(func() (agentengine.TurnID, error) { return "turn-stop-before-finish", nil }),
+	)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	result := make(chan channel.Outcome, 1)
+	go func() {
+		outcome, _ := adapter.Run(context.Background(), channel.Binding{
+			ParticipantID: "pt-worker", AgentID: "agent-worker",
+		}, channel.Event{MessageID: "message-finish-stop", RoomID: "room-finish-stop", Text: "keep working"})
+		result <- outcome
+	}()
+	select {
+	case <-engineStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Engine turn")
+	}
+	starts, _, _, controller, _ := base.snapshot()
+	if len(starts) != 1 || controller == nil {
+		t.Fatalf("starts = %#v controller = %T", starts, controller)
+	}
+	lease := starts[0]
+	// Simulate a stop that reached the registered controller without first
+	// recording stop_requested on the lease (the rotation race).
+	if err := controller.StopTurn(context.Background(), agentruntime.TurnRef{
+		ParticipantID: lease.ParticipantID, RoomID: lease.RoomID, LeaseID: lease.LeaseID, RequestID: lease.RequestID,
+	}); err != nil {
+		t.Fatalf("StopTurn() error = %v", err)
+	}
+	select {
+	case outcome := <-result:
+		if outcome.Result.Status != agentengine.TurnCanceled {
+			t.Fatalf("result = %+v", outcome.Result)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("turn did not stop")
+	}
+	_, _, finishes, _, _ := base.snapshot()
+	if len(finishes) != 1 || finishes[0] != apitypes.ParticipantWorkOutcomeStopped {
+		t.Fatalf("finishes = %#v", finishes)
+	}
+	base.mu.Lock()
+	stopRequests := append([]apitypes.ParticipantWorkStopRequest(nil), base.stopRequests...)
+	base.mu.Unlock()
+	if len(stopRequests) != 1 || stopRequests[0].LeaseID != lease.LeaseID {
+		t.Fatalf("stop requests = %#v, want current lease %s", stopRequests, lease.LeaseID)
 	}
 }
 

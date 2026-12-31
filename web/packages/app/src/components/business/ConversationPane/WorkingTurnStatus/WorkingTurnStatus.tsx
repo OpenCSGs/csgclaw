@@ -1,5 +1,6 @@
 import workingTurnStyles from "@/components/business/ConversationPane/WorkingTurn.module.css";
 import { ChevronRight } from "lucide-react";
+import { localizeAPIError } from "@/shared/i18n";
 import { OutputTokenRate } from "../OutputTokenRate";
 import { WorkingTurnControls } from "../WorkingTurnControls";
 import type { TranslateFn } from "@/models/conversations";
@@ -95,7 +96,9 @@ export function WorkingTurnStatus({
         ) : null}
       </div>
       {participant.stopError ? (
-        <div className={workingTurnStyles["composer-working-error"]}>{participant.stopError}</div>
+        <div className={workingTurnStyles["composer-working-error"]}>
+          {localizeAPIError(participant.stopError, t, "turn_stop_request_failed")}
+        </div>
       ) : null}
     </div>
   );

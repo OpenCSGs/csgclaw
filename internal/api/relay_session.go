@@ -2,12 +2,14 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -177,11 +179,40 @@ func relayIdentityLabel(value string) string {
 	return value
 }
 
-type relayTurnController func(context.Context, agentruntime.TurnRef) error
-
-func (f relayTurnController) StopTurn(ctx context.Context, ref agentruntime.TurnRef) error {
-	return f(ctx, ref)
+type relayTurnController struct {
+	stop func(context.Context, agentruntime.TurnRef) error
+	ref  func() (agentruntime.TurnRef, bool)
 }
+
+func (c *relayTurnController) StopTurn(ctx context.Context, ref agentruntime.TurnRef) error {
+	if c == nil || c.stop == nil {
+		return agentruntime.ErrTurnNotFound
+	}
+	return c.stop(ctx, ref)
+}
+
+func (c *relayTurnController) TurnRefForRequest(roomID, requestID, threadRootID string) (agentruntime.TurnRef, bool) {
+	if c == nil || c.ref == nil {
+		return agentruntime.TurnRef{}, false
+	}
+	ref, ok := c.ref()
+	if !ok || strings.TrimSpace(ref.RoomID) != strings.TrimSpace(roomID) ||
+		strings.TrimSpace(ref.RequestID) != strings.TrimSpace(requestID) ||
+		strings.TrimSpace(ref.ThreadRootID) != strings.TrimSpace(threadRootID) {
+		return agentruntime.TurnRef{}, false
+	}
+	ref.ParticipantID = strings.TrimSpace(ref.ParticipantID)
+	ref.LeaseID = strings.TrimSpace(ref.LeaseID)
+	ref.RoomID = strings.TrimSpace(ref.RoomID)
+	ref.ThreadRootID = strings.TrimSpace(ref.ThreadRootID)
+	ref.RequestID = strings.TrimSpace(ref.RequestID)
+	if ref.ParticipantID == "" || ref.LeaseID == "" {
+		return agentruntime.TurnRef{}, false
+	}
+	return ref, true
+}
+
+var relayWorkRenewEvery = 5 * time.Second
 
 func (h *Handler) reportRelayWork(ctx context.Context, turn agentSessionTurn, input agentSessionInput, requestID string) func(bool) {
 	controller, ok := h.participantWork.(interface {
@@ -193,63 +224,172 @@ func (h *Handler) reportRelayWork(ctx context.Context, turn agentSessionTurn, in
 		return func(bool) {}
 	}
 	var localStop atomic.Bool
-	lease := worklease.ParticipantWorkLease{
-		LeaseID: worklease.NewID(), RoomID: input.relayRoom.ID, RequestID: requestID,
-		Kind: apitypes.ParticipantWorkKindAgentTurn,
+	capabilities := []string{apitypes.ParticipantWorkCapabilityTurnStopV1}
+	type relayParticipant struct {
+		participantID string
+		current       func() worklease.ParticipantWorkLease
+		stopPulse     func()
+		done          chan struct{}
+		unregister    func()
+		finished      atomic.Bool
 	}
+	participants := make([]*relayParticipant, 0, len(input.relayParticipantIDs))
 	for _, participantID := range input.relayParticipantIDs {
-		lease.ParticipantID = participantID
-		unregister := controller.RegisterTurnController(participantID, relayTurnController(func(stopCtx context.Context, ref agentruntime.TurnRef) error {
-			if ref.LeaseID != lease.LeaseID || ref.RoomID != lease.RoomID || ref.RequestID != lease.RequestID {
+		lease := worklease.ParticipantWorkLease{
+			ParticipantID: participantID,
+			LeaseID:       worklease.NewID(),
+			RoomID:        input.relayRoom.ID,
+			RequestID:     requestID,
+			Kind:          apitypes.ParticipantWorkKindAgentTurn,
+			Capabilities:  append([]string(nil), capabilities...),
+		}
+		var leaseMu sync.Mutex
+		currentLease := func() worklease.ParticipantWorkLease {
+			leaseMu.Lock()
+			defer leaseMu.Unlock()
+			copy := lease
+			copy.Capabilities = append([]string(nil), lease.Capabilities...)
+			return copy
+		}
+		replaceLease := func(next worklease.ParticipantWorkLease) {
+			leaseMu.Lock()
+			lease = next
+			leaseMu.Unlock()
+		}
+		participant := &relayParticipant{
+			participantID: participantID,
+			current:       currentLease,
+		}
+		turnControl := &relayTurnController{}
+		turnControl.ref = func() (agentruntime.TurnRef, bool) {
+			if participant.finished.Load() {
+				return agentruntime.TurnRef{}, false
+			}
+			current := currentLease()
+			return agentruntime.TurnRef{
+				ParticipantID: current.ParticipantID,
+				LeaseID:       current.LeaseID,
+				RoomID:        current.RoomID,
+				ThreadRootID:  current.ThreadRootID,
+				RequestID:     current.RequestID,
+			}, true
+		}
+		turnControl.stop = func(stopCtx context.Context, ref agentruntime.TurnRef) error {
+			if participant.finished.Load() {
+				return agentruntime.ErrTurnNotFound
+			}
+			current := currentLease()
+			if ref.LeaseID != current.LeaseID || ref.RoomID != current.RoomID ||
+				ref.ThreadRootID != current.ThreadRootID || ref.RequestID != current.RequestID {
 				return agentruntime.ErrTurnNotFound
 			}
 			localStop.Store(true)
 			turn.cancel()
 			return h.agentEngine.Conversations(turn.agentID).Cancel(stopCtx, turn.conversationKey, turn.turnID)
-		}))
+		}
+		unregister := controller.RegisterTurnController(participantID, turnControl)
 		if _, err := controller.StartOrRenew(ctx, lease); err != nil {
 			unregister()
 			continue
 		}
 		_, _, err := controller.UpdateStatus(ctx, participantID, lease.LeaseID, apitypes.ParticipantWorkStatusPatchRequest{
 			Sequence: 1, Phase: apitypes.ParticipantWorkPhaseWorking,
-			Capabilities: []string{apitypes.ParticipantWorkCapabilityTurnStopV1},
+			Capabilities: append([]string(nil), capabilities...),
 		})
 		if err != nil {
 			_ = controller.Stop(ctx, participantID, lease.LeaseID)
 			unregister()
-			return func(bool) {}
+			// Keep already-started participants and their controllers alive;
+			// one failed status report must not release leases/controllers for
+			// other participants while the Relay turn is still running.
+			continue
 		}
 
 		pulseCtx, stopPulse := context.WithCancel(ctx)
 		done := make(chan struct{})
+		participant.stopPulse = stopPulse
+		participant.done = done
+		participant.unregister = unregister
+		participants = append(participants, participant)
 		go func() {
 			defer close(done)
-			ticker := time.NewTicker(5 * time.Second)
+			ticker := time.NewTicker(relayWorkRenewEvery)
 			defer ticker.Stop()
+			statusSequence := uint64(1)
 			for {
 				select {
 				case <-pulseCtx.Done():
 					return
 				case <-ticker.C:
-					if _, err := controller.StartOrRenew(pulseCtx, lease); err != nil {
-						return
+					current := currentLease()
+					if _, err := worklease.RenewLease(pulseCtx, controller, current); err != nil {
+						if errors.Is(err, worklease.ErrClosed) {
+							return
+						}
+						if !errors.Is(err, worklease.ErrLeaseNotFound) {
+							continue
+						}
+						next := current
+						next.LeaseID = worklease.NewID()
+						next.Capabilities = append([]string(nil), capabilities...)
+						replaceLease(next)
+						if _, err := controller.StartOrRenew(pulseCtx, next); err != nil {
+							if errors.Is(err, worklease.ErrClosed) {
+								return
+							}
+							continue
+						}
+						statusSequence++
+						_, _, _ = controller.UpdateStatus(pulseCtx, participantID, next.LeaseID, apitypes.ParticipantWorkStatusPatchRequest{
+							Sequence: statusSequence, Phase: apitypes.ParticipantWorkPhaseWorking,
+							Capabilities: append([]string(nil), capabilities...),
+						})
+						if localStop.Load() {
+							stopCtx, cancelStop := context.WithTimeout(context.WithoutCancel(pulseCtx), participantTurnStopTimeout)
+							if _, err := controller.RequestStop(stopCtx, participantID, apitypes.ParticipantWorkStopRequest{
+								RoomID: next.RoomID, RequestID: next.RequestID, LeaseID: next.LeaseID,
+							}); err != nil {
+								slog.Debug("could not mark rotated Relay work lease stopped", "room_id", next.RoomID, "error", err)
+							}
+							cancelStop()
+						}
 					}
 				}
 			}
 		}()
-		return func(cancelled bool) {
-			stopPulse()
-			<-done
-			defer unregister()
+	}
+	if len(participants) == 0 {
+		return func(bool) {}
+	}
+	return func(cancelled bool) {
+		for _, participant := range participants {
+			stopPulse := participant.stopPulse
+			done := participant.done
+			if stopPulse != nil {
+				stopPulse()
+			}
+			if done != nil {
+				<-done
+			}
+			defer participant.unregister()
 			outcome := apitypes.ParticipantWorkOutcomeReleased
 			if cancelled && localStop.Load() {
 				outcome = apitypes.ParticipantWorkOutcomeStopped
 			}
-			if err := controller.Finish(context.Background(), participantID, lease.LeaseID, outcome); err != nil {
-				slog.Debug("could not release Relay work lease", "room_id", lease.RoomID, "error", err)
+			participant.finished.Store(true)
+			current := participant.current()
+			if outcome == apitypes.ParticipantWorkOutcomeStopped {
+				stopCtx, cancelStop := context.WithTimeout(context.Background(), participantTurnStopTimeout)
+				if _, err := controller.RequestStop(stopCtx, participant.participantID, apitypes.ParticipantWorkStopRequest{
+					RoomID: current.RoomID, RequestID: current.RequestID, LeaseID: current.LeaseID,
+				}); err != nil {
+					slog.Debug("could not mark Relay work stop before finish", "room_id", current.RoomID, "error", err)
+				}
+				cancelStop()
+			}
+			if err := controller.Finish(context.Background(), participant.participantID, current.LeaseID, outcome); err != nil {
+				slog.Debug("could not release Relay work lease", "room_id", current.RoomID, "error", err)
 			}
 		}
 	}
-	return func(bool) {}
 }

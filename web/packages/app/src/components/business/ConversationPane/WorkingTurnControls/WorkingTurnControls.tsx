@@ -1,5 +1,6 @@
 import workingTurnStyles from "@/components/business/ConversationPane/WorkingTurn.module.css";
 import { Tooltip } from "@/components/ui";
+import { localizeAPIError } from "@/shared/i18n";
 import { ContextUsageRing } from "../ContextUsageRing";
 import type { TranslateFn } from "@/models/conversations";
 import type { ConversationWorkingParticipant, VoidOrPromise } from "../types";
@@ -58,7 +59,7 @@ export function WorkingTurnControls({
       ) : null}
       {message && participant.stopError ? (
         <span className={styles.error} role="alert">
-          {participant.stopError}
+          {localizeAPIError(participant.stopError, t, "turn_stop_request_failed")}
         </span>
       ) : null}
     </>

@@ -3205,7 +3205,7 @@ describe("useConversationController", () => {
     const { result } = renderConversationController({ workingParticipantsForRoom });
 
     expect(result.current.conversationViewProps.workingParticipants).toEqual([{ id: "u-demo", name: "demo" }]);
-    expect(workingParticipantsForRoom).toHaveBeenCalledWith("room-1");
+    expect(workingParticipantsForRoom).toHaveBeenCalledWith("room-1", []);
   });
 
   it("scrolls the message list to the bottom when it becomes active", () => {

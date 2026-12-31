@@ -51,13 +51,19 @@ const (
 )
 
 type ParticipantWorkLeaseRequest struct {
-	RoomID       string `json:"room_id"`
-	ThreadRootID string `json:"thread_root_id,omitempty"`
-	RequestID    string `json:"request_id"`
-	TaskID       string `json:"task_id,omitempty"`
-	TaskAttempt  int    `json:"task_attempt,omitempty"`
-	Kind         string `json:"kind"`
-	TTLSeconds   *int   `json:"ttl_seconds,omitempty"`
+	RoomID       string   `json:"room_id"`
+	ThreadRootID string   `json:"thread_root_id,omitempty"`
+	RequestID    string   `json:"request_id"`
+	TaskID       string   `json:"task_id,omitempty"`
+	TaskAttempt  int      `json:"task_attempt,omitempty"`
+	Kind         string   `json:"kind"`
+	Capabilities []string `json:"capabilities,omitempty"`
+	TTLSeconds   *int     `json:"ttl_seconds,omitempty"`
+	// Renew separates the two lifecycles explicitly:
+	//   true  -> renewal only; a missing/expired lease returns 404/410
+	//   false -> explicit creation of a fresh lease ID (idempotent retry)
+	//   nil   -> legacy PUT without the field: renewal/restore only, never create
+	Renew *bool `json:"renew,omitempty"`
 }
 
 type ParticipantThinkingStatus struct {

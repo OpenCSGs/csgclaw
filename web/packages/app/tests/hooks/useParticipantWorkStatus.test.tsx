@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentLike } from "@/models/agents";
-import type { IMServerEvent } from "@/models/conversations";
+import type { IMMessage, IMServerEvent } from "@/models/conversations";
 import { useParticipantWorkStatus } from "@/hooks/workspace/useParticipantWorkStatus";
 
 const startedAt = Date.parse("2026-07-14T12:00:00Z");
@@ -405,5 +405,99 @@ describe("useParticipantWorkStatus", () => {
       ),
     );
     expect(result.current.workingParticipantsForRoom("room-1")[0]).toEqual(expect.objectContaining({ canSteer: true }));
+  });
+
+  const runningMessages: IMMessage[] = [
+    {
+      id: "turn-1",
+      sender_id: "user-worker",
+      content: "",
+      metadata: {
+        codex: { request_id: "message-9" },
+        csgclaw: {
+          turn_progress: {
+            id: "turn",
+            status: "running",
+            revision: 1,
+            started_at: "2026-07-14T12:00:00Z",
+            capabilities: ["turn_stop_v1"],
+            items: [],
+          },
+        },
+      },
+    },
+  ];
+
+  it("keeps a stop target for a running message whose lease never arrived", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(startedAt);
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            accepted: true,
+            lease_id: "lease-9",
+            participant_id: "pt-worker",
+            registry_epoch: "epoch-1",
+            request_id: "message-9",
+            requested_at: "2026-07-20T03:00:08Z",
+            room_id: "room-1",
+            state: "stop_requested",
+          }),
+          { status: 202 },
+        ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() =>
+      useParticipantWorkStatus({
+        agents: [{ id: "agent-worker", name: "Agent Worker", user_id: "user-worker" } as AgentLike],
+        users: [{ id: "user-worker", name: "Roster Worker" }],
+      }),
+    );
+    await act(async () => {});
+    expect(result.current.workingParticipantsForRoom("room-1", runningMessages)).toEqual([
+      expect.objectContaining({
+        canStop: true,
+        id: "user-worker",
+        leaseID: "",
+        name: "Agent Worker",
+        participantID: "",
+        requestID: "message-9",
+        roomID: "room-1",
+      }),
+    ]);
+
+    await act(async () => {
+      await result.current.stopWorkingTurn(result.current.workingParticipantsForRoom("room-1", runningMessages)[0]);
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "api/v1/channels/csgclaw/work:stop",
+      expect.objectContaining({
+        body: JSON.stringify({ request_id: "message-9", room_id: "room-1", sender_id: "user-worker" }),
+        method: "POST",
+      }),
+    );
+    expect(result.current.workingParticipantsForRoom("room-1", runningMessages)[0]).toEqual(
+      expect.objectContaining({ canStop: true, stopping: true }),
+    );
+  });
+
+  it("hides a stale fallback instead of retaining a permanent 404", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(startedAt);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("active work lease not found", { status: 404 })),
+    );
+    const { result } = renderHook(() =>
+      useParticipantWorkStatus({ agents: [], users: [{ id: "user-worker", name: "Worker" }] }),
+    );
+    await act(async () => {});
+    await act(async () => {
+      await result.current.stopWorkingTurn(result.current.workingParticipantsForRoom("room-1", runningMessages)[0]);
+    });
+    const participant = result.current.workingParticipantsForRoom("room-1", runningMessages)[0];
+    expect(participant).toEqual(expect.objectContaining({ canStop: false, stopSending: false, stopping: false }));
+    expect(participant.stopError).toBeUndefined();
   });
 });

@@ -7,6 +7,7 @@ import (
 	"csgclaw/internal/taskcore"
 	"csgclaw/internal/worklease"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -152,18 +153,15 @@ func (h *Handler) pauseParticipantGoals(participantID string, req apitypes.Parti
 	}
 	for _, work := range reader.ActiveWork(req.RoomID) {
 		if work.RoomID != req.RoomID || work.ParticipantID != participantID || work.LeaseID != req.LeaseID ||
-			work.RequestID != req.RequestID || !slices.Contains(work.Capabilities, apitypes.ParticipantWorkCapabilityTurnStopV1) {
+			work.RequestID != req.RequestID {
+			continue
+		}
+		if !slices.Contains(work.Capabilities, apitypes.ParticipantWorkCapabilityTurnStopV1) &&
+			!h.hasLiveTurnTargetForWork(participantID, work) {
 			continue
 		}
 		if manager {
-			for _, t := range h.roomTaskSvc.List(req.RoomID) {
-				if t.ParentID == "" && !roomtask.Terminal(t.Status) && !t.UserPaused {
-					if err := h.roomTaskSvc.PauseByUser(req.RoomID, t.ID, roster.ManagerID, 0); err != nil {
-						return err
-					}
-				}
-			}
-			return nil
+			return h.pauseRoomTaskRoots(req.RoomID, roster.ManagerID)
 		}
 		task, found := h.roomTaskSvc.Get(req.RoomID, h.roomTaskIdentityForWork(req.RoomID, work))
 		if found && task.ParentID != "" && h.roomTaskExecutionMatches(req.RoomID, task, task.Attempt, work) {
@@ -171,6 +169,68 @@ func (h *Handler) pauseParticipantGoals(participantID string, req apitypes.Parti
 		}
 	}
 	return nil
+}
+
+func (h *Handler) hasLiveTurnTargetForWork(participantID string, work apitypes.ParticipantWorkUpdate) bool {
+	checker, ok := h.participantWork.(interface {
+		HasTurnTargetByRequest(participantID, roomID, requestID, threadRootID string) bool
+	})
+	if !ok {
+		return false
+	}
+	return checker.HasTurnTargetByRequest(participantID, work.RoomID, work.RequestID, work.ThreadRootID)
+}
+
+func (h *Handler) pauseRoomTaskRoots(roomID, managerID string) error {
+	if h == nil || h.roomTaskSvc == nil {
+		return nil
+	}
+	var pauseErrs []error
+	for _, t := range h.roomTaskSvc.List(roomID) {
+		if t.ParentID == "" && !roomtask.Terminal(t.Status) && !t.UserPaused {
+			if err := h.roomTaskSvc.PauseByUser(roomID, t.ID, managerID, 0); err != nil {
+				pauseErrs = append(pauseErrs, fmt.Errorf("pause goal %s: %w", t.ID, err))
+			}
+		}
+	}
+	return errors.Join(pauseErrs...)
+}
+
+// pauseLiveParticipantGoals pauses the goal associated with a live runtime
+// turn when its lease record is already gone. It resolves the worker task from
+// the request's dispatch source and requires the exact current attempt so a
+// stale request cannot pause a reassigned or newer attempt.
+func (h *Handler) pauseLiveParticipantGoals(participantID, roomID, requestID string) (bool, error) {
+	if h == nil || h.roomTaskSvc == nil || strings.TrimSpace(participantID) == "" {
+		return false, nil
+	}
+	roster, ok := h.roomSchedulingContext(roomID)
+	if !ok {
+		slog.Warn("request stop could not resolve room roster for goal pause",
+			"room_id", roomID, "request_id", requestID, "participant_id", participantID)
+		return false, nil
+	}
+	if h.participantBridgeTargetForRoomMember(roster.ManagerID).matches(participantID) {
+		return true, h.pauseRoomTaskRoots(roomID, roster.ManagerID)
+	}
+	task, found := h.roomTaskSvc.Get(roomID, h.roomTaskIDForSource(roomID, requestID))
+	if !found || task.ParentID == "" {
+		slog.Warn("request stop found no live goal task for participant",
+			"room_id", roomID, "request_id", requestID, "participant_id", participantID)
+		return false, nil
+	}
+	if !h.participantBridgeTargetForRoomMember(task.AssignedTo).matches(participantID) {
+		slog.Warn("request stop goal task belongs to another participant",
+			"room_id", roomID, "request_id", requestID, "participant_id", participantID, "assigned_to", task.AssignedTo, "task_id", task.ID)
+		return false, nil
+	}
+	attempt := h.roomTaskAttemptForSource(roomID, requestID)
+	if attempt <= 0 || attempt != task.Attempt {
+		slog.Warn("request stop goal task attempt no longer matches",
+			"room_id", roomID, "request_id", requestID, "participant_id", participantID, "task_id", task.ID, "attempt", attempt, "task_attempt", task.Attempt)
+		return false, nil
+	}
+	return true, h.roomTaskSvc.PauseByUser(roomID, task.ID, task.AssignedTo, task.Attempt)
 }
 
 func (h *Handler) handleRoomTaskStop(w http.ResponseWriter, r *http.Request) {

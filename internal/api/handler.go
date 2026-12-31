@@ -3034,6 +3034,7 @@ func (h *Handler) handleLocalRoomByID(w http.ResponseWriter, r *http.Request, id
 		if browsers != nil {
 			browsers.CloseRoom(r.Context(), id)
 		}
+		h.clearStickyAutonomousStopForRoom(id)
 		if hasDeletedRoom {
 			h.publishRoomEvent(im.EventTypeRoomDeleted, deletedRoom)
 		} else {
@@ -4042,7 +4043,7 @@ func (h *Handler) handleIMEvents(w http.ResponseWriter, r *http.Request) {
 	defer control.SetWriteDeadline(time.Time{})
 	_, _ = io.WriteString(w, ": connected\n\n")
 	flusher.Flush()
-	if encoder != nil && work != nil && workReader != nil && !sendWorkSnapshot() {
+	if work != nil && workReader != nil && !sendWorkSnapshot() {
 		return
 	}
 
@@ -4076,7 +4077,7 @@ func (h *Handler) handleIMEvents(w http.ResponseWriter, r *http.Request) {
 		case <-work.Ready():
 			var gap bool
 			updates, gap = work.Drain(updates)
-			if gap && encoder != nil && workReader != nil {
+			if gap && workReader != nil {
 				clear(updates)
 				if !sendWorkSnapshot() {
 					return
